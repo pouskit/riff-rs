@@ -1151,6 +1151,20 @@ pub const UI_KEYS: &[&str] = &[
   "Ctrl + Alt + Shift + ←",
   "Ctrl + Alt + Shift + ↑",
   "Ctrl + Alt + Shift + ↓",
+  "Lists",
+  "Move up or down",
+  "Move one page",
+  "First or last row",
+  "Play the row",
+  "Open the row menu",
+  "Remove from the list",
+  "Undo a removal",
+  "Page Up / Page Down",
+  "Home / End",
+  "Enter",
+  "Menu / Shift + F10",
+  "Del",
+  "⌫ / Del",
 ];
 
 const ENGLISH: &str = "en";

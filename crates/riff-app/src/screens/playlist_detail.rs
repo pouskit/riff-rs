@@ -751,10 +751,15 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         Kind::Playlist => hint(app, roles, "This playlist is empty"),
       }
     } else {
-      app
-        .ui
-        .list(list)
-        .window(shown, move |index| track_row(app, list, index))
+      crate::list_keys::keyed(
+        app,
+        list,
+        app
+          .ui
+          .list(list)
+          .window(shown, move |index| track_row(app, list, index)),
+      )
+      .into()
     });
     let mut layers = stack![body].width(Fill);
     if app.ui.playlist_sort_open {

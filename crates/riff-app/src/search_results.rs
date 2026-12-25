@@ -266,6 +266,7 @@ impl App {
     self.ui.search.card_hover = None;
     self.ui.search.strips = [0.0; 3];
     self.ui.lists.remove(&ListId::Search);
+    self.ui.forget_row_focus();
     if self.ui.selection_list == Some(ListId::Search) {
       self.clear_selection();
     }

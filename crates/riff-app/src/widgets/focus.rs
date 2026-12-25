@@ -3,6 +3,7 @@
 //! `iced::widget::button` has no keyboard focus in 0.14.0: this container adds it to any content.
 
 use super::hover::HoverTrack;
+use super::list_focus::RowMark;
 use super::touch::{Touch, Touchable, draw_ripples};
 use crate::motion::ControlKey;
 use iced::advanced::graphics::geometry;
@@ -143,6 +144,8 @@ pub struct Focus<'a, Message, Renderer = iced::Renderer> {
   on_left_press: Option<Box<dyn Fn(Point) -> Message + 'a>>,
   on_any_press: Option<Message>,
   in_tab_order: bool,
+  /// Row of a list, and whether the arrow keys are on it.
+  row: Option<(RowMark, bool)>,
   touch: Option<Touch<'a, Message>>,
   radius: f32,
 }
@@ -158,6 +161,7 @@ pub fn focusable<'a, Message, Renderer>(
     on_left_press: None,
     on_any_press: None,
     in_tab_order: true,
+    row: None,
     touch: None,
     radius: 6.0,
   }
@@ -190,6 +194,15 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
   #[must_use]
   pub fn observe_press(mut self, message: Message) -> Self {
     self.on_any_press = Some(message);
+    self.in_tab_order = false;
+    self
+  }
+
+  /// Row of a list (`widgets/list_focus.rs`): no stop of Tab. `cursor`: the arrow keys are on it, so it draws the
+  /// ring and takes Enter, Menu and Shift+F10, but not Space, which stays play and pause.
+  #[must_use]
+  pub fn list_row(mut self, mark: RowMark, cursor: bool) -> Self {
+    self.row = Some((mark, cursor));
     self.in_tab_order = false;
     self
   }
@@ -303,6 +316,9 @@ where
     if self.in_tab_order {
       operation.focusable(None, layout.bounds(), tree.state.downcast_mut::<State>());
     }
+    if let Some((mark, _)) = &mut self.row {
+      operation.custom(None, layout.bounds(), mark);
+    }
     operation.traverse(&mut |operation| {
       self
         .content
@@ -364,6 +380,7 @@ where
     if shell.is_event_captured() {
       return;
     }
+    let cursor_row = self.row.is_some_and(|(_, cursor)| cursor);
     let state = tree.state.downcast_mut::<State>();
     let bounds = layout.bounds();
     match event {
@@ -385,7 +402,8 @@ where
         modifiers,
         repeat: false,
         ..
-      }) if state.focused => match key {
+      }) if state.focused || cursor_row => match key {
+        keyboard::Key::Named(key::Named::Space) if !state.focused => {}
         keyboard::Key::Named(key::Named::Enter | key::Named::Space) => {
           if let Some(message) = &self.on_activate {
             shell.publish(message.clone());
@@ -446,7 +464,7 @@ where
     if let Some(touch) = &self.touch {
       draw_ripples(renderer, layout.bounds(), touch, theme);
     }
-    if tree.state.downcast_ref::<State>().focused {
+    if tree.state.downcast_ref::<State>().focused || self.row.is_some_and(|(_, cursor)| cursor) {
       renderer.fill_quad(
         renderer::Quad {
           bounds: layout.bounds().expand(RING_OFFSET),
@@ -707,6 +725,41 @@ mod tests {
       )
       .is_empty()
     );
+  }
+
+  /// The rows of the shortcuts window: Enter and the menu keys, on the row under the ring only.
+  #[test]
+  fn the_row_under_the_ring_answers_the_row_shortcuts_and_not_space() {
+    use crate::shortcuts::{Handler, LISTS, Press};
+    let mark = RowMark {
+      list: crate::ui::ListId::History,
+      index: 0,
+    };
+    let entries = LISTS
+      .entries
+      .iter()
+      .filter_map(|entry| match entry.handler {
+        Handler::Row(presses) => Some(presses),
+        _ => None,
+      });
+    let presses: Vec<_> = entries.flatten().collect();
+    assert_eq!(presses.len(), 3);
+    for &(press, modifiers) in presses {
+      let Press::Named(name) = press else {
+        panic!("{press:?}");
+      };
+      let event = key_press(keyboard::Key::Named(name), modifiers, false);
+      for cursor in [true, false] {
+        let mut widget = widget().list_row(mark, cursor);
+        let mut tree = tree_of(&widget, false);
+        let sent = send(&mut widget, &mut tree, &event, mouse::Cursor::Unavailable);
+        assert_eq!(sent.len(), usize::from(cursor), "{name:?}");
+      }
+    }
+    let mut widget = widget().list_row(mark, true);
+    let mut tree = tree_of(&widget, false);
+    let space = named(key::Named::Space);
+    assert!(send(&mut widget, &mut tree, &space, mouse::Cursor::Unavailable).is_empty());
   }
 
   #[test]

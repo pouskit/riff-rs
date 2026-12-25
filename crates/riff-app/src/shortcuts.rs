@@ -21,6 +21,8 @@ pub enum Press {
 pub enum Handler {
   /// Read by `app::shortcut`: each press triggers the entry.
   App(&'static [(Press, Modifiers)]),
+  /// Taken by the row under the ring of a list (`Focus::list_row`).
+  Row(&'static [(Press, Modifiers)]),
   /// A global shortcut, bound in `system::hotkeys::bindings`.
   Global(Command),
 }
@@ -51,6 +53,18 @@ const fn app(
   }
 }
 
+const fn row(
+  keys: &'static str,
+  label: &'static str,
+  presses: &'static [(Press, Modifiers)],
+) -> Entry {
+  Entry {
+    keys,
+    label,
+    handler: Handler::Row(presses),
+  }
+}
+
 /// Global shortcuts are not registered on macOS.
 #[cfg(any(windows, target_os = "linux"))]
 const fn global(keys: &'static str, label: &'static str, command: Command) -> Entry {
@@ -60,6 +74,13 @@ const fn global(keys: &'static str, label: &'static str, command: Command) -> En
     handler: Handler::Global(command),
   }
 }
+
+/// Mac laptops have no Delete key: the list takes Backspace too (`widgets/list_focus.rs`).
+const DELETE_KEYS: &str = if cfg!(target_os = "macos") {
+  "⌫ / Del"
+} else {
+  "Del"
+};
 
 const NONE: Modifiers = Modifiers::empty();
 const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -134,6 +155,56 @@ pub const NAVIGATION: Group = Group {
   ],
 };
 
+/// Keys of a list that has the keyboard; the arrows also enter the list of the page.
+pub const LISTS: Group = Group {
+  title: "Lists",
+  entries: &[
+    app(
+      "↑ ↓",
+      "Move up or down",
+      &[
+        (Press::Named(Named::ArrowUp), NONE),
+        (Press::Named(Named::ArrowDown), NONE),
+      ],
+    ),
+    app(
+      "Page Up / Page Down",
+      "Move one page",
+      &[
+        (Press::Named(Named::PageUp), NONE),
+        (Press::Named(Named::PageDown), NONE),
+      ],
+    ),
+    app(
+      "Home / End",
+      "First or last row",
+      &[
+        (Press::Named(Named::Home), NONE),
+        (Press::Named(Named::End), NONE),
+      ],
+    ),
+    row(
+      "Enter",
+      "Play the row",
+      &[(Press::Named(Named::Enter), NONE)],
+    ),
+    row(
+      "Menu / Shift + F10",
+      "Open the row menu",
+      &[
+        (Press::Named(Named::ContextMenu), NONE),
+        (Press::Named(Named::F10), SHIFT),
+      ],
+    ),
+    app(
+      DELETE_KEYS,
+      "Remove from the list",
+      &[(Press::Named(Named::Delete), NONE)],
+    ),
+    app("{mod} + Z", "Undo a removal", &[(Press::Char("z"), CMD)]),
+  ],
+};
+
 #[cfg(any(windows, target_os = "linux"))]
 pub const EVERYWHERE: Group = Group {
   title: "Everywhere on the computer",
@@ -150,6 +221,7 @@ pub const EVERYWHERE: Group = Group {
 pub const GROUPS: &[&Group] = &[
   &PLAYBACK,
   &NAVIGATION,
+  &LISTS,
   #[cfg(any(windows, target_os = "linux"))]
   &EVERYWHERE,
 ];
@@ -210,6 +282,8 @@ mod tests {
             );
           }
         }
+        // Checked on the widget: `widgets/focus.rs`.
+        Handler::Row(presses) => assert!(!presses.is_empty(), "{}", entry.keys),
         Handler::Global(command) => {
           #[cfg(any(windows, target_os = "linux"))]
           assert!(
@@ -239,6 +313,11 @@ mod tests {
       "Shift + ←",
       "Esc",
       "Tab / Shift + Tab",
+      "Page Up / Page Down",
+      "Home / End",
+      "Enter",
+      "Menu / Shift + F10",
+      DELETE_KEYS,
     ] {
       assert_ne!(fr.t(keys), keys);
       assert!(UI_KEYS.contains(&keys), "{keys} is not a UI key");

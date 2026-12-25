@@ -19,6 +19,7 @@ use crate::user_data::Track;
 use crate::widgets::button::text_button;
 use crate::widgets::focus::focusable;
 use crate::widgets::list::VirtualList;
+use crate::widgets::list_focus::RowMark;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
@@ -302,7 +303,11 @@ fn entry_row<'a>(
   let entry = focusable(area)
     .on_activate(Some(ui(UiMessage::RowActivated(LIST, index))))
     .on_context(move |position| ui(UiMessage::RowMenu(LIST, index, position)))
-    .radius(metrics::ROW_RADIUS);
+    .radius(metrics::ROW_RADIUS)
+    .list_row(
+      RowMark { list: LIST, index },
+      crate::list_keys::cursor(app, LIST, index),
+    );
   column![entry, space().height(metrics::BODY_GAP)]
     .height(pitch)
     .into()
@@ -355,6 +360,7 @@ pub(super) fn list<'a>(app: &'a App, c: Roles, titled: bool) -> Element<'a, Mess
       let rows = next_up_window(app, size.height).window(len, |at| {
         entry_row(app, c, start + at, at < marked, size.width)
       });
+      let rows = crate::list_keys::keyed(app, LIST, rows);
       scrollable(container(rows).padding([0.0, metrics::BODY_PADDING_X]))
         .id(LIST.scroll_id())
         .on_scroll(|viewport| {

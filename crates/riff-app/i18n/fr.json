@@ -1137,5 +1137,19 @@
  "Ctrl + Alt + Shift + →": "Ctrl + Alt + Maj + →",
  "Ctrl + Alt + Shift + ←": "Ctrl + Alt + Maj + ←",
  "Ctrl + Alt + Shift + ↑": "Ctrl + Alt + Maj + ↑",
- "Ctrl + Alt + Shift + ↓": "Ctrl + Alt + Maj + ↓"
+ "Ctrl + Alt + Shift + ↓": "Ctrl + Alt + Maj + ↓",
+ "Lists": "Listes",
+ "Move up or down": "Monter ou descendre",
+ "Move one page": "Avancer d'une page",
+ "First or last row": "Première ou dernière ligne",
+ "Play the row": "Lire la ligne",
+ "Open the row menu": "Ouvrir le menu de la ligne",
+ "Remove from the list": "Retirer de la liste",
+ "Undo a removal": "Annuler un retrait",
+ "Page Up / Page Down": "Page préc. / Page suiv.",
+ "Home / End": "Début / Fin",
+ "Enter": "Entrée",
+ "Menu / Shift + F10": "Menu / Maj + F10",
+ "Del": "Suppr",
+ "⌫ / Del": "⌫ / Suppr"
 }

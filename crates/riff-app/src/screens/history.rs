@@ -106,10 +106,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     page = page.push(if shown == 0 {
       hint(app, roles, "No tracks to show")
     } else {
-      app
-        .ui
-        .list(ListId::History)
-        .window(shown, move |index| track_row(app, ListId::History, index))
+      crate::list_keys::keyed(
+        app,
+        ListId::History,
+        app
+          .ui
+          .list(ListId::History)
+          .window(shown, move |index| track_row(app, ListId::History, index)),
+      )
+      .into()
     });
     let content_height = list_top() + shown as f32 * PITCH + page::MAIN_BOTTOM;
     main_page(roles, page.into(), PAGE_ID, content_height > size.height)

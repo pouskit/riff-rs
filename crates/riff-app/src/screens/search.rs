@@ -714,12 +714,13 @@ fn best_results<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
 fn list<'a>(app: &'a App) -> Element<'a, Message> {
   let page = app.ui.search.page();
   let head = page.head.min(page.tracks.len());
-  app
+  let rows = app
     .ui
     .list(ListId::Search)
     .window(page.tracks.len() - head, move |index| {
       track_row(app, ListId::Search, head + index)
-    })
+    });
+  container(rows).id(crate::list_keys::SEARCH_BLOCK_ID).into()
 }
 
 /// Every card of the tab, wrapped: the cards of the rows, so their titles end with "…".
@@ -971,14 +972,19 @@ fn results<'a>(
   let mut out = page_column;
   match app.ui.search.shown() {
     SearchFilter::All if !app.ui.search.plain => {
-      out = out
+      let mut found = Column::new()
+        .width(Fill)
         .push(best_results(app, roles))
         .extend(strips(app).map(|kind| strip_section(app, roles, kind)));
       if has_more_songs(page) {
-        out = out.push(title(app, roles, "More songs")).push(list(app));
+        found = found.push(title(app, roles, "More songs")).push(list(app));
       }
+      // The card and the strips stay stops of Tab.
+      out = out.push(crate::list_keys::keyed(app, ListId::Search, found).keep_stops());
     }
-    SearchFilter::All | SearchFilter::Songs | SearchFilter::Videos => out = out.push(list(app)),
+    SearchFilter::All | SearchFilter::Songs | SearchFilter::Videos => {
+      out = out.push(crate::list_keys::keyed(app, ListId::Search, list(app)));
+    }
     SearchFilter::Albums | SearchFilter::Artists | SearchFilter::Playlists => {
       out = out.push(grid(app, roles));
     }

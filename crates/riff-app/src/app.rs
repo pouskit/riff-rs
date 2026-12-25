@@ -52,6 +52,7 @@ use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
 use crate::widgets::dialog::{self, Dialog};
+use crate::widgets::list_focus::{self, Reveal, RowKey};
 use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
@@ -153,6 +154,8 @@ pub enum Message {
   ToastExpired(u64),
   /// Gives back the removal of this generation; without effect once it was replaced or given back.
   Undo(u64),
+  /// Ctrl+Z: gives back the removal still offered.
+  UndoLast,
   /// End of the timer `(id, generation)` reached at the given instant; no effect if a hover cancelled it.
   ToastTimeout(u64, u32, Instant),
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`, `app.js:534-544`).
@@ -457,6 +460,13 @@ pub enum Effect {
   /// `PanelControlsDue` message of this generation after the duration.
   PanelControlsTimer(u64, Duration),
   RestoreFocus(Option<usize>),
+  /// Gives a list the keyboard and the key typed outside of it.
+  FocusList {
+    list: ListId,
+    key: RowKey,
+  },
+  /// Scrolls the page so that the row under the ring is entirely on screen.
+  RevealRow(Reveal),
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
@@ -1061,6 +1071,7 @@ impl App {
       }
       Message::ToastHover(id, false, at) => toast_timer(self.toasts.hover_leave(id, at)),
       Message::Undo(generation) => self.undo_removal(generation),
+      Message::UndoLast => self.undo_last(),
       Message::Escape => self.escape(),
       Message::FocusMove { back } => {
         let in_overlay = self.menu.is_some() || self.dialog.is_some();
@@ -1571,6 +1582,7 @@ impl App {
       self.now = Instant::now();
     }
     self.close_expanded();
+    self.ui.forget_row_focus();
     self.view_motion.navigate(self.screen, screen, self.now);
     self.ui.playlist_sort_open = false;
     // `renderFavoritesView`, `renderHistoryView`, `renderLocalView` and the playlists' `renderTracks` recreate the rows on each opening;
@@ -2211,10 +2223,14 @@ pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> O
     keyboard::Key::Named(key::Named::ArrowDown) if modifiers.is_empty() => {
       Some(Message::Ui(UiMessage::SearchMove(true)))
     }
+    keyboard::Key::Named(_) if modifiers.is_empty() => {
+      RowKey::of(key).map(|key| Message::Ui(UiMessage::LooseRowKey(key)))
+    }
     keyboard::Key::Character(text) => {
       let letter = |message| Some(Message::Shortcut(Box::new(message)));
       match (text.to_lowercase().as_str(), command) {
         ("k", true) => Some(Message::Ui(UiMessage::FocusSearch)),
+        ("z", true) if !modifiers.shift() && !modifiers.alt() => letter(Message::UndoLast),
         ("m", false) => letter(Message::Player(PlayerMessage::ToggleMute)),
         ("h", false) => letter(Message::Player(PlayerMessage::ToggleShuffle)),
         ("r", false) => letter(Message::Player(PlayerMessage::ToggleRepeat)),
@@ -3974,6 +3990,8 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         y: Some(y),
       },
     ),
+    Effect::FocusList { list, key } => focus_task(list_focus::focus_list(list.focus_id(), key)),
+    Effect::RevealRow(target) => focus_task(list_focus::reveal(target)),
     Effect::NextUpTop => iced::widget::operation::scroll_to(
       ListId::Queue.scroll_id(),
       scrollable::AbsoluteOffset {

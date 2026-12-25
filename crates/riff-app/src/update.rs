@@ -19,13 +19,14 @@ use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
   ARTIST_ROWS, ArtistShelf, AutoplayFound, ListId, Modal, PlayerMessage, ReleasesMore, ReplyTag,
-  RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
+  RowFocus, RowPress, SearchNext, SidebarDrag, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
 use crate::undo::Undo;
 use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
   UserData, is_youtube_id,
 };
+use crate::widgets::list_focus::RowKey;
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use riff_audio::{AudioError, Event as AudioEvent, TrackLevel};
@@ -2198,6 +2199,7 @@ impl App {
     self.ui.album.run += 1;
     let run = self.ui.album.run;
     self.ui.lists.remove(&ListId::Album);
+    self.ui.forget_row_focus();
     self.ui.album.grid_covers = grid;
     self.ui.album.error = None;
     self.ui.album.loading_more = false;
@@ -2490,6 +2492,7 @@ impl App {
     self.ui.search.history_open = false;
     self.ui.lists.remove(&ListId::Artist);
     self.ui.lists.remove(&ListId::ArtistVideos);
+    self.ui.forget_row_focus();
     // A title of the artist tells namesakes apart: of no use once the id is known.
     let hint = self
       .player
@@ -2680,7 +2683,7 @@ impl App {
     }
   }
 
-  fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
+  pub(crate) fn track_command(&mut self, mut track: Track, command: TrackCommand) -> Vec<Effect> {
     if matches!(command, TrackCommand::Share) {
       self.adopt_chosen_video(&mut track);
     }
@@ -3496,6 +3499,11 @@ impl App {
         }
       }
       UiMessage::RowPressed(list, index) => {
+        self.ui.row_focus = Some(RowFocus {
+          list,
+          index,
+          held: false,
+        });
         self.ui.press = Some(RowPress {
           list,
           from: index,
@@ -3696,7 +3704,16 @@ impl App {
         self.ui.search.close_panel();
         Vec::new()
       }
-      UiMessage::SearchMove(down) => self.move_selection(down),
+      UiMessage::SearchMove(down) if self.ui.search.panel_shown() => self.move_selection(down),
+      UiMessage::SearchMove(down) => {
+        self.loose_row_key(if down { RowKey::Down } else { RowKey::Up })
+      }
+      UiMessage::LooseRowKey(key) => self.loose_row_key(key),
+      UiMessage::ListKey(list, key, shown) => self.list_key(list, key, shown),
+      UiMessage::ListFocus(list, focused, shown) => {
+        self.list_focus_changed(list, focused, shown);
+        Vec::new()
+      }
       UiMessage::SearchClear => {
         self.ui.search.input.clear();
         self.ui.search.link_run += 1;
@@ -4549,7 +4566,7 @@ Platform: {}
     self.play_row(list, index)
   }
 
-  fn selection_remove(&mut self) -> Vec<Effect> {
+  pub(crate) fn selection_remove(&mut self) -> Vec<Effect> {
     let tracks = self.selected_tracks();
     let list = self.ui.selection_list;
     self.clear_selection();
@@ -4757,6 +4774,7 @@ Platform: {}
     self.ui.playlist_query.clear();
     self.ui.playlist_sort_open = false;
     self.ui.lists.remove(&ListId::Playlist);
+    self.ui.forget_row_focus();
     self.refresh_orders();
     let effects = self.update(crate::app::Message::Navigate(Screen::PlaylistDetail));
     // Already on a playlist detail: `Navigate` returns early, `openPlaylistDetail` calls `renderTracks` back (`app.js:13440`).
