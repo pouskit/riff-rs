@@ -898,7 +898,7 @@ impl ViewMotion {
 
   fn progress(&self, now: Instant) -> Option<f32> {
     let elapsed_ms = elapsed_ms(Gate::REDUCED, self.start?, now);
-    (elapsed_ms < tokens::VIEW_MS).then(|| elapsed_ms / tokens::VIEW_MS)
+    (elapsed_ms < tokens::VIEW_MS).then_some(elapsed_ms / tokens::VIEW_MS)
   }
 
   #[must_use]

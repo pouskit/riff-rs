@@ -145,7 +145,7 @@ impl Meter {
         .fold((0usize, 0.0), |(count, sum), energy| {
           (count + 1, sum + energy)
         });
-      (count > 0).then(|| sum / count as f64)
+      (count > 0).then_some(sum / count as f64)
     };
     let absolute = 10f64.powf((ABSOLUTE_GATE_LKFS - OFFSET_LKFS) / 10.0);
     let relative = mean_above(absolute)? * 10f64.powf(RELATIVE_GATE_LU / 10.0);
