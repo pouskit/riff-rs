@@ -1,4 +1,4 @@
-//! Riff icons: the inline SVGs of `index.html` and `app.js`, copied as-is into
+//! Riff icons: its inline SVGs, copied as-is into
 //! `assets/icons/` (Feather style, `currentColor`), drawn with iced's SVG renderer.
 //!
 //! Only one Riff icon is a Material Symbols glyph: `discover_tune` (audio presets,

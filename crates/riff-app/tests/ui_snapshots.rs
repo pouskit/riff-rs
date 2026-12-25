@@ -3026,7 +3026,7 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 08b-button-hover: `.btn-icon-pill` of the queue. `--hl` and background in `.18s ease`, `border-radius` in `.22s (.2,0,0,1)`
-    // (`styles.css:7509`, longer than the 70/100 ms of `styles.css:131`): enter at +63.25 ms, exit at +788.5 ms (least squares,
+    // (`styles.css:7509`, longer than the general 70/100 ms): enter at +63.25 ms, exit at +788.5 ms (least squares,
     // gap 0.008% on the radius). Image lag: 42 ms (gray level of one pixel of the disc: 28 -> 43 at enter, 57 -> 28 at
     // exit, least squares). Starts set here: 63 - 42 = 21 ms and 789 - 42 = 747 ms.
     MotionScene {
@@ -3360,7 +3360,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     // Anchor 58: list entries and cards m3FadeUp (scenes 58*-default, without motion capture).
     // `m3FadeUp` (`styles.css:1016`): opacity 0 and translateY(10px) toward rest, `cubic-bezier(0.2, 0, 0, 1)`. The start of each scene is
     // set here (`entry_motion`, disabled in the bench): the instant t = 0 is the node insertion, `backwards`/`both` keep it at the start frame.
-    // 58a (`.mix-card`) and 58d (`.track-loading-overlay`) have no scene: no `.mix-card` node is created by `app.js` (the class is
+    // 58a (`.mix-card`) and 58d (`.track-loading-overlay`) have no scene: no script creates a `.mix-card` node (the class is
     // only in two hover and ripple selectors) and `#track-loading-overlay { display: none !important }` (`styles.css:9598`).
     // Search artist card: 260 ms without offset. At 260 ms the card is at rest (no pose).
     MotionScene {
@@ -3412,7 +3412,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     // `app.visuals.shape`, with the same `CoverShape::advance` as the application. Events (pause, hover) are set on the frames
     // that follow their instant. The number of frames is `floor(t * 240 / 1000)` (`halo_frames`): the rendered state is that of the last
     // frame before t (4.2 ms of lag at most). `t` is read from `MOTION_AT`, set by the bench before each `setup`.
-    // Riff values (recomputed by replaying the loop `app.js:16953-16986` at 240 Hz, see the report): rotation = 2π/14000 *
+    // Riff values (recomputed by replaying Riff's animation loop at 240 Hz, see the report): rotation = 2π/14000 *
     // sum(speed * 4.17 ms), speed 0.25 then * 0.9 gap per frame toward 1; phase = 0.0075 * 4.17 ms per frame during playback.
     // 59a: playback from a new halo (speed 0.25 toward 1, phase 0, shape 0 held 2000 ms then faded in 1250 ms, `shapes.js:305-306`).
     MotionScene {
@@ -3758,8 +3758,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // 65b: `.pressed` held after a brief click on the same button: `pointerdown` at t0 (`app.js:2610`), `pointerup` at 60 ms, the class starts
-    // `max(0, PRESS_MIN - 60) = 120 ms` after release, i.e. at 180 ms from t0 (`app.js:2615-2616`). `on-surface` background 12% over 180 ms `ease`: the rule
-    // `:is(...)` of `styles.css:7508-7509` (`background-color .18s ease !important`) beats the 150 ms of `.pressed` (`styles.css:6239-6246`). Rise from 0 to 180 ms, class start at 180 ms, fall from 180 to 360 ms. The wave of the same click is set too.
+    // `max(0, PRESS_MIN - 60) = 120 ms` after release, i.e. at 180 ms from t0 (`app.js:2615-2616`). `on-surface` background 12% over 180 ms `ease`: the `:is(...)`
+    // rule (`background-color .18s ease !important`) beats the 150 ms of `.pressed` (`styles.css:6239-6246`). Rise from 0 to 180 ms, class start at 180 ms, fall from 180 to 360 ms. The wave of the same click is set too.
     // Expected progress of the `.pressed` background (0 = rest background, 1 = `on-surface` at 22.56%):
     //   0 ms: 0; 90 ms: 0.802; 179 ms: 1 (still held); 270 ms: 0.198; 359 ms: 0 (0.0003); 360 ms and after: 0.
     MotionScene {
@@ -3824,8 +3824,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 66: centered karaoke panel, tvk-panel transition, offset of .tvk-panel-inner, search error icon (scenes 66*-default, without motion capture).
-    // 66a: opening of the karaoke panel (`.open` set, `app.js:7476`, `7495`), start at t = 0. Placement `styles.css:8839-8847`: top of the
-    // window, centered, width `min(380px, 100vw - 32px)`, bottom corners of 28 px, concave joins of 26 px at the top. Transitions `styles.css:8879-8882`
+    // 66a: opening of the karaoke panel (`.open` set, `app.js:7476`, `7495`), start at t = 0. Placement: top of the
+    // window, centered, width `min(380px, 100vw - 32px)`, bottom corners of 28 px, concave joins of 26 px at the top. Transitions
     // on the `clip-path` clip (share of `height + 20 px` visible from the top), the `transform` (`translate3d(-50%, -18px, 0) scale(0.98)` toward
     // `scale(1)`, origin top center) and the opacity (180 ms `ease`); shape curve `cubic-bezier(0.22, 1, 0.36, 1)` over 380 ms. Expected values
     // (clip, offset in CSS px, scale, opacity): 0 ms 0, -18, 0.980, 0; 95 ms 0.765, -4.23, 0.9953, 0.83; 180 ms 0.952, -0.86, 0.9990, 1;
@@ -3900,8 +3900,8 @@ fn motion_scenes() -> Vec<MotionScene> {
       },
     },
     // Anchor 67: home, m3FadeUp entry of the mix cards, M3 circular spinner on the app clock (scenes 67*-default, without motion capture).
-    // 67: no mix card scene. `.mix-card` (`styles.css:1426-1431`, `m3FadeUp 400ms` and delays 0, 80, 160 ms) is created nowhere: `app.js` does not
-    // contain the class except in two selectors (`2609`, `2622`) and `index.html` not at all; the home cards are `.sp-card` (`app.js:25101`,
+    // 67: no mix card scene. `.mix-card` (`styles.css:1426-1431`, `m3FadeUp 400ms` and delays 0, 80, 160 ms) is created nowhere: the script
+    // only names the class in two selectors and the page not at all; the home cards are `.sp-card` (`app.js:25101`,
     // `25437`, `25495`) without `animation`. Nothing to animate, so nothing to carry (same finding as 58a).
     // 67a: `.m3-circular-progress` (`styles.css:3353-3391`) of the "For you" cards and trends. The start is set here (`home_spinner`, disabled in the bench).
     // `m3Rotate`: 1.4 s linear, 360 deg. `m3Dash`: 1.4 s, `ease-in-out` (`cubic-bezier(.42,0,.58,1)`) on each segment 0-50% and 50-100%;
@@ -4045,7 +4045,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     // Anchor 69: button hover and wave, hover key given by the caller, wave above the text, .setting-item hover --hl 4% (scenes 69*-default, without motion capture).
     // 69a: hover of a settings row (`.setting-item` "Interface font", Settings, Interface; background `surface-container`). Pointer entry at
     // t0: `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`), `--hl` on the `on-surface` layer
-    // (`styles.css:7507`) and `transition: --hl .18s ease` (`styles.css:7509`, `!important`, beats the 150 ms of `styles.css:3480`).
+    // (`styles.css:7507`) and `transition: --hl .18s ease` (`styles.css:7509`, `!important`, beats the 150 ms of the general rule).
     // Progress of `--hl`: `ease` (.25, .1, .25, 1) over t / 180 ms, i.e. 0 at 0 ms, 0.4085 at 45 ms, 0.8023 at 90 ms, 1 at 180 ms and after;
     // row color = background + (on-surface - background) x 4% x progress. Expected values in RGB (row background (33, 33, 33), `on-surface` (226, 226, 226)): 0 ms (33, 33, 33); 45 ms (36, 36, 36); 90 ms (39, 39, 39); 180 ms and 400 ms (41, 41, 41).
     MotionScene {
@@ -4325,7 +4325,7 @@ fn motion_scenes() -> Vec<MotionScene> {
     },
     // 73c: toast that appears under a still pointer (top center, `app.js:534-545`): `mouseenter` at the first frame where the box, in
     // `dropletToastIn`, covers the pointer; the timer is paused. 500 ms toast: without hover `.leaving` would start at 500 ms (end at 700 ms);
-    // the pointer leaves at 2000 ms, it remains `max(500 - entry, 500)` = 500 ms (floor `app.js:537`): `.leaving` at 2500 ms. Opacity expected
+    // the pointer leaves at 2000 ms, it remains `max(500 - entry, 500)` = 500 ms (Riff's floor): `.leaving` at 2500 ms. Opacity expected
     // (exit `dropletToastOut` 200 ms, `cubic-bezier(0.4, 0, 1, 1)`, `styles.css:4668`, `4673`): 700, 1500 and 2400 ms: 1.000 (set, no transform);
     // 2500 ms: 1.000; 2550: 0.901; 2600: 0.675; 2650: 0.370; 2700 and 2800: 0.
     MotionScene {

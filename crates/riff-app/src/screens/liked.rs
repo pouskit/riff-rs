@@ -1,6 +1,6 @@
 //! "Liked tracks" view `#view-favorites` of Riff 44.1.1 (`index.html:634-663`, `app.js:12376-12399`,
 //! `styles.css:1483-1493`, `1543-1570`): Riff's header has nothing visible (title, subtitle and sort menu
-//! are hidden by `styles.css:1483-1488`).
+//! are hidden).
 //!
 //! Deliberate deviation from Riff (requested by Hugo): the page is that of a playlist, `playlist_detail::liked_view`: shows
 //! changeable, name and description editable, track count and duration, sort menu, "Play", "Shuffle",

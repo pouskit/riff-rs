@@ -461,7 +461,7 @@ pub fn pose(seed: u64, count: usize, started: Instant, epoch: Instant, now: Inst
 }
 
 /// Draws the shape of `pose` in `frame`, centered at `center`, in a `side` pixel box (`viewBox="-180 -180 360 360"`):
-/// one point out of every 4 of the 360, like `app.js:9965-9970`.
+/// one point out of every 4 of the 360, like Riff.
 pub fn draw(
   frame: &mut Frame,
   center: Point,

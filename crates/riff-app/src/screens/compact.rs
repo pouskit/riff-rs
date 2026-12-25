@@ -41,7 +41,7 @@ struct Roles {
   on_error: Color,
   /// `body`: title bar background.
   page: Color,
-  /// `.playbar` background: `#1a1a1a` measured on 17a (`surface-container-low`, `tokens.json:72`); `styles.css:6990` asks for `surface-container` (#212121), a later rule wins.
+  /// `.playbar` background: `#1a1a1a` measured on 17a (`surface-container-low`, `tokens.json:72`); an earlier rule asking for `surface-container` (#212121) is overridden.
   panel: Color,
 }
 

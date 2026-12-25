@@ -1587,7 +1587,7 @@ pub(super) struct Scrubber {
   pub(super) progress: f32,
   /// Phase de l'onde en radians (`scrubPhase`, `App::wave_phase`).
   pub(super) phase: f32,
-  /// Wave (false under `body.no-wavy`, set by `body.perf`: `app.js:3493`) or straight line.
+  /// Wave (false under `body.no-wavy`, set by `body.perf`) or straight line.
   pub(super) wavy: bool,
   pub(super) primary: Color,
   pub(super) track: Color,

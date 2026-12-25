@@ -324,7 +324,7 @@ fn ticks<'a>(
   .into()
 }
 
-/// `.setting-hints` of the sliders in `index.html`: row label, value under the middle text (the default one, but 6 for
+/// `.setting-hints` of the sliders: row label, value under the middle text (the default one, but 6 for
 /// `Crossfade`, whose default is `Off`) and the three texts.
 const SLIDER_HINTS: &[(&str, i32, [&str; 3])] = &[
   ("UI scale", 105, ["Compact", "Default", "Large"]),
@@ -608,7 +608,7 @@ fn languages_options(app: &App, key: TextKey) -> Vec<Option_> {
     .collect()
 }
 
-/// `.theme-swatch` de `index.html:1540-1546` : couleur et titre.
+/// `.theme-swatch`: color and title.
 const ACCENT_SWATCHES: [&str; 7] = [
   "#B69DF8", "#7AA7FF", "#56C5C5", "#6DD58C", "#F5B83D", "#F28B82", "#F48FB1",
 ];
@@ -1451,7 +1451,7 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
 }
 
 /// `.setting-item` whose description carries the `.setting-hint` class (or that contains an `input[type=text]`):
-/// `padding: 14px 18px` instead of `10px 16px` (`styles.css:3482-3492`, `index.html` for each row).
+/// `padding: 14px 18px` instead of `10px 16px` (`styles.css:3482-3492`, set row by row).
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
@@ -2083,7 +2083,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   behind.view(app)
 }
 
-/// Name of a sidebar entry in the list (`app.js`: `renderSettingsSidebarReplica`).
+/// Name of a sidebar entry in the list (`renderSettingsSidebarReplica`).
 fn replica_label(list: OrderList, id: &str) -> &'static str {
   match (list, id) {
     (OrderList::Sidebar, "favorites") => "Favorites",
@@ -2337,7 +2337,7 @@ mod tests {
 
   #[test]
   fn intensity_and_brightness_are_disabled_only_in_auto_mode() {
-    // `app.js:1819-1827`: `isAuto` disables these two sliders.
+    // `isAuto` disables these two sliders.
     assert!(is_disabled("Intensity", "auto"));
     assert!(is_disabled("Brightness", "auto"));
     assert!(is_disabled("Intensity", "immersive"));
@@ -2371,7 +2371,7 @@ mod tests {
 
   #[test]
   fn a_default_on_an_end_replaces_the_end_label_like_riff() {
-    // `app.js:18115`: the default value overrides the label of the minimum or maximum that carries the same value.
+    // The default value overrides the label of the minimum or maximum that carries the same value.
     assert_eq!(
       tick_labels((20, 100), 100, ["20%", "60%", "100%"]),
       vec![(20, "20%"), (100, "100%")]

@@ -47,7 +47,7 @@ pub mod radius {
   pub const BUTTON: f32 = css(14.0);
 }
 
-/// Window top and central panel, measured in `ui-reference/layout.json` and `styles.css`.
+/// Window top and central panel, measured in `ui-reference/layout.json` and read from the stylesheet.
 pub mod shell {
   use super::css;
 
@@ -101,8 +101,7 @@ pub mod shell {
 }
 
 /// Playbar `#playbar`, measured in `ui-reference/layout.json` (keys `playbar`,
-/// `#btn-play-pause`, `#scrubber-track`, `#volume-slider`) and `styles.css:2808-3320`, `9599-9625`,
-/// `10769-10782`.
+/// `#btn-play-pause`, `#scrubber-track`, `#volume-slider`) and read from the stylesheet.
 pub mod playbar {
   use super::css;
 
@@ -212,7 +211,7 @@ pub mod playbar {
 }
 
 /// Right panel `#right-panel`, measured in `ui-reference/layout.json` (keys `right-panel*`),
-/// `tokens.json` and `styles.css:2137-2545`, `10761-10766`, `11704-11736`.
+/// `tokens.json` and read from the stylesheet.
 pub mod right_panel {
   use super::{css, playbar, shell, sidebar};
 
@@ -314,7 +313,7 @@ pub mod right_panel {
 
 /// Home screen `#view-discover` (`spotify` layout, that of a fresh Riff), measured in
 /// `ui-reference/layout.json` (zones `main-content`, `view-discover`, `sp-*-sec`, `cssGrid`) and
-/// `styles.css:9281-9420`, `9470-9487`, `10979-10997`.
+/// read from the stylesheet.
 pub mod home {
   use super::{css, text};
 
@@ -459,7 +458,7 @@ pub mod home {
 }
 
 /// Search history `#search-history-panel`, measured in `ui-reference/screens/02-recherche-historique.png`
-/// and `styles.css:11003-11081`, built by `initSearchHistory` (`app.js:10098-10246`).
+/// and read from the stylesheet, built by `initSearchHistory` (`app.js:10098-10246`).
 pub mod search {
   use super::css;
 
@@ -504,7 +503,7 @@ pub mod search {
 }
 
 /// Track row `.track-row` (`createTrackRow`, `app.js:11157-11245`), measured in
-/// `ui-reference/screens/03-resultats-recherche.png` and `styles.css:1572-1780`, `9424`, `10013`, `10113`.
+/// `ui-reference/screens/03-resultats-recherche.png` and read from the stylesheet.
 pub mod track_row {
   use super::{css, playbar::FONT_SCALE};
 
@@ -567,7 +566,7 @@ pub mod track_row {
 }
 
 /// Search results `#search-results-container` (`index.html:621-631`), measured in
-/// `ui-reference/screens/03*.png` (1920 x 1080 screen px, zoom 0.945) and `styles.css`.
+/// `ui-reference/screens/03*.png` (1920 x 1080 screen px, zoom 0.945) and read from the stylesheet.
 pub mod search_results {
   use super::{css, home, playbar::FONT_SCALE};
 
@@ -581,7 +580,7 @@ pub mod search_results {
   pub const CHIP_TEXT: f32 = css(13.0);
 
   /// `h3` of `.section-sub-header`: `1.17em` of the body size (19 CSS px), no margin (measured, no
-  /// rule in `styles.css`; `app.js:9858`).
+  /// rule in the stylesheet).
   pub const H3_TEXT: f32 = css(19.0 * 1.17);
   /// `.search-albums-section` : `margin-bottom: 24px` (`styles.css:8409`).
   pub const SECTION_MARGIN: f32 = css(24.0);
@@ -1070,8 +1069,7 @@ pub mod album_detail {
 }
 
 /// Artist page `#view-artist` (`index.html:790-857`, `app.js:11885-12196`), measured in
-/// `ui-reference/screens/09-artiste.png` (1920 x 1080 screen px, zoom 0.945) and `styles.css:1779-2135`,
-/// `9588-9596`, `9661`, `10464`.
+/// `ui-reference/screens/09-artiste.png` (1920 x 1080 screen px, zoom 0.945) and read from the stylesheet.
 pub mod artist {
   use super::{css, track_row};
 
@@ -1481,7 +1479,7 @@ pub mod karaoke {
   }
 
   /// `.tvk-ambient-blob`: `border-radius: 50%`, `background-size: cover`, `opacity: 0.67` (`styles.css:6323-6333`). `right` and `bottom`
-  /// of the stylesheet are converted to left and top edges. The keyframes come from `styles.css:6365-6384`.
+  /// of the stylesheet are converted to left and top edges. The keyframes are those of Riff.
   pub const ORBS: [Orb; 4] = [
     // `.b1` : 78 %, `top: -22%`, `left: -18%`, `tvkOrbit1 17s` (`styles.css:6334-6338`).
     Orb {
@@ -1659,7 +1657,7 @@ pub mod compact {
 }
 
 /// Settings, `#view-settings` and Riff's `.settings-pane`, measured on `ui-reference/screens/21*.png`.
-/// The values come from `styles.css` (`:7259-7352` and `7356-7480` for the frame, `3476-3530` for the rows).
+/// The values come from Riff's stylesheet.
 pub mod settings {
   use super::{css, playbar::FONT_SCALE};
 
@@ -2221,7 +2219,7 @@ pub mod accent {
 
 /// Startup splash (`runRiffSplash`, `app.js:165-215`; `#splash`, `styles.css:9695-9700`). Durations in ms, `cubic-bezier` curves.
 pub mod splash {
-  /// Duration of the logo stroke and zoom (`app.js:199` and `app.js:206`, `duration: 920`).
+  /// Duration of the logo stroke and zoom (`duration: 920`).
   pub const DRAW_MS: f32 = 920.0;
   /// Curve of the stroke and zoom, applied to the global progress then linear interpolation between keyframes (`app.js:199`, `easing`).
   pub const DRAW_CURVE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
@@ -2262,8 +2260,8 @@ pub mod motion {
   pub const VIEW_OFFSET: f32 = css(16.0);
   pub const VIEW_SCALE_FROM: f32 = 0.96;
 
-  /// `--hl`, `background-color`, `color`: `.18s ease` (`styles.css:7509`, which wins with `!important` over the `70ms`/`100ms` of
-  /// `styles.css:131-147`). Measured on `08b-survol-bouton`: fade ends at 180 ms.
+  /// `--hl`, `background-color`, `color`: `.18s ease` (`styles.css:7509`, which wins with `!important` over the general
+  /// `70ms`/`100ms` rule). Measured on `08b-survol-bouton`: fade ends at 180 ms.
   pub const HOVER_MS: f32 = 180.0;
   /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.
   pub const HOVER_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
@@ -2311,7 +2309,7 @@ pub mod touch {
   /// `--hl` on button hover: 8 % (`styles.css:7516`).
   pub const HOVER_SHARE: f32 = 0.08;
   /// `.setting-item:hover { --hl: 4% }` (`styles.css:7520`, in `@media (hover: hover)`, `styles.css:7517`): `on-surface` at 4 % over the background
-  /// of the row. `.setting-item` is in the `:is(...)` list of `styles.css:7507`: `--hl` follows `.18s ease` (`styles.css:7509`, like
+  /// of the row. `.setting-item` is in the `:is(...)` list: `--hl` follows `.18s ease` (`styles.css:7509`, like
   /// `motion::HOVER`) and `body.perf` cuts the transition (`styles.css:7541`). No animated radius or ripple: the radius list (`7511-7515`)
   /// does not contain `.setting-item`.
   pub const SETTING_HOVER_SHARE: f32 = 0.04;

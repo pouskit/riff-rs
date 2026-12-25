@@ -118,7 +118,7 @@ impl Default for TvkStyle {
 }
 
 impl TvkStyle {
-  /// Bounds of the sliders of `index.html`.
+  /// Bounds of the sliders of Riff.
   pub const SIZE: (u32, u32) = (60, 160);
   pub const WEIGHT: (u32, u32) = (400, 900);
   pub const GAP: (u32, u32) = (4, 40);

@@ -1,6 +1,6 @@
 //! "My files" view `#view-local` of Riff 44.1.1 (`index.html:668-690`, `app.js:12653-12814`,
 //! `styles.css:1483-1493`, `1543-1570`, `3303-3340`): header reduced to the two add buttons (title and
-//! subtitle hidden by `styles.css:1483`), search field, album row, then the list of tracks or
+//! subtitle hidden), search field, album row, then the list of tracks or
 //! the empty message. The page scrolls as one block. See [`tokens::local`].
 
 use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};

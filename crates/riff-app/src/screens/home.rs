@@ -464,7 +464,7 @@ impl Spinner {
   }
 
   /// `(dasharray, dashoffset, rotation in radians)` at `elapsed`. Under reduction (`reduced`), `m3Rotate` and `m3Dash` (not `!important`,
-  /// `styles.css:3373`, `3384`) end immediately and the spinner returns to `styles.css:3381-3382`: arc of 80 units from 3 o'clock, no rotation.
+  /// `styles.css:3373`, `3384`) end immediately and the spinner returns to its rest shape: arc of 80 units from 3 o'clock, no rotation.
   fn pose(elapsed: Duration, reduced: bool) -> (f32, f32, f32) {
     if reduced {
       return (metrics::SPINNER_BASE_DASH, 0.0, 0.0);

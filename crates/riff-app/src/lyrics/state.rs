@@ -26,7 +26,7 @@ pub fn tvk_font(window_width: f32) -> f32 {
   (window_width / tokens::ZOOM * 0.032).clamp(28.8, 44.8) * tokens::ZOOM
 }
 pub const LINE_HEIGHT: f32 = 1.45;
-/// `.tv-karaoke-content .lyric-line`: `line-height: 1.5` (`styles.css:6554-6560`), more precise than `1.45` of `styles.css:8348`.
+/// `.tv-karaoke-content .lyric-line`: `line-height: 1.5` (`styles.css:6554-6560`), more precise than the `1.45` of the general rule.
 pub const TVK_LINE_HEIGHT: f32 = 1.5;
 pub const LINE_PADDING_Y: f32 = 8.0;
 pub const LINE_PADDING_X: f32 = 12.0;

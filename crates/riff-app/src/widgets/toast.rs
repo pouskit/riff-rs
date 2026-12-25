@@ -1,4 +1,4 @@
-//! Notification queue, like `showToast` of `app.js`: one at a time, 10 waiting at most. Each notification is a
+//! Notification queue, like Riff's `showToast`: one at a time, 10 waiting at most. Each notification is a
 //! droplet that falls from the top of the window (`dropletToastIn`) then rises back (`dropletToastOut`), drawn in a canvas
 //! because Riff's `transform: translateY() scaleY() scaleX()` does not exist for iced widgets.
 
@@ -51,7 +51,7 @@ pub struct Toast {
   pub shown_at: Option<Instant>,
   /// Instant of the `.leaving` class (start of `dropletToastOut`).
   pub leaving_at: Option<Instant>,
-  /// Duration of the running close timer: `remaining` of `app.js:508`, reduced by the time elapsed at each hover enter.
+  /// Duration of the running close timer: Riff's `remaining`, reduced by the time elapsed at each hover enter.
   pub remaining: Duration,
   /// Start of the timer resumed on hover exit (`startTimestamp`, `app.js:524`). `None`: the timer dates from `shown_at`.
   pub timer_from: Option<Instant>,
@@ -274,7 +274,7 @@ impl Toasts {
     }
   }
 
-  /// `dismiss` of `app.js:513-525`: the `.leaving` class starts at `now`. No effect if `id` is not the shown
+  /// Riff's `dismiss`: the `.leaving` class starts at `now`. No effect if `id` is not the shown
   /// notification or if it is already leaving (the click and the timer can both arrive).
   pub fn begin_leave(&mut self, id: u64, now: Instant) {
     if let Some(toast) = self.active.as_mut().filter(|toast| toast.id == id) {
@@ -357,7 +357,7 @@ fn capitalized(message: &str) -> String {
   })
 }
 
-/// Notification colors: the background follows `--toast-bg`, i.e. `surface-container-highest-solid` that `app.js:1170-1183` sets
+/// Notification colors: the background follows `--toast-bg`, i.e. `surface-container-highest-solid`, set
 /// on `surface-container-highest` (`styles.css:4647`); the text follows `on-surface`, the `info` icon follows `primary`, `error`
 /// follows `error` (`styles.css:4683-4723`).
 #[derive(Debug, Clone, Copy)]
@@ -599,7 +599,7 @@ fn shadow(frame: &mut Frame, left: f32, right: f32, height: f32, radius: f32, op
   }
 }
 
-/// 24 x 24 SVG icon of `app.js:488-497`, scaled into the `tokens::ICON` box whose top left corner is `at`.
+/// 24 x 24 SVG icon of Riff, scaled into the `tokens::ICON` box whose top left corner is `at`.
 /// `pen`: stroke width already multiplied by the scale of the current transform.
 fn icon(frame: &mut Frame, kind: ToastKind, at: Point, color: Color, pen: f32) {
   let k = tokens::ICON / 24.0;

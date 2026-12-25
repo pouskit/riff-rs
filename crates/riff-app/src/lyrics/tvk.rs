@@ -58,7 +58,7 @@ impl TvkFont {
     Self::Condensed,
   ];
 
-  /// Label of `index.html`.
+  /// Text shown in the panel.
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
@@ -71,7 +71,7 @@ impl TvkFont {
     }
   }
 
-  /// `data-value` of `index.html`, written to `riff_tvk`.
+  /// Value written to `riff_tvk`.
   #[must_use]
   pub const fn stored(self) -> &'static str {
     match self {
@@ -274,7 +274,7 @@ pub fn geometry(window: Size) -> Geometry {
   }
 }
 
-/// Panel sliders, with the bounds and step of `index.html`.
+/// Panel sliders, with the bounds and step of Riff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TvkSlider {
   Size,
@@ -774,7 +774,7 @@ impl App {
       }
       TvkMessage::Visualizer(on) => visual.tvk_visualizer = on,
       TvkMessage::ToggleCoverMode => visual.tvk_cover_mode = !visual.tvk_cover_mode,
-      // `app.js:7734`: the style and the visualizer. Not the cover mode. Unknown keys stay.
+      // Reset restores the style and the visualizer. Not the cover mode. Unknown keys stay.
       TvkMessage::Reset => {
         visual.tvk = TvkStyle {
           extra: std::mem::take(&mut visual.tvk.extra),

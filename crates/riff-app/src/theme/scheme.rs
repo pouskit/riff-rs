@@ -113,7 +113,7 @@ fn hue_saturation(color: Rgb) -> (f64, f64) {
   ((hue * 60.0).round(), (saturation * 100.0).round())
 }
 
-/// M3 scheme with the settings of the `Theme` page. Surfaces follow the formulas of `app.js:1199` and `:1260`,
+/// M3 scheme with the settings of the `Theme` page. Surfaces follow the formulas of Riff,
 /// colors come from `material-colors`, with chroma reduced by the intensity.
 #[must_use]
 pub fn styled(accent: Rgb, dark: bool, style: ThemeStyle) -> Scheme {

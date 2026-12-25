@@ -82,7 +82,7 @@ impl Roles {
   }
 }
 
-/// `+N` for a positive value, `N` otherwise: `${v > 0 ? '+' : ''}${v}` of `app.js:3746`.
+/// `+N` for a positive value, `N` otherwise.
 fn signed(value: f32) -> String {
   let value = value.round() as i32;
   if value > 0 {
@@ -384,7 +384,7 @@ fn sound_slider(roles: Roles, app: &App, field: SoundField) -> Element<'static, 
   )
 }
 
-/// A slider setting: name and value, then the slider (`.setting-item` of `index.html:3067`).
+/// A slider setting: name and value, then the slider (`.setting-item`).
 fn slider_item(
   roles: Roles,
   app: &App,

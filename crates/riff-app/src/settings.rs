@@ -28,7 +28,7 @@ const DEFAULT_INTENSITY: u8 = 85;
 const DEFAULT_PALETTE_STYLE: &str = "classic";
 /// Bornes de `settings-slider-scale` (`index.html:990`).
 pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
-/// Value of `settings-slider-scale` in `index.html`.
+/// Value of `settings-slider-scale` in Riff.
 const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
 const DEFAULT_CATEGORY: &str = "appearance";

@@ -80,7 +80,7 @@ pub enum Screen {
 }
 
 impl Screen {
-  /// Riff's sidebar `nav-item` entries, in `index.html` order.
+  /// Riff's sidebar `nav-item` entries, in Riff's order.
   pub const NAV: [Self; 7] = [
     Self::Home,
     Self::Explore,

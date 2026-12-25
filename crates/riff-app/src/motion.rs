@@ -119,7 +119,7 @@ pub fn set_perf(on: bool) {
 
 /// Riff rules that stop an animation: `html.force-reduced-motion *` (`styles.css:182-189`) only wins over a
 /// declaration without `!important`, or earlier in the sheet and less specific; `body.perf` acts through its own rules
-/// (`transition: none`, `animation: none`) and by `app.js` guards. Each animation says which ones target it.
+/// (`transition: none`, `animation: none`) and by guards in the script. Each animation says which ones target it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gate {
   reduced: bool,
@@ -486,14 +486,14 @@ pub struct RipplePose {
 }
 
 /// Single entry point of performance mode: `body.perf` cuts the ripples (`ripple-host` at `display: none`, `styles.css:7540`;
-/// guard of `app.js:2624`). Reduced motion does not cut them: `rippleOut` (`styles.css:7503`, without `!important`) ends at
+/// guard in the script). Reduced motion does not cut them: `rippleOut` (`styles.css:7503`, without `!important`) ends at
 /// the instant, see `Ripple::progress`.
 #[must_use]
 pub fn ripples_enabled() -> bool {
   !perf()
 }
 
-/// `app.js:2630`: the ripple diameter is twice the distance from the point to the farthest corner; here the radius.
+/// The ripple diameter is twice the distance from the point to the farthest corner; here the radius.
 #[must_use]
 pub fn ripple_reach(origin: Point, size: Size) -> f32 {
   (origin.x.max(size.width - origin.x)).hypot(origin.y.max(size.height - origin.y))
@@ -646,7 +646,7 @@ struct PressRun {
 }
 
 impl PressRun {
-  /// `transition: none !important` of `body.perf` (`styles.css:7541`) wins over the `!important` of `styles.css:7509`: the background is instant.
+  /// `transition: none !important` of `body.perf` (`styles.css:7541`) wins over the `!important` of the `:is(...)` rule: the background is instant.
   fn duration_ms() -> f32 {
     effective_ms(Gate::PERF, tokens_touch::PRESS_MS)
   }
@@ -874,7 +874,7 @@ fn eased_pose(eased: f32, offset: f32, scale_from: f32) -> ViewPose {
   }
 }
 
-/// View transition (`.content-view.active`, `switchView` `app.js:13724`).
+/// View transition (`.content-view.active`, `switchView`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ViewMotion {
   /// False outside the running application (bench, tests): navigation sets the screen at rest there, like the splash.
@@ -883,7 +883,7 @@ pub struct ViewMotion {
 }
 
 impl ViewMotion {
-  /// `.content-view` of `index.html`: the settings (modal), the playlists drawer and the development screen are not part of it.
+  /// Not a `.content-view` in Riff: the settings (modal), the playlists drawer and the development screen.
   #[must_use]
   pub const fn is_view(screen: Screen) -> bool {
     !matches!(screen, Screen::Settings | Screen::Playlists | Screen::Dev)
