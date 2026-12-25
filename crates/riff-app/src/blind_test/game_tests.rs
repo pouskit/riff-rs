@@ -78,7 +78,7 @@ pub(super) fn listening(tracks: usize) -> App {
   app
 }
 
-fn blind(app: &mut App, message: BlindMessage) -> Vec<Effect> {
+pub(super) fn blind(app: &mut App, message: BlindMessage) -> Vec<Effect> {
   app.update(Message::BlindTest(message))
 }
 
@@ -131,7 +131,7 @@ fn source(app: &App) -> Track {
     .0
 }
 
-fn resolved_track(effects: &[Effect]) -> Option<(&Track, Duration)> {
+pub(super) fn resolved_track(effects: &[Effect]) -> Option<(&Track, Duration)> {
   effects.iter().find_map(|effect| match effect {
     Effect::ResolveTrack { track, start, .. } => Some((&**track, *start)),
     _ => None,

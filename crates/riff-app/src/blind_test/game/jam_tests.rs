@@ -3,7 +3,8 @@
 
 use super::super::UNAVAILABLE;
 use super::super::tests::{
-  app_with, heard, listening, loaded, position, resolved, right_place, sound, start, track,
+  app_with, blind, heard, listening, loaded, position, resolved, resolved_track, right_place,
+  sound, start, track,
 };
 use super::*;
 use crate::app::Message;
@@ -410,6 +411,20 @@ fn a_guest_asks_for_nothing_the_host_would_refuse() {
   // Nor do they start a game of their own.
   let effects = start(&mut guest);
   assert!(game(&guest).guest, "{effects:?}");
+}
+
+#[test]
+fn the_host_plays_on_where_it_was_after_the_game() {
+  let mut host = hosting(listening(6));
+  start(&mut host);
+  sound(&mut host);
+  blind(&mut host, BlindMessage::Stop);
+  let at = host.playback.position;
+  assert_eq!(at, Duration::from_secs(42));
+  let effects = host.update(Message::Player(crate::ui::PlayerMessage::TogglePlay));
+  assert_eq!(resolved_track(&effects).unwrap().1, at);
+  sound(&mut host);
+  assert!(host.playback.is_playing);
 }
 
 #[test]

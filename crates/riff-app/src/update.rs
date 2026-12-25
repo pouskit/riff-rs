@@ -2016,8 +2016,19 @@ impl App {
       && (self.playback.duration.is_none()
         || self.duration_secs() - self.playback.position.as_secs_f64() < 0.5)
     {
+      // Given back by the blind test of a jam: not loaded, but its position is shown.
+      let at = match self.playback.duration {
+        None => self.playback.position,
+        Some(_) => Duration::ZERO,
+      };
       self.listen = None;
-      return self.start_current(None);
+      // Marks the track as loading: without it, the engine would play while the bar says paused.
+      self.player.restart_current();
+      return if at.is_zero() {
+        self.start_current(None)
+      } else {
+        self.start_current_at(at)
+      };
     }
     self.playback.is_playing = true;
     vec![Effect::AudioPlay, self.state_effect(true)]

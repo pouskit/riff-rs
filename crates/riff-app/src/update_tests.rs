@@ -6773,6 +6773,23 @@ fn a_refused_connection_stops_without_a_retry_and_play_asks_again() {
   let effects = player(&mut app, PlayerMessage::TogglePlay);
   assert!(resolved(&effects).is_some(), "{effects:?}");
   assert_eq!(current_id(&app), "a");
+  loaded(&mut app);
+  assert!(app.playback.is_playing, "what is heard can be paused");
+}
+
+#[test]
+fn play_after_the_end_of_the_queue_is_shown_as_playing() {
+  let mut app = app();
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  app.player.loading = false;
+  app.playback.is_playing = false;
+  app.playback.duration = None;
+  let effects = player(&mut app, PlayerMessage::TogglePlay);
+  assert!(resolved(&effects).is_some(), "{effects:?}");
+  loaded(&mut app);
+  assert!(app.playback.is_playing);
 }
 
 #[test]

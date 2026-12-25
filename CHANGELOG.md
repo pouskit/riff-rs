@@ -80,6 +80,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Play button:** pressing Play on a track that is no longer loaded (YouTube refused it, a blind test in a Jam just ended) plays it with the bar in the right state. Until then the sound started while Riff said "paused", so it could not be paused and the guests of a Jam stayed silent. After a blind test in a Jam, the track also resumes where it was.
 - **Joining a Jam:** a guest starts at the position of the host at once. Until then, the guest was late for a few seconds, by the time since the last message of the host, then jumped.
 - **Jam panel:** the name field shows the name the others will see, instead of staying empty.
 - **Audio window in a Jam:** "Only for you" has its own line under "Volume gain", it was cut in French.

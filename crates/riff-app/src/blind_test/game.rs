@@ -805,7 +805,7 @@ impl App {
     effects.extend(self.sync_track_sound());
     if self.player.current.is_some() {
       self.playback.position = position;
-      // In a jam the resume does not run: the track then starts from its beginning.
+      // In a jam the resume does not run: `toggle_play` restarts the track at this position.
       if self.jam.is_none() {
         self.resume_arm(position);
       }
