@@ -69,29 +69,32 @@ impl SegmentUrls {
         .count();
       prefix_len = prefix_len.min(common);
     }
-    while !first.is_char_boundary(prefix_len) {
-      prefix_len -= 1;
-    }
-    let rest = &first[prefix_len..];
+    let (prefix, rest) = first.split_at(first.floor_char_boundary(prefix_len));
+    let prefix_len = prefix.len();
     let mut suffix_len = rest.len();
     for url in &urls[1..] {
       let common = rest
         .bytes()
         .rev()
-        .zip(url[prefix_len..].bytes().rev())
+        .zip(url.bytes().skip(prefix_len).rev())
         .take_while(|(a, b)| a == b)
         .count();
       suffix_len = suffix_len.min(common);
     }
-    while !rest.is_char_boundary(rest.len() - suffix_len) {
-      suffix_len -= 1;
-    }
+    let (_, suffix) = rest.split_at(rest.ceil_char_boundary(rest.len() - suffix_len));
     Self {
-      prefix: first[..prefix_len].to_string(),
-      suffix: rest[rest.len() - suffix_len..].to_string(),
+      prefix: prefix.to_string(),
+      suffix: suffix.to_string(),
+      // Every URL starts with `prefix` and ends with `suffix`: the middle is never missing.
       middles: urls
         .iter()
-        .map(|url| url[prefix_len..url.len() - suffix_len].into())
+        .map(|url| {
+          url
+            .strip_prefix(prefix)
+            .and_then(|url| url.strip_suffix(suffix))
+            .unwrap_or_default()
+            .into()
+        })
         .collect(),
     }
   }
@@ -131,21 +134,15 @@ pub enum Playlist {
 
 /// `KEY=value,KEY="value, with comma"` attributes of a tag line.
 fn attributes(list: &str) -> Vec<(&str, &str)> {
-  let mut out = Vec::new();
-  let (mut start, mut quoted) = (0, false);
-  for (at, ch) in list.char_indices().chain([(list.len(), ',')]) {
-    match ch {
-      '"' => quoted = !quoted,
-      ',' if !quoted => {
-        if let Some((key, value)) = list[start..at].split_once('=') {
-          out.push((key.trim(), value.trim().trim_matches('"')));
-        }
-        start = at + 1;
-      }
-      _ => {}
-    }
-  }
-  out
+  let mut quoted = false;
+  list
+    .split(|ch| {
+      quoted ^= ch == '"';
+      ch == ',' && !quoted
+    })
+    .filter_map(|part| part.split_once('='))
+    .map(|(key, value)| (key.trim(), value.trim().trim_matches('"')))
+    .collect()
 }
 
 fn attribute<'a>(list: &[(&'a str, &'a str)], key: &str) -> Option<&'a str> {
@@ -637,5 +634,32 @@ s.m4s
       stale_if_cached(HlsError::Encrypted, false),
       HlsError::Encrypted
     );
+  }
+
+  #[test]
+  fn attributes_are_split_outside_quotes_in_any_script() {
+    assert_eq!(
+      attributes(r#"A=é,B="日,é",C=,日"#),
+      vec![("A", "é"), ("B", "日,é"), ("C", "")]
+    );
+    assert!(attributes("").is_empty());
+  }
+
+  #[test]
+  fn segment_urls_are_shared_on_character_boundaries() {
+    for urls in [
+      ["https://h/é/é.ts?s=日", "https://h/é/è.ts?s=日"],
+      ["u/é.ts", "u/ĩ.ts"],
+      ["日é", "日"],
+      ["é日", ""],
+      ["", ""],
+    ] {
+      let urls = urls.map(str::to_string);
+      let segments = SegmentUrls::new(&urls);
+      assert_eq!(segments.len(), 2);
+      for (index, url) in urls.iter().enumerate() {
+        assert_eq!(segments.get(index).as_ref(), Some(url));
+      }
+    }
   }
 }

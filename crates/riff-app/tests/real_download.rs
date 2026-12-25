@@ -50,11 +50,10 @@ fn probe(file: &Path) -> Value {
 }
 
 fn stream<'a>(probe: &'a Value, kind: &str) -> Option<&'a Value> {
-  probe["streams"]
-    .as_array()
-    .unwrap()
-    .iter()
-    .find(|stream| stream["codec_type"] == kind)
+  let Some(streams) = probe["streams"].as_array() else {
+    panic!("no stream list")
+  };
+  streams.iter().find(|stream| stream["codec_type"] == kind)
 }
 
 fn tag(probe: &Value, key: &str) -> String {

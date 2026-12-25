@@ -75,7 +75,11 @@ fn is_youtube_id(id: &str) -> bool {
       "cand_", "dz_", "it_", "sp_", "ym_", "alb_", "local_", "track_",
     ]
     .iter()
-    .any(|prefix| id.len() >= prefix.len() && id[..prefix.len()].eq_ignore_ascii_case(prefix))
+    .any(|prefix| {
+      id.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+    })
 }
 
 /// `getTrackCanonicalId`: platform, then identifier, URL, or title, artist and duration. A YouTube video has one
@@ -201,5 +205,13 @@ mod tests {
       canonical_id(&json!({ "platform": "youtube", "id": "cand_abc1234" })),
       "youtube:cand_abc1234"
     );
+  }
+
+  #[test]
+  fn a_youtube_id_is_never_read_out_of_other_scripts() {
+    assert!(is_youtube_id("abcdefghijk"));
+    for other in ["", "é日abcdef", "日日日ab", "dz_abcdefgh", "LOCAL_abcde"] {
+      assert!(!is_youtube_id(other), "{other}");
+    }
   }
 }

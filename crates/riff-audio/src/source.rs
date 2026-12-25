@@ -396,6 +396,7 @@ pub(crate) fn open(source: &Source) -> Result<(Box<dyn MediaSource>, Hint), Audi
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::sync::PoisonError;
   use std::sync::atomic::{AtomicUsize, Ordering};
 
   struct CountingFetcher {
@@ -566,7 +567,11 @@ mod tests {
 
   impl SegmentFetcher for FakeSegments {
     fn fetch(&self, index: usize) -> io::Result<Box<dyn Read + Send>> {
-      self.calls.lock().expect("lock").push(index);
+      self
+        .calls
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(index);
       if self.fail_at == Some(index) {
         return Err(io::Error::other("segment unavailable"));
       }

@@ -351,3 +351,15 @@ fn a_folder_no_longer_followed_keeps_its_tracks() {
   assert!(app.data.removed_local_paths.is_empty());
   assert!(app.ui.local_missing.is_empty());
 }
+
+#[test]
+fn a_long_shared_folder_name_loses_its_start_on_a_character() {
+  let long = format!("{}/m", "é日".repeat(50));
+  let folders = [long.clone(), "x/m".to_string()];
+  assert_eq!(
+    folder_label(&long, &folders),
+    format!("…{}/m", "é日".repeat(39))
+  );
+  assert_eq!(folder_label("é日", &[]), "é日");
+  assert_eq!(folder_label("", &[]), "");
+}

@@ -64,12 +64,13 @@ fn http_status(err: &(dyn std::error::Error + 'static)) -> Option<u16> {
 }
 
 fn parse_http_status(text: &str) -> Option<u16> {
-  let after = &text[text.find("HttpRequest")? + "HttpRequest".len()..];
+  let (_, after) = text.split_once("HttpRequest")?;
   let digits = after.split_once("status:")?.1.trim_start();
-  let end = digits
-    .find(|c: char| !c.is_ascii_digit())
-    .unwrap_or(digits.len());
-  digits[..end].parse().ok()
+  digits
+    .split(|c: char| !c.is_ascii_digit())
+    .next()?
+    .parse()
+    .ok()
 }
 
 impl Relay for RelayClient {
@@ -1045,5 +1046,16 @@ mod tests {
       None
     );
     assert_eq!(parse_http_status("HttpRequest { status: oops }"), None);
+  }
+
+  #[test]
+  fn a_relay_status_is_read_among_other_scripts() {
+    assert_eq!(
+      parse_http_status("é HttpRequest { 日, status: 404é }"),
+      Some(404)
+    );
+    for none in ["", "é日", "HttpRequest", "HttpRequest status: é"] {
+      assert_eq!(parse_http_status(none), None, "{none}");
+    }
   }
 }

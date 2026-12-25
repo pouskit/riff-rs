@@ -48,9 +48,10 @@ fn ui(app: &mut App, message: UiMessage) -> Vec<Effect> {
 /// One keystroke per character, as typed by hand.
 fn typed(app: &mut App, text: &str) -> Vec<Effect> {
   let mut effects = Vec::new();
-  for (end, c) in text.char_indices() {
-    let value = text[..end + c.len_utf8()].to_string();
-    effects.extend(ui(app, UiMessage::SearchInput(value)));
+  let mut value = String::new();
+  for c in text.chars() {
+    value.push(c);
+    effects.extend(ui(app, UiMessage::SearchInput(value.clone())));
   }
   effects
 }

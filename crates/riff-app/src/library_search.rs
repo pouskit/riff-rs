@@ -172,11 +172,11 @@ impl LibraryIndex {
   /// tie, then the library order. `data` is the library the index was built from.
   #[must_use]
   pub fn find(&self, data: &UserData, typed: &str, limit: usize) -> Vec<LibraryHit> {
-    let end = typed
+    let cut = typed
       .char_indices()
       .nth(MAX_TYPED)
-      .map_or(typed.len(), |(end, _)| end);
-    let typed = fold(&typed[..end]);
+      .and_then(|(end, _)| typed.get(..end));
+    let typed = fold(cut.unwrap_or(typed));
     if typed.is_empty() {
       return Vec::new();
     }
@@ -441,5 +441,16 @@ mod tests {
       ..UserData::default()
     };
     assert!(find(&data, &"sexy ".repeat(200_000)).len() <= 1);
+  }
+
+  #[test]
+  fn a_typed_text_past_the_bound_is_cut_on_a_character() {
+    let title = "日é".repeat(MAX_TYPED / 2);
+    let data = UserData {
+      favorites: vec![track("Zaz", &title)],
+      ..UserData::default()
+    };
+    assert_eq!(find(&data, &format!("{title}日é")).len(), 1);
+    assert!(find(&data, "").is_empty());
   }
 }

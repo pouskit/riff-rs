@@ -2,7 +2,7 @@
 
 use crate::consent::{CONSENT_FILE, Consent, ConsentState};
 use crate::manifest::{self, MAX_SOURCE_BYTES, Manifest, PluginSource};
-use crate::runtime::state_path;
+use crate::runtime::{state_path, write_atomic};
 use std::fs;
 use std::path::Path;
 
@@ -50,7 +50,7 @@ fn first_launch(dir: &Path) {
   let _ = fs::create_dir_all(dir);
   let hello = dir.join(HELLO_FILE);
   if !hello.exists() {
-    let _ = fs::write(&hello, HELLO_SOURCE);
+    let _ = write_atomic(&hello, HELLO_SOURCE.as_bytes());
   }
   let _ = Consent::default().save(&consent);
 }
@@ -128,8 +128,7 @@ pub fn import(dir: &Path, source_path: &Path) -> Result<String, String> {
   }
   let bytes = fs::read(source_path).map_err(|err| err.to_string())?;
   manifest::from_bytes(&file, &bytes).map_err(|err| err.to_string())?;
-  fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-  fs::write(dir.join(&file), &bytes).map_err(|err| err.to_string())?;
+  write_atomic(&dir.join(&file), &bytes).map_err(|err| err.to_string())?;
   Ok(file)
 }
 
@@ -279,5 +278,25 @@ mod tests {
     let source = manifest::from_bytes(HELLO_FILE, HELLO_SOURCE.as_bytes()).unwrap();
     assert_eq!(source.manifest.permissions, vec![crate::Permission::Notify]);
     crate::sandbox::compile(HELLO_SOURCE).unwrap();
+  }
+
+  #[test]
+  fn an_imported_plugin_is_replaced_whole() {
+    let (from, dir) = (temp_dir("atomic-from"), temp_dir("atomic"));
+    fs::write(from.join("ok.rhai"), "// @name New\n").unwrap();
+    fs::write(dir.join("ok.rhai"), "// @name Old\n").unwrap();
+    fs::hard_link(dir.join("ok.rhai"), dir.join("kept")).unwrap();
+    assert_eq!(
+      import(&dir, &from.join("ok.rhai")),
+      Ok("ok.rhai".to_string())
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("ok.rhai")).unwrap(),
+      "// @name New\n"
+    );
+    assert_eq!(
+      fs::read_to_string(dir.join("kept")).unwrap(),
+      "// @name Old\n"
+    );
   }
 }

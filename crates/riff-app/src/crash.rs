@@ -5,6 +5,7 @@
 
 use riff_core::logging::{redact, redact_urls};
 use riff_core::maintenance::hide_home;
+use riff_core::persist;
 use std::backtrace::Backtrace;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -270,7 +271,7 @@ impl Recorder {
       && let Some(name) = known.or(written).or_else(|| report_names(&self.dir).pop())
       && !self.marked.swap(true, Ordering::Relaxed)
     {
-      let _ = fs::write(self.dir.join(MARKER), name);
+      let _ = persist::write_atomic(&self.dir.join(MARKER), name.as_bytes());
     }
   }
 
@@ -718,5 +719,18 @@ mod tests {
       assert_eq!(take_pending(&logs), None, "{content:.60}");
       assert!(!logs.join(MARKER).exists());
     }
+  }
+
+  #[test]
+  fn the_crash_marker_is_replaced_whole() {
+    let dir = TempDir::new("crash-marker");
+    fs::write(dir.join(MARKER), "old").unwrap();
+    fs::hard_link(dir.join(MARKER), dir.join("kept")).unwrap();
+    recorder(&dir).record(&panic_on("main", true));
+    assert_eq!(fs::read_to_string(dir.join("kept")).unwrap(), "old");
+    assert_eq!(
+      fs::read_to_string(dir.join(MARKER)).unwrap(),
+      reports(&dir)[0]
+    );
   }
 }

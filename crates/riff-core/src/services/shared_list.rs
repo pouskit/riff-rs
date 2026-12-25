@@ -52,7 +52,8 @@ impl SharedList {
   /// The part of a link after its address, the name cut to 120 bytes.
   #[must_use]
   pub fn write(&self) -> String {
-    let name = &self.name[..self.name.floor_char_boundary(MAX_NAME_BYTES)];
+    let end = self.name.floor_char_boundary(MAX_NAME_BYTES);
+    let name = self.name.get(..end).unwrap_or(&self.name);
     format!(
       "{VERSION}{}.{}",
       URL_SAFE_NO_PAD.encode(name.trim_end()),
@@ -171,7 +172,7 @@ mod tests {
       format!("01.eA.{}", id(1)),
       format!("eA.{}", id(1)),
       // Cut links.
-      good[..good.len() - 1].to_string(),
+      good.split_at(good.len() - 1).0.to_string(),
       format!("{good}a"),
       format!("{good}.{}", id(2)),
       format!("{good}/"),

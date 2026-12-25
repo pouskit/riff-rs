@@ -32,9 +32,9 @@ impl Outline {
   /// # Errors
   /// No `d` attribute, command other than `M`, `L`, `C`, `Z`, or missing number.
   pub fn from_svg(svg: &str) -> Result<Self, String> {
-    let start = svg.find(" d=\"").ok_or("no d attribute")? + 4;
-    let end = svg[start..].find('"').ok_or("unclosed d attribute")? + start;
-    Self::from_path_data(&svg[start..end])
+    let (_, after) = svg.split_once(" d=\"").ok_or("no d attribute")?;
+    let (data, _) = after.split_once('"').ok_or("unclosed d attribute")?;
+    Self::from_path_data(data)
   }
 
   /// Flattens the absolute `M`, `L`, `C` and `Z` commands (implicit repetition included).
@@ -183,7 +183,9 @@ impl<'a> Tokens<'a> {
   }
 
   fn advance(&mut self) {
-    self.rest = &self.rest[1..];
+    let mut chars = self.rest.chars();
+    chars.next();
+    self.rest = chars.as_str();
   }
 
   fn has_number(&mut self) -> bool {
@@ -197,15 +199,18 @@ impl<'a> Tokens<'a> {
 
   fn number(&mut self) -> Result<f32, String> {
     self.skip_separators();
+    // A sign opens a number or follows its exponent mark.
+    let mut previous = None;
     let end = self
       .rest
       .char_indices()
-      .find(|&(i, c)| {
+      .find(|&(_, c)| {
+        let signed = matches!(previous.replace(c), None | Some('e' | 'E'));
         !(c.is_ascii_digit()
           || c == '.'
           || c == 'e'
           || c == 'E'
-          || ((c == '-' || c == '+') && (i == 0 || self.rest[..i].ends_with(['e', 'E']))))
+          || ((c == '-' || c == '+') && signed))
       })
       .map_or(self.rest.len(), |(i, _)| i);
     let (text, rest) = self.rest.split_at(end);
@@ -681,5 +686,32 @@ mod tests {
       .fold(0.0_f32, f32::max);
     assert!((peak - 1.0408).abs() < 2e-3, "{peak}");
     assert!((bezier_ease(curve, 1.0) - 1.0).abs() < f32::EPSILON);
+  }
+
+  #[test]
+  fn the_path_reader_refuses_other_scripts_without_panicking() {
+    let svg = Outline::from_svg(r##"<path d="M0 0L1 1"/>"##).expect("path");
+    assert_eq!(svg.subpaths, vec![vec![(0.0, 0.0), (1.0, 1.0)]]);
+    for bad in ["", "é日", r##"<path d="é日"##] {
+      assert!(Outline::from_svg(bad).is_err(), "{bad}");
+    }
+    let signed = Outline::from_path_data("M1e-1 0L-1-2").expect("signs");
+    assert_eq!(signed.subpaths, vec![vec![(0.1, 0.0), (-1.0, -2.0)]]);
+    assert!(
+      Outline::from_path_data("é日")
+        .expect("no command")
+        .subpaths
+        .is_empty()
+    );
+    assert!(
+      Outline::from_path_data("")
+        .expect("empty")
+        .subpaths
+        .is_empty()
+    );
+    for bad in ["M é 日", "M1é 2", "M1 2é-3"] {
+      let read = Outline::from_path_data(bad);
+      assert_eq!(read.is_err(), bad != "M1 2é-3", "{bad}");
+    }
   }
 }

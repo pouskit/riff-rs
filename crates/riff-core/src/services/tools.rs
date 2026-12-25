@@ -1,5 +1,6 @@
 use super::ytdlp::execute_yt_dlp;
 use super::*;
+use crate::persist;
 use sha2::Sha256;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -195,7 +196,7 @@ fn mark_path(bin: &Path, tool: Tool) -> PathBuf {
 
 /// Remembers what was installed, one file name per line: a file missing later was removed by someone else.
 fn write_mark(bin: &Path, tool: Tool, files: &[String]) {
-  if let Err(e) = fs::write(mark_path(bin, tool), files.join("\n")) {
+  if let Err(e) = persist::write_atomic(&mark_path(bin, tool), files.join("\n").as_bytes()) {
     logging::log_entry("WARN", &format!("{} mark not written: {e}", tool.name()));
   }
 }
@@ -893,6 +894,11 @@ async fn install_queued(core: Arc<Core>) {
   }
 }
 
+/// Notes the time of this check for the next launches.
+fn write_stamp(stamp: &Path) {
+  let _ = persist::write_atomic(stamp, now_millis().to_string().as_bytes());
+}
+
 /// Checks for an update of the yt-dlp installed in `<data>/bin`: the only automatic request of Riff.
 /// At most once per 24 h, even on failure, can be disabled (`ytdlpAutoUpdate` in `config.json`).
 /// To call after the first screen, never at core startup.
@@ -911,7 +917,7 @@ pub async fn update_yt_dlp_if_managed(core: Arc<Core>) {
   if !yt_dlp_check_due(config::yt_dlp_auto_update(), last_check, now_millis()) {
     return;
   }
-  let _ = fs::write(&stamp, now_millis().to_string());
+  write_stamp(&stamp);
   net::record_external("github.com");
   let bin_s = bin.to_string_lossy().into_owned();
   if let Err(e) = run_command(make_command(&bin, &["-U"]), &bin_s, 120_000).await {
@@ -1385,5 +1391,22 @@ mod tests {
     assert_eq!(expected_hash(&sums, "yt-dlp.exe"), Some(h));
     assert_eq!(expected_hash(&sums, "yt-dlp_x86.exe"), Some("b".repeat(64)));
     assert_eq!(expected_hash(&sums, "absent"), None);
+  }
+
+  #[test]
+  fn the_install_mark_and_the_update_stamp_are_replaced_whole() {
+    let bin = crate::test_temp::TempDir::new("core-tool-atomic");
+    let paths = [mark_path(&bin, Tool::YtDlp), bin.join(UPDATE_STAMP)];
+    for (path, kept) in paths.iter().zip(["kept-mark", "kept-stamp"]) {
+      fs::write(path, "1").unwrap();
+      fs::hard_link(path, bin.join(kept)).unwrap();
+    }
+    write_mark(&bin, Tool::YtDlp, &["yt-dlp".to_string()]);
+    write_stamp(&paths[1]);
+    assert_eq!(fs::read_to_string(&paths[0]).unwrap(), "yt-dlp");
+    assert!(fs::read_to_string(&paths[1]).unwrap().len() > 1);
+    for kept in ["kept-mark", "kept-stamp"] {
+      assert_eq!(fs::read_to_string(bin.join(kept)).unwrap(), "1", "{kept}");
+    }
   }
 }

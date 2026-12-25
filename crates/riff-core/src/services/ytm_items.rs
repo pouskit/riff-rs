@@ -275,7 +275,8 @@ fn cut(text: &str, chars: usize) -> &str {
   text
     .char_indices()
     .nth(chars)
-    .map_or(text, |(end, _)| &text[..end])
+    .and_then(|(end, _)| text.split_at_checked(end))
+    .map_or(text, |(head, _)| head)
 }
 
 fn push_cut(out: &mut String, text: &str) {
@@ -1068,4 +1069,17 @@ pub fn parse_browse(doc: &Value) -> YtmCollection {
   }
   out.continuation = next_tracks_token(shelf);
   out
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_cut_counts_characters_not_bytes() {
+    assert_eq!(cut("é日é", 2), "é日");
+    assert_eq!(cut("é日", 2), "é日");
+    assert_eq!(cut("é日", 0), "");
+    assert_eq!(cut("", 3), "");
+  }
 }

@@ -398,14 +398,14 @@ fn every_route_the_app_names_is_dispatched() {
     let text = std::fs::read_to_string(&path).expect("source");
     for (at, _) in text.match_indices("/api/") {
       // A route opens a literal or follows the `{base}` of a `format!`.
-      if !text[..at].ends_with(['"', '}']) {
+      let (before, rest) = text.split_at(at);
+      if !before.ends_with(['"', '}']) {
         continue;
       }
-      let rest = &text[at..];
       let end = rest
         .find(|c: char| !(c.is_ascii_alphanumeric() || "/-_".contains(c)))
         .unwrap_or(rest.len());
-      let route = &rest[..end];
+      let route = rest.split_at(end).0;
       named += 1;
       let prefixed = route.starts_with("/api/lastfm/") && served.contains("/api/lastfm/");
       if !prefixed && !served.contains(route) {

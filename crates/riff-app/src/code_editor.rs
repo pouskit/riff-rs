@@ -294,12 +294,11 @@ pub fn find_all(
       }
       lower
     };
-    let mut start = 0;
-    while let Some(offset) = haystack[start..].find(&needle_cmp) {
-      let begin = start + offset;
-      found.push((index, begin, begin + needle_cmp.len()));
-      start = begin + needle_cmp.len().max(1);
-    }
+    found.extend(
+      haystack
+        .match_indices(&needle_cmp)
+        .map(|(begin, hit)| (index, begin, begin + hit.len())),
+    );
   }
   found
 }
@@ -715,5 +714,14 @@ mod tests {
     assert_eq!(editor.target, EditorTarget::Plugin("plugin-1.rhai".into()));
     assert!(editor.modified);
     assert_eq!(check(&editor.target, &editor.content.0.text()), None);
+  }
+
+  #[test]
+  fn find_all_gives_byte_positions_in_any_script() {
+    let text = ["é日é日é".to_string(), String::new()];
+    assert_eq!(find_all(&text, "日", true), vec![(0, 2, 5), (0, 7, 10)]);
+    assert_eq!(find_all(&text, "é日é", false), vec![(0, 0, 7)]);
+    assert!(find_all(&[String::new()], "é", true).is_empty());
+    assert!(find_all(&text, "", true).is_empty());
   }
 }

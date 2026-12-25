@@ -122,8 +122,12 @@ fn compare(candidate: &str, current: &str) -> Option<Ordering> {
 }
 
 fn truncate(notes: &str) -> String {
-  match notes.char_indices().nth(MAX_NOTES_CHARS) {
-    Some((end, _)) => format!("{}…", notes[..end].trim_end()),
+  let cut = notes
+    .char_indices()
+    .nth(MAX_NOTES_CHARS)
+    .and_then(|(end, _)| notes.get(..end));
+  match cut {
+    Some(head) => format!("{}…", head.trim_end()),
     None => notes.trim().to_string(),
   }
 }
@@ -316,5 +320,14 @@ mod tests {
       interpret(200, release("v9.9.9-rc.1+build-5").as_bytes(), "0.1.0"),
       Ok(Outcome::Available(_))
     ));
+  }
+
+  #[test]
+  fn long_notes_are_cut_on_a_character() {
+    let cut = truncate(&"é日".repeat(MAX_NOTES_CHARS));
+    assert_eq!(cut.chars().count(), MAX_NOTES_CHARS + 1);
+    assert!(cut.ends_with('…'));
+    assert_eq!(truncate(" é日 "), "é日");
+    assert_eq!(truncate(""), "");
   }
 }

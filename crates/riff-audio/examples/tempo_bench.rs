@@ -242,7 +242,7 @@ fn click_stats(signal: &[f64], spacing_out: f64) -> (f64, f64, f64) {
 }
 
 fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
-  let data_size = u32::try_from(samples.len() * 2).expect("WAV size");
+  let data_size = u32::try_from(samples.len() * 2).map_err(std::io::Error::other)?;
   let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
   bytes.extend_from_slice(b"RIFF");
   bytes.extend_from_slice(&(36 + data_size).to_le_bytes());

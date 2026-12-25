@@ -476,7 +476,11 @@ mod tests {
     struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl Write for Shared {
       fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        let mut written = self
+          .0
+          .lock()
+          .unwrap_or_else(std::sync::PoisonError::into_inner);
+        written.extend_from_slice(bytes);
         Ok(bytes.len())
       }
       fn flush(&mut self) -> io::Result<()> {

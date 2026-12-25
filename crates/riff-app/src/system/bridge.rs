@@ -669,8 +669,15 @@ mod tests {
   fn listen_url(track: Track) -> Option<String> {
     let mut app = playing_app();
     app.player.current = Some(track);
-    let info = discord_info(&app, 1_000_000).unwrap();
-    info.get("url").map(|url| url.as_str().unwrap().to_string())
+    let Some(info) = discord_info(&app, 1_000_000) else {
+      panic!("no activity")
+    };
+    info.get("url").map(|url| {
+      let Some(url) = url.as_str() else {
+        panic!("url is not a text")
+      };
+      url.to_string()
+    })
   }
 
   fn addressed(platform: &str, id: &str, url: &str) -> Track {
