@@ -323,6 +323,15 @@ impl NativeSettings {
     }
   }
 
+  /// Address of the proxy typed in Riff, when it is switched on.
+  #[must_use]
+  pub fn proxy_wanted(&self) -> Option<&str> {
+    self
+      .proxy_active
+      .as_deref()
+      .filter(|address| self.proxy_enabled && !address.trim().is_empty())
+  }
+
   /// Takes over Riff's settings: only known keys, an invalid value keeps the default.
   #[must_use]
   pub fn imported_from(storage: &LegacyStorage) -> Self {

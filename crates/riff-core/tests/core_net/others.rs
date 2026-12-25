@@ -530,71 +530,82 @@ async fn tools_status_reports_the_installed_tools() {
 
 #[tokio::test]
 async fn proxy_test_refuses_other_methods_and_oversized_bodies() {
-  let core = core_offline();
-  let (status, text) = text_of(tools::proxy_test(&core, Method::Get, Params::default()).await);
+  let (status, text) = text_of(tools::proxy_test(Method::Get, Params::default()).await);
   assert_eq!((status, text.as_str()), (404, "Not found"));
   let huge = "x".repeat(riff_core::core::MAX_BODY_BYTES + 1);
-  let (status, out) = json_of(tools::proxy_test(&core, Method::Post, body(&huge)).await);
+  let (status, out) = json_of(tools::proxy_test(Method::Post, body(&huge)).await);
   assert_eq!(
     (status, out["error"].as_str()),
     (413, Some("payload too large"))
   );
 }
 
+/// `core_offline` behind the proxy typed in Riff at `address`.
+fn core_behind(address: &str) -> Arc<riff_core::core::Core> {
+  let mut core = core_offline();
+  Arc::get_mut(&mut core)
+    .expect("Core not shared")
+    .net
+    .system_proxy = Some(Arc::new(SystemProxy::typed(address)));
+  core
+}
+
+fn closed_port() -> u16 {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+  listener.local_addr().expect("address").port()
+}
+
+async fn proxy_check(core: &Arc<riff_core::core::Core>) -> serde_json::Value {
+  let call = riff_core::dispatch::call(core, Method::Post, "/api/proxy-check", Params::default());
+  let (status, out) = json_of(call.await.expect("route"));
+  assert_eq!(status, 200);
+  out
+}
+
 #[tokio::test]
-async fn check_proxy_alive_sees_a_local_listener() {
+async fn proxy_check_tells_whether_the_proxy_takes_a_connection() {
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
     .await
-    .expect("port local");
-  let port = listener.local_addr().expect("adresse").port();
-  assert!(tools::check_proxy_alive(&format!("127.0.0.1:{port}"), Duration::from_secs(2)).await);
-  assert!(
-    tools::check_proxy_alive(
-      &format!("socks5://127.0.0.1:{port}"),
-      Duration::from_secs(2)
-    )
-    .await
-  );
+    .expect("port");
+  let port = listener.local_addr().expect("address").port();
+  let core = core_behind(&format!("127.0.0.1:{port}"));
+  assert_eq!(proxy_check(&core).await, json!({ "alive": true }));
+  let get = riff_core::dispatch::call(&core, Method::Get, "/api/proxy-check", Params::default());
+  assert_eq!(text_of(get.await.expect("route")).0, 404);
+  assert_eq!(proxy_check(&core_offline()).await, json!({ "alive": true }));
+
+  let core = core_behind(&format!("127.0.0.1:{}", closed_port()));
+  assert_eq!(proxy_check(&core).await, json!({ "alive": false }));
+  assert_eq!(core.net.offline_error(), "The proxy does not answer");
+}
+
+/// A local proxy often starts along with Riff at sign-in.
+#[tokio::test]
+async fn proxy_check_waits_for_a_proxy_that_starts_late() {
+  let port = closed_port();
+  let core = core_behind(&format!("127.0.0.1:{port}"));
+  let late = async {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::net::TcpListener::bind(("127.0.0.1", port))
+      .await
+      .expect("port")
+  };
+  let (out, _listener) = tokio::join!(proxy_check(&core), late);
+  assert_eq!(out, json!({ "alive": true }));
+  assert_eq!(core.net.offline_error(), "Offline: no internet connection");
 }
 
 #[tokio::test]
-async fn check_proxy_alive_rejects_empty_portless_and_closed_targets() {
-  for target in [
-    "",
-    "socks5://127.0.0.1",
-    "http://127.0.0.1:0",
-    "not a proxy",
-  ] {
-    assert!(
-      !tools::check_proxy_alive(target, Duration::from_millis(200)).await,
-      "{target:?}"
-    );
-  }
-  let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
-    .await
-    .expect("port local");
-  let port = closed.local_addr().expect("adresse").port();
-  drop(closed);
-  assert!(
-    !tools::check_proxy_alive(&format!("127.0.0.1:{port}"), Duration::from_millis(500)).await
-  );
-}
-
-#[tokio::test]
-async fn proxy_config_disabled_clears_the_active_proxy() {
-  let core = core_offline();
-  let (status, out) = json_of(tools::proxy_config(&core, body(r#"{"enabled":false}"#)).await);
+async fn proxy_test_says_why_an_address_cannot_be_used() {
+  let _ = ytdlp::take_runs();
+  let asked = body(r#"{"proxyUrl":"u:secret@not a proxy"}"#);
+  let (status, out) = json_of(tools::proxy_test(Method::Post, asked).await);
   assert_eq!(status, 200);
-  assert_eq!(out["success"], true);
-  assert_eq!(*core.net.server_active_proxy.lock().expect("verrou"), "");
-}
-
-#[tokio::test]
-async fn proxy_config_rejects_an_oversized_body() {
-  let core = core_offline();
-  let huge = "x".repeat(riff_core::core::MAX_BODY_BYTES + 1);
-  let (status, _) = json_of(tools::proxy_config(&core, body(&huge)).await);
-  assert_eq!(status, 413);
+  assert_eq!(
+    out,
+    json!({ "success": false, "error": "The proxy address cannot be read" })
+  );
+  assert!(ytdlp::take_runs().is_empty());
 }
 
 // ------------------------------------------------------------------- spotify

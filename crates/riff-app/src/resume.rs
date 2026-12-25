@@ -856,20 +856,25 @@ mod tests {
   #[test]
   fn an_old_file_reads_and_its_shuffled_queue_is_mixed_after_the_current_track() {
     let dir = TempDir::new("resume-old-file");
+    // Twenty tracks after the current one: chance cannot leave them in order.
+    const LONG: [&str; 23] = [
+      "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+      "s", "t", "u", "v", "w",
+    ];
     let old = json!({
       "version": 1,
-      "queue": tracks(&EIGHT),
+      "queue": tracks(&LONG),
       "index": 2,
       "current": track("c"),
       "shuffle": true,
     });
     let mut app = reload(&dir, &old);
     assert_eq!(ids(&app)[..3], ["a", "b", "c"]);
-    assert_ne!(ids(&app)[3..], ["d", "e", "f", "g", "h"]);
+    assert_ne!(ids(&app)[3..], LONG[3..]);
     assert_eq!(app.player.index, Some(2));
     assert_eq!(app.resume.saved, None, "the mix is still to be written");
     app.player.set_shuffle(false);
-    assert_eq!(ids(&app), EIGHT);
+    assert_eq!(ids(&app), LONG);
   }
 
   #[test]
@@ -1360,6 +1365,7 @@ mod tests {
     let mut app = app();
     app.settings.proxy_enabled = true;
     app.settings.proxy_active = Some("http://proxy.invalid:8080".to_string());
+    app.ui.manage.storage.proxy_at_launch = app.settings.proxy_active.clone();
     app.settings.sound.output_device = Some("device".to_string());
     app.restore_playback(restore(state(&["a"], 0), Duration::from_secs(20)), true);
     let effects = app.update(Message::Player(PlayerMessage::Resume));
@@ -1368,7 +1374,7 @@ mod tests {
       matches!(
         effect,
         Effect::CoreJson {
-          path: "/api/proxy-config",
+          path: "/api/proxy-check",
           ..
         }
       )

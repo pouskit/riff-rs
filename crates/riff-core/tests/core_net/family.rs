@@ -191,6 +191,19 @@ async fn sign_in_age_and_private_answers_are_final() {
   }
 }
 
+/// Puts `core` behind the proxy typed in Riff at `address`.
+fn behind(
+  core: &mut std::sync::Arc<riff_core::core::Core>,
+  address: &str,
+) -> std::sync::Arc<SystemProxy> {
+  let proxy = std::sync::Arc::new(SystemProxy::typed(address));
+  std::sync::Arc::get_mut(core)
+    .expect("Core not shared")
+    .net
+    .system_proxy = Some(std::sync::Arc::clone(&proxy));
+  proxy
+}
+
 fn track(vid: &str) -> Params {
   query(&[
     ("id", vid),
@@ -346,7 +359,7 @@ async fn a_url_without_an_address_follows_the_preferred_family() {
 
 #[tokio::test]
 async fn yt_dlp_is_run_with_the_preferred_family_except_behind_a_proxy() {
-  let core = core_by_family(|_, _| {});
+  let mut core = core_by_family(|_, _| {});
   let run = || async {
     let _ = ytdlp::take_runs();
     let args = [
@@ -365,8 +378,27 @@ async fn yt_dlp_is_run_with_the_preferred_family_except_behind_a_proxy() {
   assert_eq!(run().await, ["--force-ipv4"]);
   core.net.yt.prefer(Family::V6);
   assert_eq!(run().await, ["--force-ipv6"]);
-  *core.net.server_active_proxy.lock().expect("lock") = "socks5://127.0.0.1:9".to_string();
-  assert_eq!(run().await, ["--force-ipv4"]);
+  behind(&mut core, "socks5://127.0.0.1:9");
+  let _ = ytdlp::take_runs();
+  let args = [
+    "--".to_string(),
+    "https://www.youtube.com/watch?v=x".to_string(),
+  ];
+  let _ = ytdlp::execute_yt_dlp(&core, &args, 2_000, true).await;
+  assert!(ytdlp::take_runs()[0].contains(&"--force-ipv4".to_string()));
+}
+
+#[tokio::test]
+async fn yt_dlp_gets_the_typed_proxy_outside_its_arguments() {
+  let mut core = core_by_family(|_, _| {});
+  behind(&mut core, "user:secret@proxy.test:8080");
+  let _ = ytdlp::take_runs();
+  let args = ["--".to_string(), "ytsearch1:a b".to_string()];
+  let _ = ytdlp::execute_yt_dlp(&core, &args, 2_000, true).await;
+  let runs = ytdlp::take_runs();
+  assert_eq!(runs.len(), 1);
+  let leaked = |arg: &String| arg.contains("proxy") || arg.contains("secret");
+  assert!(!runs[0].iter().any(leaked), "{runs:?}");
 }
 
 #[tokio::test]
@@ -402,16 +434,55 @@ async fn a_robot_refusal_and_a_blocked_family_are_a_refused_connection() {
 }
 
 #[tokio::test]
-async fn behind_a_proxy_a_refused_connection_still_leaves_yt_dlp() {
+async fn behind_a_proxy_a_refusal_is_a_refusal() {
   let vid = "prx0000test";
-  let core = core_by_family(|v4, v6| {
+  let mut core = core_by_family(|v4, v6| {
     write_visionos_answer(v4, vid, &status("LOGIN_REQUIRED", BOT));
     write_visionos_answer(v6, vid, &status("LOGIN_REQUIRED", BOT));
     write_sc_result(v4, "Something Else", "Nobody");
   });
-  *core.net.server_active_proxy.lock().expect("lock") = "socks5://127.0.0.1:9".to_string();
+  // yt-dlp has the same address as Riff: YouTube would tell it the same.
+  behind(&mut core, "socks5://127.0.0.1:9");
   let _ = ytdlp::take_runs();
   let out = failure_of(&core, track(vid)).await;
-  assert_ne!(out["kind"], "refused", "{out}");
-  assert!(yt_dlp_asked_for(vid));
+  assert_eq!(out["kind"], "refused", "{out}");
+  assert!(ytdlp::take_runs().is_empty());
+}
+
+#[tokio::test]
+async fn a_proxy_that_is_down_is_said_and_yt_dlp_is_not_run() {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+  let port = listener.local_addr().expect("address").port();
+  drop(listener);
+  for (address, error) in [
+    (format!("127.0.0.1:{port}"), "The proxy does not answer"),
+    (
+      "not a proxy".to_string(),
+      "The proxy address cannot be read",
+    ),
+  ] {
+    let mut core = core_by_family(|_, _| {});
+    let proxy = behind(&mut core, &address);
+    proxy.answers(std::time::Duration::from_secs(2)).await;
+    let soundcloud = query(&[
+      ("url", "https://soundcloud.com/someone/a-song"),
+      ("platform", "soundcloud"),
+      ("timeout", "5"),
+    ]);
+    for params in [track("dwn0000test"), soundcloud] {
+      let _ = ytdlp::take_runs();
+      let out = failure_of(&core, params).await;
+      assert_eq!(out["error"], error, "{out}");
+      assert_eq!(out["kind"], "network", "{out}");
+      assert!(ytdlp::take_runs().is_empty(), "{address}");
+    }
+    let shared = query(&[
+      ("title", "Fake Title"),
+      ("artist", "Fake Artist"),
+      ("forShare", "1"),
+      ("timeout", "5"),
+    ]);
+    let _ = stream_info(&core, shared).await;
+    assert!(ytdlp::take_runs().is_empty(), "{address}");
+  }
 }

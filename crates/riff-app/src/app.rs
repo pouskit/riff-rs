@@ -2638,11 +2638,16 @@ impl Program {
         offline_file.clone(),
       ],
     );
+    // Before the first network client: the proxy typed in Riff serves everything it loads. While a first import
+    // waits, these are the settings of the old Riff, and nothing goes out before the choice.
+    let proxy_at_launch = startup.settings.proxy_wanted().map(str::to_string);
+    riff_core::net::system_proxy::start(proxy_at_launch.as_deref());
     let i18n = I18n::load(&startup.settings.ui_lang, &i18n_cache_dir());
     let mut app = App::new(saved_window.unwrap_or_default(), startup.settings, i18n)
       .with_data(startup.data)
       .with_import(startup.pending);
     app.window.first_launch = saved_window.is_none();
+    app.ui.manage.storage.proxy_at_launch = proxy_at_launch;
     app.loudness = Loudness::load(&loudness_file, riff_core::util::now_millis());
     app.offline.index = offline::Index::load(&offline_file, riff_core::util::now_millis());
     // Import choice pending: nothing is read nor written before it (`import_done` seeds then).

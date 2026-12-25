@@ -1175,15 +1175,25 @@ fn a_proxy_can_be_added_chosen_tested_and_removed() {
   send(&mut app, ManageMessage::ProxyAdd);
   assert_eq!(app.settings.proxy_list.len(), 1, "no duplicate");
 
-  let effects = send(&mut app, ManageMessage::ProxyToggle(true));
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/proxy-config", body: Some(body), .. } if body.contains("http://p:1") && body.contains("\"enabled\":true"))));
-  assert_eq!(app.startup_proxy().len(), 1);
-  tools_read(&mut app, true, true);
+  // A change is only saved: a restart applies it.
+  for message in [
+    ManageMessage::ProxyToggle(true),
+    ManageMessage::ProxySelect("http://p:1".to_string()),
+  ] {
+    let effects = send(&mut app, message);
+    assert!(
+      matches!(effects.as_slice(), [Effect::SaveSettings(_)]),
+      "{effects:?}"
+    );
+  }
+  tools_read(&mut app, false, false);
 
+  // The test of an address needs no tool.
   assert_eq!(
     core_path(&send(&mut app, ManageMessage::ProxyTest)),
     Some("/api/proxy-test")
   );
+  assert_eq!(app.ui.modal, None);
   reply(
     &mut app,
     ManageReply::ProxyTest,
@@ -1194,13 +1204,104 @@ fn a_proxy_can_be_added_chosen_tested_and_removed() {
     Progress::Failed("mort".to_string())
   );
 
-  send(
+  let effects = send(
     &mut app,
     ManageMessage::ProxyRemove("http://p:1".to_string()),
+  );
+  assert!(
+    matches!(effects.as_slice(), [Effect::SaveSettings(_)]),
+    "{effects:?}"
   );
   assert!(app.settings.proxy_list.is_empty());
   assert_eq!(app.settings.proxy_active, None);
   assert!(app.startup_proxy().is_empty());
+}
+
+#[test]
+fn only_a_change_of_the_address_in_use_waits_for_a_restart() {
+  let mut app = app();
+  assert!(!app.proxy_pending());
+  app.settings.proxy_active = Some("http://p:1".to_string());
+  assert!(!app.proxy_pending(), "switched off");
+  app.settings.proxy_enabled = true;
+  assert!(app.proxy_pending());
+  app.ui.manage.storage.proxy_at_launch = Some("http://p:1".to_string());
+  assert!(!app.proxy_pending());
+  app.settings.proxy_active = Some("http://q:2".to_string());
+  assert!(app.proxy_pending());
+  app.settings.proxy_active = Some("http://p:1".to_string());
+  app.settings.proxy_enabled = false;
+  assert!(app.proxy_pending(), "the one in use stays until then");
+  // An empty address of an old file is no proxy.
+  app.ui.manage.storage.proxy_at_launch = None;
+  app.settings.proxy_enabled = true;
+  app.settings.proxy_active = Some("  ".to_string());
+  assert_eq!(app.settings.proxy_wanted(), None);
+  assert!(!app.proxy_pending());
+}
+
+#[test]
+fn the_proxy_in_use_is_checked_at_startup() {
+  let mut app = app();
+  app.settings.proxy_enabled = true;
+  app.settings.proxy_active = Some("http://p:1".to_string());
+  app.ui.manage.storage.proxy_at_launch = app.settings.proxy_active.clone();
+  let effects = app.startup_proxy();
+  assert!(
+    matches!(
+      effects.as_slice(),
+      [Effect::CoreJson {
+        path: "/api/proxy-check",
+        body: Some(_),
+        ..
+      }]
+    ),
+    "{effects:?}"
+  );
+  assert!(reply(&mut app, ManageReply::ProxyCheck, json!({ "alive": true })).is_empty());
+  assert!(failed(&mut app, ManageReply::ProxyCheck, "HTTP 500").is_empty());
+  assert_eq!(
+    reply(&mut app, ManageReply::ProxyCheck, json!({ "alive": false })),
+    [Effect::Toast(
+      "Your proxy does not answer. Riff stays offline until it does.".to_string(),
+      ToastKind::Error
+    )]
+  );
+}
+
+#[test]
+fn an_unreadable_address_in_use_is_not_said_to_be_silent() {
+  use system_proxy::Notice;
+  assert_eq!(
+    proxy_down_text(Some(&Notice::Unreadable)),
+    "Riff cannot read this proxy address"
+  );
+  for notice in [Some(Notice::Silent("p:1".to_string())), None] {
+    assert_eq!(
+      proxy_down_text(notice.as_ref()),
+      "Your proxy does not answer. Riff stays offline until it does."
+    );
+  }
+}
+
+#[test]
+fn an_address_riff_cannot_read_is_not_added() {
+  let mut app = app();
+  for address in ["ftp://p:1", "proxy 1", "http://p:1\" --flag"] {
+    send(&mut app, ManageMessage::ProxyInput(address.to_string()));
+    let effects = send(&mut app, ManageMessage::ProxyAdd);
+    assert_eq!(
+      effects,
+      [Effect::Toast(
+        "Riff cannot read this proxy address".to_string(),
+        ToastKind::Error
+      )],
+      "{address}"
+    );
+    assert_eq!(app.ui.manage.storage.proxy_input, address);
+    assert!(app.settings.proxy_list.is_empty());
+    assert_eq!(app.settings.proxy_active, None);
+  }
 }
 
 #[test]
@@ -1788,8 +1889,12 @@ fn an_install_that_leaves_the_tool_absent_shows_it_and_does_not_loop() {
 fn a_second_request_during_an_install_can_add_its_tool() {
   let mut app = app();
   tools_read(&mut app, false, false);
-  app.ui.manage.storage.proxy_test = Progress::Idle;
-  send(&mut app, ManageMessage::ProxyTest);
+  send(&mut app, ManageMessage::OpenImport(ImportKind::Link));
+  send(
+    &mut app,
+    ManageMessage::ImportUrl("https://www.youtube.com/playlist?list=PL1".to_string()),
+  );
+  send(&mut app, ManageMessage::ImportStart(ImportKind::Link));
   tools_read(&mut app, false, false);
   send(&mut app, ManageMessage::InstallTools);
   app.update(Message::Ui(UiMessage::ModalClose));

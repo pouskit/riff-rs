@@ -54,6 +54,7 @@ use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes,
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use riff_audio::Event as AudioEvent;
+use riff_core::net::system_proxy::Notice;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -139,6 +140,82 @@ fn settings_pages() {
     category.to_lowercase().contains("lyrics"),
     "last page opened: {category}"
   );
+}
+
+/// Settings, Advanced: an address added and switched on waits for a restart; then, as after that restart, the lines
+/// of a proxy in use, silent and unreadable.
+#[test]
+#[ignore]
+fn settings_proxy() {
+  for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+    let mut app = drive_app();
+    app.settings.adv_open = true;
+    let mut d = Driver::new(&format!("settings_proxy_{height}"), app);
+    d.resize(size);
+    let window = Rectangle::new(Point::ORIGIN, size);
+    let shows = |d: &mut Driver, wanted: &str| d.visible_texts().iter().any(|(t, _)| t == wanted);
+    open_settings(&mut d);
+    d.send(Message::Settings(SettingsMessage::OpenCategory(
+      Category::Advanced,
+    )));
+    d.advance(SETTLE);
+
+    let address = "http://127.0.0.1:10808";
+    d.send(Message::Manage(ManageMessage::ProxyInput(
+      address.to_string(),
+    )));
+    d.click_text("+");
+    assert_eq!(d.app.settings.proxy_list, [address]);
+    d.take_effects();
+    d.click_id("proxy-switch");
+    assert!(d.app.settings.proxy_enabled);
+    let effects = d.take_effects();
+    assert!(
+      matches!(effects.as_slice(), [Effect::SaveSettings(_)]),
+      "{effects:?}"
+    );
+    d.leave();
+    assert!(shows(&mut d, "Restart Riff to apply"));
+    d.snap_crop("waits-for-a-restart", window);
+
+    d.app.ui.manage.storage.proxy_at_launch = Some(address.to_string());
+    let label = || "127.0.0.1:10808".to_string();
+    for (notice, line, name) in [
+      (
+        Notice::InUse(label()),
+        "Riff goes through 127.0.0.1:10808",
+        "in-use",
+      ),
+      (
+        Notice::Silent(label()),
+        "127.0.0.1:10808 does not answer: Riff stays offline until it does",
+        "silent",
+      ),
+      (
+        Notice::Unreadable,
+        "Riff cannot read this proxy address",
+        "unreadable",
+      ),
+    ] {
+      d.app.ui.manage.storage.system_proxy = Some(notice);
+      assert!(shows(&mut d, line), "{line}");
+      assert!(!shows(&mut d, "Restart Riff to apply"), "{line}");
+      d.snap_crop(name, window);
+    }
+
+    d.send(Message::Manage(ManageMessage::ProxyInput(
+      "proxy 1".to_string(),
+    )));
+    d.take_effects();
+    d.click_text("+");
+    assert_eq!(d.app.settings.proxy_list, [address]);
+    assert_eq!(d.app.ui.manage.storage.proxy_input, "proxy 1");
+    let effects = d.take_effects();
+    assert!(
+      matches!(effects.as_slice(), [Effect::Toast(..)]),
+      "{effects:?}"
+    );
+  }
 }
 
 /// The settings merged into one row are reached by name: the home switches, `Import` and `Jam servers`.

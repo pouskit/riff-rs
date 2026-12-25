@@ -5709,6 +5709,21 @@ fn no_network_shows_the_error_and_no_tools_window() {
 }
 
 #[test]
+fn a_proxy_in_the_way_never_asks_for_yt_dlp() {
+  for reason in [
+    "The proxy does not answer",
+    "The proxy address cannot be read",
+    "The proxy asks for a user name and a password",
+  ] {
+    let mut app = playing_app();
+    tools_read(&mut app, false);
+    let effects = fail_for_good(&mut app, &ResolveError::Failed(reason.to_string()));
+    assert!(is_toast(&effects), "{reason}: {effects:?}");
+    assert!(app.ui.manage.tools.ask.is_none(), "{reason}");
+  }
+}
+
+#[test]
 fn a_refusal_never_asks_for_yt_dlp() {
   for reason in [
     ResolveError::Refused,

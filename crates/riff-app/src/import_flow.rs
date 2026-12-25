@@ -1084,6 +1084,51 @@ mod tests {
   }
 
   #[test]
+  fn the_proxy_of_the_old_riff_is_in_use_at_once_and_kept_until_a_restart_if_started_over() {
+    let mut old: Value = serde_json::from_str(STORAGE).unwrap();
+    old["riff_proxy_enabled"] = json!("true");
+    old["riff_proxy_active_id"] = json!("http://p:1");
+    for (choice, restart) in [(ImportChoice::Riff, false), (ImportChoice::Fresh, true)] {
+      let dirs = dirs(&old.to_string());
+      let startup = startup_state(
+        &dirs.settings,
+        &dirs.data,
+        LegacyStorage::open(&dirs.storage),
+        0,
+      );
+      let mut app = App::new(
+        PersistedWindowState::default(),
+        startup.settings,
+        I18n::default(),
+      )
+      .with_data(startup.data)
+      .with_import(startup.pending);
+      // As `Program::boot` does, before the choice.
+      let at_launch = app.settings.proxy_wanted().map(str::to_string);
+      assert_eq!(at_launch.as_deref(), Some("http://p:1"));
+      app.ui.manage.storage.proxy_at_launch = at_launch;
+      open(&mut app);
+      self::choose(&mut app, choice);
+      let done = outcome_of(&app, choice, &MemoryStore::default());
+      let effects = app.update(Message::Import(ImportMessage::Done(Box::new(done))));
+      let checked = effects.iter().any(|effect| {
+        matches!(
+          effect,
+          Effect::CoreJson {
+            path: "/api/proxy-check",
+            ..
+          }
+        )
+      });
+      assert!(checked, "{choice:?}: {effects:?}");
+      let told = effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Toast(text, _) if text == "Restart Riff to apply"));
+      assert_eq!(told, restart, "{choice:?}: {effects:?}");
+    }
+  }
+
+  #[test]
   fn the_choice_starts_the_application_once() {
     let mut app = waiting_app();
     open(&mut app);

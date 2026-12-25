@@ -40,7 +40,7 @@
 //!   `rules-save`, and per line, from 0, `rules-kind-<n>`, `rules-value-<n>`, `rules-remove-<n>`.
 //! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.
 //! - Download window: `download-again` (switch of "Download all").
-//! - Settings: `settings-close`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,
+//! - Settings: `settings-close`, `proxy-switch`, and one pick list per setting, `settings-<key>` (`settings-ui-font`,
 //!   `settings-ui-lang`, `settings-audio-quality`, `settings-blur-reference-width`...).
 //!
 //! Not named: controls with a visible label (found by text) and the controls repeated per row of a list (remove,

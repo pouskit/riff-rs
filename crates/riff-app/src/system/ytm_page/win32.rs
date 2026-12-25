@@ -420,6 +420,11 @@ fn build_webview(
   events: &UnboundedSender<FromPage>,
 ) -> Result<WebView, PageError> {
   let (moves, messages) = (events.clone(), events.clone());
+  let mut browser_args = String::from("--disable-features=msWebOOUI,msPdfOOUI");
+  if let Some(proxy) = riff_core::net::system_proxy::shared().browser_argument() {
+    browser_args.push(' ');
+    browser_args.push_str(&proxy);
+  }
   WebViewBuilder::new_with_web_context(context)
     .with_url(super::HOME)
     .with_devtools(false)
@@ -427,8 +432,9 @@ fn build_webview(
     .with_clipboard(false)
     .with_hotkeys_zoom(false)
     // Replaces wry's default, which also turns off SmartScreen (`msSmartScreenProtection`). Its other defaults
-    // only apply with autoplay or a proxy, both unused here. Same value for both places: they share a profile.
-    .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI")
+    // only apply with autoplay, unused here, or with its own proxy option: the proxy typed in Riff is given above.
+    // Same value for both places: they share a profile.
+    .with_additional_browser_args(browser_args)
     .with_initialization_script(SCRIPT)
     .with_navigation_handler(move |url| {
       guarded(false, || {

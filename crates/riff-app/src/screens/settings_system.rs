@@ -22,7 +22,7 @@ use crate::system::updates::{Outcome, UpdateState};
 use crate::theme::tokens::settings::system as t;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::UiMessage;
-use crate::ui_ids::named_key;
+use crate::ui_ids::{named, named_key};
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::outlined;
 use crate::widgets::dialog::Dialog;
@@ -681,34 +681,55 @@ fn proxy_item<'a>(app: &App, p: Palette, proxy: &str, selected: bool) -> Element
     .into()
 }
 
-/// The proxy of the PC, which audio and search follow whatever is set in Riff.
-fn system_proxy_line(app: &App) -> Option<String> {
-  Some(match app.ui.manage.storage.system_proxy.as_ref()? {
-    Notice::InUse(proxy) => app
-      .i18n
-      .t("System proxy in use: {proxy}")
-      .replace("{proxy}", proxy),
-    Notice::Credentials => app
-      .i18n
-      .t("The proxy asks for a user name and a password"),
-    Notice::Script => app.i18n.t(
-      "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
+/// What Riff goes through since its launch, then what waits for a restart. `true`: said in the error color.
+fn proxy_lines(app: &App) -> Vec<(String, bool)> {
+  let storage = &app.ui.manage.storage;
+  let said = |key, proxy: &str| app.i18n.t(key).replace("{proxy}", proxy);
+  let notice = storage.system_proxy.as_ref().map(|notice| match notice {
+    Notice::InUse(proxy) if storage.proxy_at_launch.is_some() => {
+      (said("Riff goes through {proxy}", proxy), false)
+    }
+    Notice::InUse(proxy) => (said("System proxy in use: {proxy}", proxy), false),
+    Notice::Silent(proxy) => (
+      said("{proxy} does not answer: Riff stays offline until it does", proxy),
+      true,
     ),
-  })
+    Notice::Unreadable => (app.i18n.t("Riff cannot read this proxy address"), true),
+    Notice::Credentials => (
+      app
+        .i18n
+        .t("The proxy asks for a user name and a password"),
+      false,
+    ),
+    Notice::Script => (
+      app.i18n.t(
+        "Your PC uses an automatic proxy script (PAC). Riff cannot read it: ask for a fixed proxy address and set it in Windows.",
+      ),
+      false,
+    ),
+  });
+  let pending = app
+    .proxy_pending()
+    .then(|| (app.i18n.t("Restart Riff to apply"), false));
+  notice.into_iter().chain(pending).collect()
 }
 
 /// `#setting-proxy-manager`: switch, then field, "+", "Test" and list.
 fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a, Message> {
   let settings = &app.settings;
   let storage = &app.ui.manage.storage;
-  let top = toggle_row(
-    app,
+  // `toggle_row`, its switch named for the UI driver.
+  let toggle = switch(
     p,
-    entry,
-    true,
     settings.proxy_enabled,
     manage(ManageMessage::ProxyToggle(!settings.proxy_enabled)),
   );
+  let top = row![
+    name_column(app, p, entry, true),
+    named("proxy-switch", toggle)
+  ]
+  .spacing(tokens::settings::ROW_TOP_GAP)
+  .align_y(Vertical::Center);
   let input = container(focusable(
     text_input(
       &app
@@ -790,8 +811,15 @@ fn proxy_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a,
     .into()
   };
   let mut body = column![top].spacing(t::PROXY_GAP).width(Fill);
-  if let Some(line) = system_proxy_line(app) {
-    body = body.push(hint(p, true, line));
+  for (line, failed) in proxy_lines(app) {
+    body = body.push(if failed {
+      text(line)
+        .size(t::PROXY_EMPTY_TEXT)
+        .color(error_color(app))
+        .into()
+    } else {
+      hint(p, true, line)
+    });
   }
   body = body.push(controls).push(list);
   if let Some((line, failed)) = progress_text(app, &storage.proxy_test) {
@@ -2363,6 +2391,62 @@ mod tests {
     assert_eq!(labels[youtube + 1], "Import");
     assert!(
       crate::prefs::in_category(Category::Advanced).all(|entry| entry.label != "YouTube Account")
+    );
+  }
+
+  #[test]
+  fn the_proxy_lines_say_what_riff_goes_through_and_what_waits() {
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let line = |text: &str, failed| (text.to_string(), failed);
+    let shown = |app: &mut App, notice| {
+      app.ui.manage.storage.system_proxy = notice;
+      proxy_lines(app)
+    };
+    let at = || "p:1".to_string();
+    assert_eq!(shown(&mut app, None), []);
+    assert_eq!(
+      shown(&mut app, Some(Notice::InUse(at()))),
+      [line("System proxy in use: p:1", false)]
+    );
+    app.settings.proxy_enabled = true;
+    app.settings.proxy_active = Some("http://p:1".to_string());
+    app.ui.manage.storage.proxy_at_launch = app.settings.proxy_active.clone();
+    assert_eq!(
+      shown(&mut app, Some(Notice::InUse(at()))),
+      [line("Riff goes through p:1", false)]
+    );
+    assert_eq!(
+      shown(&mut app, Some(Notice::Silent(at()))),
+      [line(
+        "p:1 does not answer: Riff stays offline until it does",
+        true
+      )]
+    );
+    assert_eq!(
+      shown(&mut app, Some(Notice::Unreadable)),
+      [line("Riff cannot read this proxy address", true)]
+    );
+    assert_eq!(
+      shown(&mut app, Some(Notice::Credentials)),
+      [line("The proxy asks for a user name and a password", false)]
+    );
+    app.settings.proxy_enabled = false;
+    assert_eq!(
+      shown(&mut app, Some(Notice::InUse(at()))),
+      [
+        line("Riff goes through p:1", false),
+        line("Restart Riff to apply", false)
+      ]
+    );
+    app.ui.manage.storage.proxy_at_launch = None;
+    app.settings.proxy_enabled = true;
+    assert_eq!(
+      shown(&mut app, None),
+      [line("Restart Riff to apply", false)]
     );
   }
 }

@@ -4,7 +4,7 @@ Riff has no servers of its own. It contacts the services below only in the cases
 
 **The MIT license covers the code in this repository, not the terms of service of these services: users remain responsible for their own usage.** Service and brand names belong to their respective owners; Riff is not affiliated with any of them. Several services (YouTube, SoundCloud, Spotify, NetEase) are queried via undocumented public interfaces or web-page endpoints: they may change or stop working without notice.
 
-Behind a proxy set on the PC (environment variables, then the Windows or macOS settings, read at launch: restart Riff after a change), everything goes through it, except a Jam and the images outside the known cover hosts.
+Behind a proxy, everything goes through it, except a Jam and the images outside the known cover hosts, which go direct. The proxy typed in Riff (Settings, Advanced) comes before that of the PC (environment variables, then the Windows or macOS settings); both are read at launch: restart Riff after a change. While the typed proxy does not answer, or if its address cannot be read, Riff stays offline instead of going direct.
 
 ## List
 
@@ -40,7 +40,7 @@ Behind a proxy set on the PC (environment variables, then the Windows or macOS s
 Once a day (05:17 UTC), `.github/workflows/youtube.yml` checks on a GitHub machine, for the `pouskit/riff-rs` repository only, that YouTube Music still answers in the format Riff reads. When everything is read, it makes 8 anonymous requests to `music.youtube.com` (no cookies, no account, no secret) on fixed public subjects: a song search, an artist page, an album page, the world charts and their trending playlist, a track radio, and the lyrics of a song (2 requests). When something is not read, it waits 10 minutes and asks again for the search and for what was not read. The app sends nothing more because of it.
 
 ## Runtime-downloaded tools
-`yt-dlp` and ffmpeg are not distributed with Riff, and playing music does not need them. Nothing is downloaded at launch. An action that needs a missing tool opens a window: a download (yt-dlp and ffmpeg), the trim waveform (both), importing a YouTube or SoundCloud link and testing the proxy (yt-dlp), and, once per session, a track that cannot be played without yt-dlp. The tools are downloaded into the `bin` folder of the data directory when you click "Install" there, or "Download" in Settings, "Tools for downloads", and only those Riff does not already find (`RIFF_YTDLP` or `RIFF_FFMPEG` env var, data `bin` directory, executable directory, or `PATH`; on macOS also `/opt/homebrew/bin` and `/usr/local/bin`).
+`yt-dlp` and ffmpeg are not distributed with Riff, and playing music does not need them. Nothing is downloaded at launch. An action that needs a missing tool opens a window: a download (yt-dlp and ffmpeg), the trim waveform (both), importing a YouTube or SoundCloud link (yt-dlp), and, once per session, a track that cannot be played without yt-dlp. The tools are downloaded into the `bin` folder of the data directory when you click "Install" there, or "Download" in Settings, "Tools for downloads", and only those Riff does not already find (`RIFF_YTDLP` or `RIFF_FFMPEG` env var, data `bin` directory, executable directory, or `PATH`; on macOS also `/opt/homebrew/bin` and `/usr/local/bin`).
 
 | Tool | Origin | File | Verification |
 |---|---|---|---|
