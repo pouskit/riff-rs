@@ -10,6 +10,7 @@ use crate::user_data::{Playlist, Track, UserData};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library};
+use riff_core::net::system_proxy::{self, SystemProxy};
 use riff_core::services::tools::{Tool, ToolState};
 use riff_core::util::{nested_over, now_millis, too_many_values};
 use serde_json::{Value, json};
@@ -174,7 +175,6 @@ pub enum ToolsWhy {
   Download,
   Playback,
   Import,
-  ProxyTest,
 }
 
 /// An action that goes on once its tools are there.
@@ -364,8 +364,10 @@ pub struct StorageUi {
   pub progress: Progress,
   pub proxy_input: String,
   pub proxy_test: Progress,
-  /// Proxy of the PC, read at launch.
-  pub system_proxy: Option<riff_core::net::system_proxy::Notice>,
+  /// Proxy in use, that of the PC or the one typed in Riff, as last read.
+  pub system_proxy: Option<system_proxy::Notice>,
+  /// Address typed in Riff and in use since the launch.
+  pub proxy_at_launch: Option<String>,
   pub yt_dlp_auto_update: bool,
   /// The data folder changed: the app must be restarted.
   pub restart_needed: bool,
@@ -397,7 +399,7 @@ pub enum ManageReply {
   LastfmToken,
   LastfmSession,
   LastfmSent,
-  ProxyConfig,
+  ProxyCheck,
   ProxyTest,
 }
 
@@ -790,6 +792,8 @@ impl App {
       || tools.ask.is_some()
       || self.ui.modal.is_some()
       || self.ui.home.offline
+      // The proxy is in the way: yt-dlp would meet it too.
+      || system_proxy::is_trouble(failure)
     {
       return None;
     }
@@ -1217,19 +1221,22 @@ impl App {
     json!({ "app": "Riff", "version": "1.0", "exportedAt": now_millis(), "localStorage": entries })
   }
 
-  fn proxy_effect(&self) -> Effect {
-    let url = self.settings.proxy_active.clone().unwrap_or_default();
-    post(
-      ManageReply::ProxyConfig,
-      "/api/proxy-config",
-      &json!({ "enabled": self.settings.proxy_enabled && !url.is_empty(), "proxyUrl": url }),
-    )
+  /// The proxy the settings ask for is not the one in use: a restart applies it.
+  #[must_use]
+  pub(crate) fn proxy_pending(&self) -> bool {
+    self.settings.proxy_wanted() != self.ui.manage.storage.proxy_at_launch.as_deref()
   }
 
-  /// The saved proxy is reapplied at launch.
+  /// A proxy that waits for a restart (first import of Riff) is said, the one in use is checked.
   pub(crate) fn startup_proxy(&self) -> Vec<Effect> {
-    if self.settings.proxy_enabled && self.settings.proxy_active.is_some() {
-      vec![self.proxy_effect()]
+    if self.proxy_pending() && self.settings.proxy_wanted().is_some() {
+      vec![toast("Restart Riff to use your proxy")]
+    } else if self.ui.manage.storage.proxy_at_launch.is_some() {
+      vec![post(
+        ManageReply::ProxyCheck,
+        "/api/proxy-check",
+        &json!({}),
+      )]
     } else {
       Vec::new()
     }
@@ -1601,6 +1608,13 @@ impl App {
         if value.is_empty() || self.settings.proxy_list.contains(&value) {
           return Vec::new();
         }
+        if !SystemProxy::readable(&value) {
+          self.ui.manage.storage.proxy_input = value;
+          return vec![Effect::Toast(
+            "Riff cannot read this proxy address".to_string(),
+            ToastKind::Error,
+          )];
+        }
         self.settings.proxy_list.push(value.clone());
         if self.settings.proxy_active.is_none() {
           self.settings.proxy_active = Some(value);
@@ -1612,24 +1626,17 @@ impl App {
         if self.settings.proxy_active.as_deref() == Some(value.as_str()) {
           self.settings.proxy_active = self.settings.proxy_list.first().cloned();
         }
-        vec![self.save(), self.proxy_effect()]
+        vec![self.save()]
       }
       ManageMessage::ProxySelect(value) => {
         self.settings.proxy_active = Some(value);
-        vec![self.save(), self.proxy_effect()]
+        vec![self.save()]
       }
       ManageMessage::ProxyToggle(enabled) => {
         self.settings.proxy_enabled = enabled;
-        vec![self.save(), self.proxy_effect()]
+        vec![self.save()]
       }
       ManageMessage::ProxyTest => {
-        if let Some(effects) = self.require_tools(
-          &[Tool::YtDlp],
-          ToolsWhy::ProxyTest,
-          Message::Manage(ManageMessage::ProxyTest),
-        ) {
-          return effects;
-        }
         self.ui.manage.storage.proxy_test = Progress::Running;
         let url = self.settings.proxy_active.clone().unwrap_or_default();
         vec![post(
@@ -1746,7 +1753,17 @@ impl App {
           self.save(),
         ]
       }
-      ManageReply::LastfmSent | ManageReply::ProxyConfig => Vec::new(),
+      ManageReply::LastfmSent => Vec::new(),
+      ManageReply::ProxyCheck => {
+        if !result.is_ok_and(|value| value["alive"].as_bool() == Some(false)) {
+          return Vec::new();
+        }
+        self.ui.manage.storage.system_proxy = system_proxy::shared().notice();
+        vec![Effect::Toast(
+          "Your proxy does not answer. Riff stays offline until it does.".to_string(),
+          ToastKind::Error,
+        )]
+      }
       ManageReply::ProxyTest => {
         self.ui.manage.storage.proxy_test = match result {
           Ok(value) if value["success"].as_bool() == Some(true) => {

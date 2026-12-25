@@ -24,6 +24,10 @@ const MAX_TYPED: usize = 2048;
 /// Where every request goes when the typed address cannot be read: it fails at once, without DNS. Never direct.
 const BLOCKED: &str = "http://127.0.0.1:0";
 
+const UNREADABLE: &str = "The proxy address cannot be read";
+const CREDENTIALS: &str = "The proxy asks for a user name and a password";
+const SILENT: &str = "The proxy does not answer";
+
 /// Settings as read from the machine. No `Debug`: the addresses may hold credentials.
 #[derive(Default)]
 pub struct Settings {
@@ -132,6 +136,12 @@ pub fn offline_error(proxy: Option<&SystemProxy>) -> &'static str {
   proxy
     .and_then(SystemProxy::trouble)
     .unwrap_or("Offline: no internet connection")
+}
+
+/// Whether `error` says that the proxy is in the way, as [`SystemProxy::trouble`] words it.
+#[must_use]
+pub fn is_trouble(error: &str) -> bool {
+  [UNREADABLE, CREDENTIALS, SILENT].contains(&error)
 }
 
 static SHARED: OnceLock<Arc<SystemProxy>> = OnceLock::new();
@@ -391,12 +401,12 @@ impl SystemProxy {
   #[must_use]
   pub fn trouble(&self) -> Option<&'static str> {
     if self.unreadable {
-      return Some("The proxy address cannot be read");
+      return Some(UNREADABLE);
     }
     match self.state() {
       State::Fine => None,
-      State::Credentials => Some("The proxy asks for a user name and a password"),
-      State::Silent => Some("The proxy does not answer"),
+      State::Credentials => Some(CREDENTIALS),
+      State::Silent => Some(SILENT),
     }
   }
 

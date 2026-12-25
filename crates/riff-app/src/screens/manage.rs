@@ -91,7 +91,6 @@ pub fn tools_window(app: &App) -> Element<'_, Message> {
         ToolsWhy::Download => "To download, Riff needs {tool}",
         ToolsWhy::Playback => "This track needs {tool}",
         ToolsWhy::Import => "To import this playlist, Riff needs {tool}",
-        ToolsWhy::ProxyTest => "To test the proxy, Riff needs {tool}",
       })
       .replace("{tool}", &tool_label(app, tool)),
     None => app.i18n.t("To download, Riff needs:"),

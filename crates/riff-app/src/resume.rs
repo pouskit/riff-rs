@@ -1360,6 +1360,7 @@ mod tests {
     let mut app = app();
     app.settings.proxy_enabled = true;
     app.settings.proxy_active = Some("http://proxy.invalid:8080".to_string());
+    app.ui.manage.storage.proxy_at_launch = app.settings.proxy_active.clone();
     app.settings.sound.output_device = Some("device".to_string());
     app.restore_playback(restore(state(&["a"], 0), Duration::from_secs(20)), true);
     let effects = app.update(Message::Player(PlayerMessage::Resume));
@@ -1368,7 +1369,7 @@ mod tests {
       matches!(
         effect,
         Effect::CoreJson {
-          path: "/api/proxy-config",
+          path: "/api/proxy-check",
           ..
         }
       )

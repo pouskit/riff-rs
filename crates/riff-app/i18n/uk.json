@@ -440,7 +440,6 @@
  "To download, Riff needs:": "Для завантаження Riff потрібні:",
  "This track needs {tool}": "Для цього треку потрібен {tool}",
  "To import this playlist, Riff needs {tool}": "Для імпорту цього плейлиста Riff потрібен {tool}",
- "To test the proxy, Riff needs {tool}": "Для перевірки проксі Riff потрібен {tool}",
  "Riff installed {tool}, but it is no longer there": "Riff встановив {tool}, але його більше немає на місці",
  "{tool} does not start": "{tool} не запускається",
  "An antivirus may have removed or blocked it": "Можливо, його видалив або заблокував антивірус",
