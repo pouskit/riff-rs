@@ -618,8 +618,7 @@ fn row_artist<'a>(
   track: &Track,
   explicit: bool,
   what: Option<String>,
-  list: ListId,
-  index: usize,
+  (list, index): (ListId, usize),
   size: f32,
 ) -> Element<'a, Message> {
   let mut wrap = Row::new().align_y(Vertical::Center);
@@ -793,8 +792,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
       track,
       explicit,
       what,
-      list,
-      index,
+      (list, index),
       artist_size
     )
   ]
