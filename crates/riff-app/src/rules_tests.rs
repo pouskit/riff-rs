@@ -1,6 +1,9 @@
 use super::*;
 use crate::listen_stats::Stat;
+use crate::settings::LegacyStorage;
+use crate::test_temp::TempDir;
 use crate::user_data::{BlockedTrack, Playlist};
+use serde::Deserialize;
 use serde_json::json;
 use std::time::Instant;
 
@@ -549,4 +552,125 @@ fn ten_thousand_tracks_and_five_rules_stay_linear() {
     started.elapsed()
   );
   assert!(first.as_secs_f64() < 1.0, "{first:?}");
+}
+
+fn file_data() -> UserData {
+  let mut data = library(vec![track("a")]);
+  data.playlists = vec![
+    Playlist {
+      id: Some("p".into()),
+      name: Some("Plain".into()),
+      tracks: vec![track("kept")],
+      ..Playlist::default()
+    },
+    smart("s", vec![Condition::Flag(Kind::Liked)], Vec::new()),
+  ];
+  assert!(refresh(&mut data, &ListenStats::default(), NOW));
+  data
+}
+
+fn read_back(playlists: Value) -> UserData {
+  let dir = TempDir::new("app-rules");
+  let path = dir.join("user-data.json");
+  std::fs::write(
+    &path,
+    json!({ "version": 2, "playlists": playlists }).to_string(),
+  )
+  .unwrap();
+  UserData::load_or_import(&path, &LegacyStorage::default(), NOW)
+}
+
+#[test]
+fn the_tracks_of_a_smart_playlist_are_not_written() {
+  let data = file_data();
+  let dir = TempDir::new("app-rules");
+  let path = dir.join("user-data.json");
+  data.save(&path).unwrap();
+  let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+  assert_eq!(written["playlists"][0]["tracks"][0]["id"], "kept");
+  assert_eq!(written["playlists"][1]["tracks"], json!([]));
+  assert_eq!(
+    written["playlists"][1]["rules"]["conditions"][0]["kind"],
+    "liked"
+  );
+  assert!(written["playlists"][0].get("rules").is_none());
+  // Writing leaves the memory alone.
+  assert_eq!(data.playlists[1].tracks, [track("a")]);
+  let mut read = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+  assert_eq!(read.playlists[1].rules, data.playlists[1].rules);
+  assert!(read.playlists[1].tracks.is_empty());
+  assert!(refresh(&mut read, &ListenStats::default(), NOW));
+  assert_eq!(read.playlists[1].tracks, data.playlists[1].tracks);
+}
+
+#[test]
+fn an_account_export_writes_no_computed_track() {
+  let entries = file_data().to_legacy_entries();
+  let playlists: Value =
+    serde_json::from_str(entries["devsize_playlists"].as_str().unwrap()).unwrap();
+  assert_eq!(playlists[0]["tracks"][0]["id"], "kept");
+  assert_eq!(playlists[1]["tracks"], json!([]));
+  assert!(playlists[1]["rules"].is_object());
+}
+
+#[test]
+fn an_older_version_sees_an_empty_list_and_keeps_the_rules() {
+  #[derive(Deserialize)]
+  struct Before {
+    tracks: Vec<Track>,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+  }
+  let written = serde_json::to_value(file_data()).unwrap();
+  let before: Before = serde_json::from_value(written["playlists"][1].clone()).unwrap();
+  assert!(before.tracks.is_empty());
+  assert_eq!(before.extra["rules"]["conditions"][0]["kind"], "liked");
+}
+
+#[test]
+fn tracks_added_by_an_older_version_end_the_rules() {
+  let data = read_back(json!([{
+    "id": "s",
+    "name": "Smart",
+    "rules": { "conditions": [{ "kind": "liked" }] },
+    "tracks": [{ "id": "added" }]
+  }]));
+  assert_eq!(data.playlists[0].rules, None);
+  assert_eq!(data.playlists[0].tracks[0].id.as_deref(), Some("added"));
+  assert!(data.playlists[0].extra.get("rules").is_none());
+}
+
+#[test]
+fn an_import_from_riff_reads_the_rules_the_same_way() {
+  let dir = TempDir::new("app-rules");
+  let path = dir.join("storage.json");
+  let playlists = json!([
+    { "id": "s", "rules": { "conditions": [{ "kind": "liked" }] }, "tracks": [] },
+    { "id": "t", "rules": { "conditions": [{ "kind": "liked" }] }, "tracks": [{ "id": "added" }] }
+  ]);
+  std::fs::write(
+    &path,
+    json!({ "devsize_playlists": playlists.to_string() }).to_string(),
+  )
+  .unwrap();
+  let data = UserData::imported_from(&LegacyStorage::open(&path), NOW);
+  assert!(data.playlists[0].rules.is_some());
+  assert!(data.playlists[1].rules.is_none());
+}
+
+#[test]
+fn rules_that_are_not_an_object_make_an_ordinary_playlist() {
+  let data = read_back(json!([
+    { "id": "a", "rules": "liked", "tracks": [{ "id": "x" }] },
+    { "id": "b", "rules": null },
+    { "id": "c", "rules": { "conditions": [{ "kind": "mood-is" }], "limit": -3 } }
+  ]));
+  assert_eq!(data.playlists.len(), 3);
+  assert!(data.playlists[0].rules.is_none() && data.playlists[1].rules.is_none());
+  assert_eq!(data.playlists[0].tracks.len(), 1);
+  let written = serde_json::to_value(&data).unwrap();
+  assert_eq!(
+    written["playlists"][2]["rules"]["conditions"][0]["kind"],
+    "mood-is"
+  );
 }

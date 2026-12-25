@@ -1371,8 +1371,18 @@ impl App {
       }
       ManageMessage::ImportJsonRead(Err(error)) => vec![Effect::Toast(error, ToastKind::Error)],
       ManageMessage::ExportPlaylists => {
-        let payload =
-          json!({ "playlists": self.data.playlists, "defaultName": "riff-playlists.json" });
+        // The tracks of the moment: a smart playlist leaves as an ordinary one.
+        let lists: Vec<Playlist> = self
+          .data
+          .playlists
+          .iter()
+          .cloned()
+          .map(|playlist| Playlist {
+            rules: None,
+            ..playlist
+          })
+          .collect();
+        let payload = json!({ "playlists": lists, "defaultName": "riff-playlists.json" });
         let (name, content) = riff_core::local_media::playlists_export(&payload);
         vec![Effect::ExportPlaylist { name, content }]
       }
