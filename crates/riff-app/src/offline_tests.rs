@@ -314,6 +314,21 @@ fn what_is_not_the_whole_audio_is_refused() {
   }
 }
 
+/// A song the user already downloaded as FLAC or WAV is copied, not refused.
+#[test]
+fn a_lossless_copy_is_kept_under_its_own_extension() {
+  for (head, ext) in [
+    (&b"fLaC\0\0\0\0\0\0\0\0"[..], "flac"),
+    (b"RIFF\0\0\0\0WAVE", "wav"),
+  ] {
+    let dir = TempDir::new("offline-lossless");
+    let mut bytes = vec![0; 70_000];
+    bytes[..head.len()].copy_from_slice(head);
+    let saved = saving(&dir, bytes, Some(70_000), MAX_BYTES).expect("audio");
+    assert!(saved.file.ends_with(&format!(".{ext}")), "{}", saved.file);
+  }
+}
+
 #[test]
 fn an_endless_stream_stops_at_the_bound() {
   let cancel = AtomicBool::new(false);
@@ -633,6 +648,24 @@ fn a_refused_connection_stops_the_whole_queue_for_30_minutes() {
   assert_eq!(job(&toggle(&mut app, "b")), None);
   let again = app.offline_step(now + seconds(30 * 60 + 1)).expect("due");
   assert_eq!(job(&[again]).expect("again").key, key(1));
+}
+
+#[test]
+fn a_playback_refused_by_youtube_holds_the_queue_too() {
+  use crate::stream::ResolveError;
+  let mut app = app();
+  let first = job(&toggle(&mut app, "a")).expect("first");
+  app.player.current = Some(track(9));
+  let token = app.player.token;
+  app.update(Message::Player(crate::ui::PlayerMessage::Resolved {
+    token,
+    start: Duration::ZERO,
+    crossfade: None,
+    result: Err(ResolveError::Refused),
+  }));
+  let effects = send(&mut app, OfflineMessage::Done(first.ticket, done(&first)));
+  assert_eq!(job(&effects), None);
+  assert!(wake(&effects).expect("later") > seconds(29 * 60));
 }
 
 #[test]
@@ -1046,6 +1079,27 @@ fn the_status_is_counted_once_per_message() {
   assert_eq!(app.offline_status(&list).saved, 1);
 }
 
+/// Thousands of tracks are not read again at each scroll or key.
+#[test]
+fn a_message_that_changes_nothing_does_not_count_again() {
+  use crate::ui::UiMessage;
+  let mut app = app();
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  app.data.history = vec![track(1)];
+  let list = ListRef::Playlist("a".to_string());
+  assert_eq!(app.offline_status(&list).saved, 0);
+  saved_before(&mut app, 1..2);
+  let scroll = || Message::Ui(UiMessage::HistoryScrolled(10.0, 600.0));
+  app.update(scroll());
+  app.update(scroll());
+  assert_eq!(app.offline_status(&list).saved, 0);
+  let _ = app.data_changed();
+  app.update(scroll());
+  assert_eq!(app.offline_status(&list).saved, 1);
+  // A filter hides rows, not the place of their mark.
+  assert!(app.offline_marked(ListId::History));
+}
+
 #[test]
 fn an_offline_list_marks_every_track_and_other_lists_the_saved_ones() {
   use crate::ui::UiMessage;
@@ -1118,7 +1172,7 @@ fn clearing_the_cache_keeps_the_saved_files_and_the_one_being_written() {
   for ext in EXTENSIONS {
     assert!(kept.contains(&format!("video000001.{ext}")), "{ext}");
   }
-  assert_eq!(kept.len(), 5);
+  assert_eq!(kept.len(), 1 + EXTENSIONS.len());
 }
 
 #[test]

@@ -39,7 +39,7 @@ pub const MAX_ENTRIES: usize = 20_000;
 const FORMAT: u64 = 1;
 /// Longer than any identifier, address or path of a real track.
 const MAX_KEY_BYTES: usize = 2048;
-const EXTENSIONS: [&str; 4] = ["m4a", "mp3", "webm", "opus"];
+const EXTENSIONS: [&str; 6] = ["m4a", "mp3", "webm", "opus", "flac", "wav"];
 const HASH_CHARS: usize = 16;
 /// A shorter file is not a track: the core ignores it too.
 pub const MIN_AUDIO_BYTES: u64 = 60_000;
@@ -333,6 +333,11 @@ fn extension_of(head: &[u8]) -> Option<&'static str> {
     Some("webm")
   } else if head.starts_with(b"OggS") {
     Some("opus")
+  // Never streamed: a copy the user already downloaded in one of these formats.
+  } else if head.starts_with(b"fLaC") {
+    Some("flac")
+  } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+    Some("wav")
   } else {
     None
   }
@@ -805,12 +810,23 @@ pub enum Mark {
   Missed(Reason),
 }
 
-/// What the view counts, once per message: a long list is not read again at each row.
+/// What the view counts. A list may hold thousands of tracks: it is read again neither at each row nor at each scroll.
 #[derive(Debug, Clone, Default)]
 struct Memo {
+  /// Data generation and [`Offline::revision`] it was counted at.
+  stamp: (u64, u64),
+  /// Playlist on screen.
+  playlist: Option<String>,
   status: Vec<(String, ListStatus)>,
   /// Whether a list that is not kept offline has a saved track.
   marked: Vec<(ListId, bool)>,
+}
+
+const fn is_library(list: ListId) -> bool {
+  matches!(
+    list,
+    ListId::Favorites | ListId::Playlist | ListId::History | ListId::Local
+  )
 }
 
 /// What may be erased by a pass.
@@ -840,6 +856,8 @@ pub struct Offline {
   failures_in_row: u8,
   attempts: HashMap<String, u8>,
   ticket: u64,
+  /// Changes with anything the view counts.
+  revision: u64,
   memo: RefCell<Memo>,
   /// Instant of the armed timer, and its generation.
   wake: Option<Instant>,
@@ -871,9 +889,23 @@ impl Offline {
 
   /// The view counts again.
   pub fn clear_memo(&mut self) {
+    *self.memo.get_mut() = Memo::default();
+  }
+
+  /// After each message: forgets what may have changed. The lists of the library only change with the data, those of a
+  /// search or an album at any time, and they are short.
+  pub(crate) fn settle_memo(&mut self, data_generation: u64, playlist: Option<&str>) {
+    let stamp = (data_generation, self.revision);
     let memo = self.memo.get_mut();
-    memo.status.clear();
-    memo.marked.clear();
+    if memo.stamp != stamp || memo.playlist.as_deref() != playlist {
+      *memo = Memo {
+        stamp,
+        playlist: playlist.map(str::to_string),
+        ..Memo::default()
+      };
+    } else {
+      memo.marked.retain(|(list, _)| is_library(*list));
+    }
   }
 
   pub fn cancel_running(&self) {
@@ -895,6 +927,7 @@ impl Offline {
 impl App {
   pub(crate) fn offline_message(&mut self, message: OfflineMessage) -> Vec<Effect> {
     let now = Instant::now();
+    self.offline.revision += 1;
     match message {
       OfflineMessage::Toggle(list) => self.offline_toggle(&list, now),
       OfflineMessage::Disable(scope) => {
@@ -1037,11 +1070,20 @@ impl App {
     if let Some((_, marked)) = self.offline.memo.borrow().marked.iter().find(known) {
       return *marked;
     }
-    let marked = (0..self.list_len(list)).any(|index| {
-      self
-        .list_track(list, index)
-        .is_some_and(|track| self.offline_has(track))
-    });
+    let saved = |track: &Track| self.offline_has(track);
+    // The whole list, not what a filter shows: the rows do not shift while one is typed.
+    let marked = match list {
+      ListId::Favorites => self.data.favorites.iter().any(saved),
+      ListId::History => self.data.history.iter().any(saved),
+      ListId::Playlist => {
+        let playlist = self.ui.playlist_id.as_deref();
+        playlist
+          .and_then(|id| self.data.playlist(id))
+          .is_some_and(|playlist| playlist.tracks.iter().any(saved))
+      }
+      ListId::Local => false,
+      _ => (0..self.list_len(list)).any(|index| self.list_track(list, index).is_some_and(saved)),
+    };
     self.offline.memo.borrow_mut().marked.push((list, marked));
     marked
   }
@@ -1219,6 +1261,13 @@ impl App {
     self.offline_reconcile(Instant::now(), Erase::Nothing)
   }
 
+  /// YouTube refused the playback: saving waits too, or it would keep the refusal going.
+  pub(crate) fn offline_playback_refused(&mut self) {
+    if !self.data.offline_lists.is_empty() {
+      self.offline.hold = Some((Instant::now() + REFUSED_HOLD, Pause::Refused));
+    }
+  }
+
   /// Another track is in the player: what waited for the previous one is erased.
   pub(crate) fn offline_track_changed(&mut self) -> Vec<Effect> {
     if self.offline.deferred.is_empty() {
@@ -1272,6 +1321,7 @@ impl App {
     if !self.offline_ready() {
       return Vec::new();
     }
+    self.offline.revision += 1;
     let now_ms = riff_core::util::now_millis();
     let plan = plan(&self.data, &self.player.queue, &self.offline.index, now_ms);
     let offline = &mut self.offline;

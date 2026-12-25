@@ -113,6 +113,18 @@ fn a_copy_that_cannot_be_written_never_stops_the_save() {
   assert!(fs::read_to_string(&path).unwrap().contains("\"b\""));
 }
 
+/// A copy older than "Available offline" must not erase the music it saved.
+#[test]
+fn a_restore_keeps_the_lists_kept_offline_on_this_computer() {
+  let dir = TempDir::new("app-backups");
+  let mut app = app(&["a"]);
+  app.data.offline_lists = vec!["pl:x".to_string()];
+  let old = copy_of(&app, &dir, Reason::Daily);
+  app.data.offline_lists = vec!["favorites".to_string()];
+  restore_in(&mut app, &dir, &old);
+  assert_eq!(app.data.offline_lists, ["pl:x", "favorites"]);
+}
+
 #[test]
 fn restoring_then_restoring_the_safety_copy_gives_back_the_same_bytes() {
   let dir = TempDir::new("app-backups");

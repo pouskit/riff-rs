@@ -796,7 +796,9 @@ impl App {
     self.track_theme();
     self.close_expanded_without_track();
     effects.extend(self.forget_expired_undo());
-    self.offline.clear_memo();
+    self
+      .offline
+      .settle_memo(self.data_generation, self.ui.playlist_id.as_deref());
     self.suspend_writes(effects)
   }
 

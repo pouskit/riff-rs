@@ -801,6 +801,7 @@ impl App {
   /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
   fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
+    self.offline_playback_refused();
     self.player.resolve_failures = 0;
     // No voice is left to resume: without a duration, the play button resolves again.
     self.playback.duration = None;
