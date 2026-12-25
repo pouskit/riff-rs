@@ -36,6 +36,9 @@ Behind a proxy set on the PC (environment variables, then the Windows or macOS s
 
 `yt-dlp` and ffmpeg also generate their own network traffic outside this list: `yt-dlp` contacts playback sites (YouTube, SoundCloud, etc.) to resolve and download streams. Riff only passes URLs accepted by its service filter; a redirect chosen by the target site is not filtered.
 
+## Daily format check
+Once a day (05:17 UTC), `.github/workflows/youtube.yml` checks on a GitHub machine, for the `pouskit/riff-rs` repository only, that YouTube Music still answers in the format Riff reads. When everything is read, it makes 8 anonymous requests to `music.youtube.com` (no cookies, no account, no secret) on fixed public subjects: a song search, an artist page, an album page, the world charts and their trending playlist, a track radio, and the lyrics of a song (2 requests). When something is not read, it waits 10 minutes and asks again for the search and for what was not read. The app sends nothing more because of it.
+
 ## Runtime-downloaded tools
 `yt-dlp` and ffmpeg are not distributed with Riff, and playing music does not need them. Nothing is downloaded at launch. An action that needs a missing tool opens a window: a download (yt-dlp and ffmpeg), the trim waveform (both), importing a YouTube or SoundCloud link and testing the proxy (yt-dlp), and, once per session, a track that cannot be played without yt-dlp. The tools are downloaded into the `bin` folder of the data directory when you click "Install" there, or "Download" in Settings, "Tools for downloads", and only those Riff does not already find (`RIFF_YTDLP` or `RIFF_FFMPEG` env var, data `bin` directory, executable directory, or `PATH`; on macOS also `/opt/homebrew/bin` and `/usr/local/bin`).
 

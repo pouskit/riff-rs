@@ -46,5 +46,10 @@ riff-core = { path = ".", features = ["replay"] }
 # HTTP fixture replay for tests. Never enabled by default, never in a release build.
 replay = []
 
+# Daily check of the YouTube Music format (`.github/workflows/youtube.yml`): `cargo test` runs its tests.
+[[example]]
+name = "youtube_canary"
+test = true
+
 [lints]
 workspace = true

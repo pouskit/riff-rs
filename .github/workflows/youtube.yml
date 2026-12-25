@@ -1,0 +1,44 @@
+name: YouTube
+
+# Daily check that YouTube Music still answers in the format the app reads: a red run sends a mail.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+# Minimal permissions: repository read only. No secrets used.
+permissions:
+  contents: read
+
+concurrency:
+  group: youtube-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  canary:
+    name: YouTube Music format
+    # Not on the copies of the repository.
+    if: github.repository == 'pouskit/riff-rs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - name: Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libdbus-1-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - env:
+          RIFF_DATA_DIR: ${{ runner.temp }}/riff-canary
+        run: cargo run --locked -p riff-core --example youtube_canary
