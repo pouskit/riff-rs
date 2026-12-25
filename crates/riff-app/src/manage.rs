@@ -23,6 +23,8 @@ pub const TOOLS_POLL: Duration = Duration::from_millis(500);
 pub const BREW_FFMPEG: &str = "brew install ffmpeg";
 /// Interval for reading the Last.fm session during authorization.
 pub const LASTFM_POLL: Duration = Duration::from_secs(3);
+/// Display of a silent proxy: said once, seconds after the launch, it explains why nothing loads.
+const PROXY_DOWN_DURATION: Duration = Duration::from_secs(8);
 /// Session read attempts: 2 minutes.
 const LASTFM_POLL_MAX: u32 = 40;
 /// `onLastFmTimeUpdate`: scrobble thresholds.
@@ -1771,7 +1773,11 @@ impl App {
         let notice = system_proxy::shared().notice();
         let text = proxy_down_text(notice.as_ref());
         self.ui.manage.storage.system_proxy = notice;
-        vec![Effect::Toast(text.to_string(), ToastKind::Error)]
+        vec![Effect::LastingToast(
+          text.to_string(),
+          ToastKind::Error,
+          PROXY_DOWN_DURATION,
+        )]
       }
       ManageReply::ProxyTest => {
         self.ui.manage.storage.proxy_test = match result {

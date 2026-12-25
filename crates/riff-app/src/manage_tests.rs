@@ -1262,9 +1262,10 @@ fn the_proxy_in_use_is_checked_at_startup() {
   assert!(failed(&mut app, ManageReply::ProxyCheck, "HTTP 500").is_empty());
   assert_eq!(
     reply(&mut app, ManageReply::ProxyCheck, json!({ "alive": false })),
-    [Effect::Toast(
+    [Effect::LastingToast(
       "Your proxy does not answer. Riff stays offline until it does.".to_string(),
-      ToastKind::Error
+      ToastKind::Error,
+      Duration::from_secs(8)
     )]
   );
 }
