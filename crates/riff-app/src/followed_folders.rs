@@ -2,11 +2,11 @@
 //! (`Effect::ScanFolders`), never here.
 
 use crate::app::{App, Effect, Message};
-use crate::library::local_file_path;
+use crate::library::{Followed, local_file_path};
 use crate::theme::icons;
 use crate::ui::UiMessage;
 use crate::update::toast_effect;
-use crate::user_data::Track;
+use crate::user_data::{MAX_LOCAL_FOLDERS, Track};
 use crate::widgets::menu::{Menu, MenuItem};
 use iced::Point;
 use riff_core::local_media::{Known, MAX_LOCAL_FILES, path_key};
@@ -44,17 +44,35 @@ impl FolderReading {
 impl App {
   /// Followed and saved before they are read: quitting during a long reading loses nothing.
   pub(crate) fn follow_folders(&mut self, folders: &[PathBuf]) -> Vec<Effect> {
-    let mut followed = false;
+    let (mut added, mut full) = (false, false);
     for folder in folders {
-      followed |= self.data.follow_folder(folder);
+      match self.data.follow_folder(folder) {
+        Followed::Added => added = true,
+        Followed::Full => full = true,
+        Followed::Nothing => {}
+      }
     }
-    if !followed {
-      return Vec::new();
+    let mut effects = Vec::new();
+    if added {
+      effects.push(self.data_changed());
     }
-    let told = self
-      .i18n
-      .t("New files in this folder will appear at each launch");
-    vec![self.data_changed(), toast_effect(&told)]
+    // One toast: what was left out matters more.
+    let told = if full {
+      Some(
+        self
+          .i18n
+          .t("Riff follows {count} folders at most. This one is read once.")
+          .replace("{count}", &MAX_LOCAL_FOLDERS.to_string()),
+      )
+    } else {
+      added.then(|| {
+        self
+          .i18n
+          .t("New files in this folder will appear at each launch")
+      })
+    };
+    effects.extend(told.map(|told| toast_effect(&told)));
+    effects
   }
 
   /// Reads folders added by hand.
@@ -114,7 +132,10 @@ impl App {
       .map(|path| (path.clone(), Known::Removed));
     let files = self.data.local_files.iter().filter_map(|track| {
       let stamp = |key: &str| track.extra.get(key).and_then(Value::as_f64);
-      let stamp = stamp("size").zip(stamp("mtimeMs"));
+      // A duration of 0 was never read: the file is read again, once.
+      let stamp = stamp("size")
+        .zip(stamp("mtimeMs"))
+        .filter(|_| track.duration != Some(0.0));
       Some((
         local_file_path(track)?.to_string(),
         Known::File(stamp.map(|(size, date)| (size as u64, date as u64))),

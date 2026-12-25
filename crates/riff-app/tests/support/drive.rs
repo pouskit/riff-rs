@@ -979,12 +979,12 @@ fn tracks(range: std::ops::Range<usize>) -> Vec<Track> {
 
 fn lrc() -> String {
   [
-    "Waiting in a car, waiting for a ride in the dark",
-    "The night city grows, look at the horizon glow",
-    "Drive until we feel alive, the lights are in our eyes",
-    "Streets are empty, the radio is low",
-    "Take me where the neon rivers flow",
-    "Hold on to the moment, never let it go",
+    "Seven teaspoons are asleep inside the blue drawer",
+    "My umbrella counts the clouds above the bakery",
+    "Paint the staircase yellow, then invite the neighbours",
+    "Two snails are late for the train",
+    "Fold the map until the lake is dry",
+    "The kettle hums a tune about its lid",
   ]
   .iter()
   .enumerate()

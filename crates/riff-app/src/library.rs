@@ -3,9 +3,9 @@
 use crate::i18n::I18n;
 use crate::track_sort;
 use crate::user_data::{
-  BlockedTrack, FavoriteArtist, MAX_LOCAL_FOLDERS, MbidState, NewRelease, Playlist, RecentRating,
-  SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX, YTM_SUPPRESSED_MAX, YtmSyncState,
-  is_youtube_id,
+  BlockedTrack, ChosenVideo, FavoriteArtist, MAX_CHOSEN_VIDEOS, MAX_LOCAL_FOLDERS, MbidState,
+  NewRelease, Playlist, RecentRating, SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX,
+  YTM_SUPPRESSED_MAX, YtmSyncState, is_youtube_id,
 };
 use regex::Regex;
 use riff_core::discovery::{MULTI_ARTIST_EXCEPTIONS, artist_parts};
@@ -445,6 +445,16 @@ pub fn local_file_path(track: &Track) -> Option<&str> {
     .filter(|path| !path.is_empty())
 }
 
+/// What [`UserData::follow_folder`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Followed {
+  Added,
+  /// Already under a followed folder, or not a path that can be kept.
+  Nothing,
+  /// [`MAX_LOCAL_FOLDERS`] are followed already.
+  Full,
+}
+
 /// What [`UserData::remove_local_files`] took.
 #[derive(Debug, Clone)]
 pub struct RemovedLocal {
@@ -763,43 +773,77 @@ impl UserData {
     }
   }
 
-  /// A copy made from a search result or a home card does not carry the choice: it takes the one of a saved copy.
+  /// The video chosen for this track, as the table of choices has it.
+  #[must_use]
+  pub fn chosen_in_table(&self, track: &Track) -> Option<&str> {
+    if self.chosen_videos.is_empty() {
+      return None;
+    }
+    let id = track.canonical_id(&self.platform);
+    self
+      .chosen_videos
+      .iter()
+      .find(|entry| entry.id == id)
+      .map(|entry| entry.video.as_str())
+  }
+
+  /// A copy made from a search result or a home card does not carry the choice: it takes the one of the table, else
+  /// of a saved copy (choices made before the table).
   pub fn adopt_chosen_video(&self, track: &mut Track) {
-    if track.chosen_video().is_some() {
+    if track.saved_video().is_some() {
       return;
     }
-    let chosen = self
-      .favorites
-      .iter()
-      .chain(self.playlists.iter().flat_map(|list| &list.tracks))
-      .chain(&self.sidebar_pinned_tracks)
-      .chain(&self.history)
-      .filter(|entry| entry.chosen_video().is_some())
-      .find(|entry| entry.is_same(track, &self.platform))
-      .and_then(Track::chosen_video);
+    let chosen = self.chosen_in_table(track).or_else(|| {
+      self
+        .favorites
+        .iter()
+        .chain(self.playlists.iter().flat_map(|list| &list.tracks))
+        .chain(&self.sidebar_pinned_tracks)
+        .chain(&self.history)
+        .filter(|entry| entry.saved_video().is_some())
+        .find(|entry| entry.is_same(track, &self.platform))
+        .and_then(Track::saved_video)
+    });
     if chosen.is_some() {
       track.set_chosen_video(chosen);
     }
   }
 
-  /// Writes the chosen video in every saved copy of the track.
+  /// Writes the choice in the table and in every saved copy of the track, which older versions and exports read.
+  /// The only writer of both.
   pub fn set_chosen_video(&mut self, track: &Track, video: Option<&str>) {
     let platform = self.platform.clone();
-    let lists = [
+    let id = track.canonical_id(&platform);
+    self.chosen_videos.retain(|entry| entry.id != id);
+    if let Some(video) = video.filter(|video| is_youtube_id(video)) {
+      let video = video.to_string();
+      self.chosen_videos.insert(0, ChosenVideo { id, video });
+      self.chosen_videos.truncate(MAX_CHOSEN_VIDEOS);
+    }
+    for entry in self
+      .all_copies_mut()
+      .filter(|entry| entry.is_same(track, &platform))
+    {
+      entry.set_chosen_video(video);
+    }
+  }
+
+  /// The videos of a jam leave with it.
+  pub(crate) fn forget_jam_videos(&mut self) {
+    self
+      .all_copies_mut()
+      .for_each(|track| track.jam_video = None);
+  }
+
+  fn all_copies_mut(&mut self) -> impl Iterator<Item = &mut Track> {
+    [
       &mut self.history,
       &mut self.favorites,
       &mut self.sidebar_pinned_tracks,
     ]
     .into_iter()
-    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks));
-    for list in lists {
-      for entry in list
-        .iter_mut()
-        .filter(|entry| entry.is_same(track, &platform))
-      {
-        entry.set_chosen_video(video);
-      }
-    }
+    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks))
+    .flatten()
   }
 
   /// `isArtistBlocked`.
@@ -1645,11 +1689,10 @@ impl UserData {
     (added, left_out)
   }
 
-  /// Follows a folder added by hand; a parent takes the place of its subfolders. `false`: nothing new to follow
-  /// (already under a followed folder, relative path, or [`MAX_LOCAL_FOLDERS`] reached).
-  pub fn follow_folder(&mut self, folder: &Path) -> bool {
+  /// Follows a folder added by hand; a parent takes the place of its subfolders.
+  pub fn follow_folder(&mut self, folder: &Path) -> Followed {
     let Some(name) = folder.to_str().filter(|_| folder.is_absolute()) else {
-      return false;
+      return Followed::Nothing;
     };
     let added = path_key(folder);
     let keys: Vec<Vec<String>> = self
@@ -1658,17 +1701,17 @@ impl UserData {
       .map(|kept| path_key(Path::new(kept)))
       .collect();
     if keys.iter().any(|kept| added.starts_with(kept)) {
-      return false;
+      return Followed::Nothing;
     }
     let mut under = keys.iter().map(|kept| kept.starts_with(&added));
     self
       .local_folders
       .retain(|_| !under.next().unwrap_or(false));
     if self.local_folders.len() >= MAX_LOCAL_FOLDERS {
-      return false;
+      return Followed::Full;
     }
     self.local_folders.push(name.to_string());
-    true
+    Followed::Added
   }
 
   /// `removeTracksFromLocalLibrary`. The files themselves are left to `/api/library-remove`.
@@ -1749,8 +1792,8 @@ impl UserData {
       .collect()
   }
 
-  /// Applies the re-read metadata. An entry keeps its identity, and the duration learnt by playing the file: its
-  /// tags give none.
+  /// Applies the re-read metadata. An entry keeps its identity, and the duration learnt by playing the file when its
+  /// headers give none.
   pub fn apply_rescan(&mut self, fresh: Vec<Track>) {
     let by_path: HashMap<String, Track> = fresh
       .into_iter()
@@ -1759,10 +1802,9 @@ impl UserData {
     for track in &mut self.local_files {
       if let Some(new) = local_file_path(track).and_then(|path| by_path.get(path)) {
         let (added_at, played_at) = (track.added_at, track.played_at);
-        let duration = new
-          .duration
-          .filter(|seconds| *seconds > 0.0)
-          .or(track.duration);
+        // Never 0 after a reading: 0 asks for one.
+        let known = |duration: Option<f64>| duration.filter(|seconds| *seconds > 0.0);
+        let duration = known(new.duration).or(known(track.duration));
         let id = track.id.take().or_else(|| new.id.clone());
         let mut extra = track.extra.clone();
         extra.extend(new.extra.clone());
@@ -2938,19 +2980,37 @@ mod tests {
         .collect::<Vec<_>>()
     };
     let mut data = data();
-    assert!(data.follow_folder(&at("/m/rock")));
-    assert!(data.follow_folder(&at("/m/pop")));
-    assert!(!data.follow_folder(&at("/m/rock")), "already followed");
-    assert!(!data.follow_folder(&at("/m/rock/live")), "a subfolder");
-    assert!(data.follow_folder(&at("/m/rocks")), "not a text prefix");
-    assert!(!data.follow_folder(std::path::Path::new("relative")));
+    assert_eq!(data.follow_folder(&at("/m/rock")), Followed::Added);
+    assert_eq!(data.follow_folder(&at("/m/pop")), Followed::Added);
+    assert_eq!(
+      data.follow_folder(&at("/m/rock")),
+      Followed::Nothing,
+      "already followed"
+    );
+    assert_eq!(
+      data.follow_folder(&at("/m/rock/live")),
+      Followed::Nothing,
+      "a subfolder"
+    );
+    assert_eq!(
+      data.follow_folder(&at("/m/rocks")),
+      Followed::Added,
+      "not a text prefix"
+    );
+    assert_eq!(
+      data.follow_folder(std::path::Path::new("relative")),
+      Followed::Nothing
+    );
     assert_eq!(kept(&data), [at("/m/rock"), at("/m/pop"), at("/m/rocks")]);
-    assert!(data.follow_folder(&at("/m")), "a parent");
+    assert_eq!(data.follow_folder(&at("/m")), Followed::Added, "a parent");
     assert_eq!(kept(&data), [at("/m")]);
     for other in 1..MAX_LOCAL_FOLDERS {
-      assert!(data.follow_folder(&at(&format!("/{other}"))));
+      assert_eq!(
+        data.follow_folder(&at(&format!("/{other}"))),
+        Followed::Added
+      );
     }
-    assert!(!data.follow_folder(&at("/one-too-many")));
+    assert_eq!(data.follow_folder(&at("/one-too-many")), Followed::Full);
     assert_eq!(data.local_folders.len(), MAX_LOCAL_FOLDERS);
   }
 
@@ -3123,6 +3183,49 @@ mod tests {
       share_url(&song).as_deref(),
       Some("https://www.youtube.com/watch?v=ccccccccccc")
     );
+  }
+
+  #[test]
+  fn a_chosen_version_outlives_the_copies_that_held_it() {
+    let mut data = data();
+    let song = track("dQw4w9WgXcQ", "Title", "Artist");
+    data.history = vec![song.clone()];
+    data.set_chosen_video(&song, Some("ccccccccccc"));
+    assert_eq!(data.history[0].chosen_video(), Some("ccccccccccc"));
+    data.history.clear();
+    let mut found = song.clone();
+    data.adopt_chosen_video(&mut found);
+    assert_eq!(found.chosen_video(), Some("ccccccccccc"));
+    data.set_chosen_video(&song, None);
+    let mut found = song;
+    data.adopt_chosen_video(&mut found);
+    assert_eq!(found.chosen_video(), None);
+  }
+
+  #[test]
+  fn chosen_versions_are_bounded_and_read_without_trust() {
+    let mut data = data();
+    for at in 0..=MAX_CHOSEN_VIDEOS {
+      data.set_chosen_video(&track(&format!("t{at}"), "A", "T"), Some("ccccccccccc"));
+    }
+    assert_eq!(data.chosen_videos.len(), MAX_CHOSEN_VIDEOS);
+    assert_eq!(
+      data.chosen_in_table(&track("t0", "A", "T")),
+      None,
+      "the oldest left"
+    );
+    assert!(data.chosen_in_table(&track("t1", "A", "T")).is_some());
+
+    let file = serde_json::json!({ "chosenVideos": [
+      { "id": "ytmusic:a", "video": "ccccccccccc" },
+      { "id": "ytmusic:b", "video": "../../etc/x" },
+      { "id": "", "video": "ccccccccccc" },
+      { "id": "ytmusic:c" },
+      5
+    ] });
+    let read: UserData = serde_json::from_value(file).expect("read");
+    let kept: Vec<&str> = read.chosen_videos.iter().map(|entry| &*entry.id).collect();
+    assert_eq!(kept, ["ytmusic:a"]);
   }
 
   #[test]

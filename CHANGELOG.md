@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Karaoke:** "Vocal removal" in the lyrics style panel sets how much of the voice is taken away, from 30 to 100 % (90 by default).
+- **Terminal commands:** `riff-app play`, `pause`, `toggle`, `next`, `prev`, `volume` and `status [--json]` control the running Riff, for scripts and macro keys; `riff-app --help` lists them.
+- **Jam:** the host can remove a guest ("Remove" in the Jam panel); they cannot come back into this Jam unless they restart Riff.
+- **Track links:** a Deezer or Spotify track link pasted in the search field plays the same song from YouTube Music, or says it was not found. Never another song.
+- **ALAC and AIFF:** Apple Lossless (M4A) and AIFF files are played and added to the library.
 - **Available offline:** a button on a playlist and on the liked tracks saves their music and covers on this computer, one track at a time (about 100 tracks in half an hour, so that YouTube does not refuse the connection), then plays them without any network. Each row says whether its track is saved, waiting or impossible, with the reason. Tracks added later follow on their own. 5 GB at most; Settings, Storage, "Offline music" shows the size and removes everything, "Clear cache" leaves it alone.
 - **Lists on the keyboard:** in every list of tracks, the arrows, Page Up, Page Down, Home and End move a ring and the page follows, Enter plays, Shift+F10 opens the menu and Delete removes, with "Undo" by click or Ctrl+Z (Cmd+Z on macOS). A list is now a single stop of Tab. The down arrow goes from the search field to the results.
 - **Keyboard shortcuts window:** `?`, or "See all shortcuts" in Settings, shows every shortcut of Riff.
@@ -38,6 +43,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
 - **Daily Mixes** have their own home row and are filled from the YouTube Music radios read to group their artists.
 - A song without a radio now gets the radio of its artist. The Deezer recommendation engine is gone: Deezer no longer receives anything for recommendations or radio. Plugins keep `vibe`, answered from YouTube Music radios.
 - **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
@@ -73,6 +79,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Chosen version:** the version picked with "Choose another version" is remembered for the track even once it is in no list and has left the history; in a Jam, a track plays the version of who added it.
+- **Local files:** their duration is read from the file header (MP3, FLAC, M4A, WAV, Ogg, Opus) and shown in "My files"; files of followed folders added before are read once more. An unknown duration is left blank.
+- **Expanded player:** the mouse wheel scrolls the sound pills of the track when they do not all fit.
+- **Home titles:** the titles of "Jump back in" and "Trending now" open the track menu on right click (or Shift+F10), like the others.
+- **Followed folders:** adding a folder past the 50 Riff follows now says so, instead of reading it once in silence.
 - **Crossfade without a dip:** the two tracks now keep a constant level from one end of the fade to the other, even when the next one is slow to open, and both go through the equalizer, the effects and the limiter. Choosing a track during a long crossfade no longer leaves the old one sounding underneath.
 - Lyrics search no longer damages names: accented and Japanese letters stay, and "feat", "hd" or "4k" are only removed as whole words. Lyrics of a longer or shorter version no longer come with shifted times.
 - A network cut no longer leaves a track without lyrics until the next launch.

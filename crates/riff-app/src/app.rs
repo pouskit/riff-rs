@@ -41,7 +41,7 @@ use crate::share_card::output::{self, ClipboardError};
 use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
 use crate::system::side::{SystemSide, tray_labels};
-use crate::system::{SystemEvent, autostart, update_install, updates};
+use crate::system::{SystemEvent, autostart, bridge, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
@@ -416,6 +416,8 @@ pub enum Effect {
   AudioHq(bool, riff_audio::HqSettings),
   /// Lower the vocals, or restore them.
   AudioVocals(bool),
+  /// Share of the middle that lowering the vocals takes.
+  AudioVocalCut(f32),
   ListSettingsDevices,
   LoadLocalInfo,
   OpenUrl(String),
@@ -2967,6 +2969,12 @@ impl Program {
         }
         Task::batch(tasks)
       }
+      SystemEvent::Control(control) => Task::batch(
+        bridge::control_messages(control, &self.app)
+          .into_iter()
+          .map(|message| self.update(message))
+          .collect::<Vec<_>>(),
+      ),
       SystemEvent::ToggleAlwaysOnTop => self.update(Message::ToggleMainAlwaysOnTop),
       SystemEvent::ToggleAutostart => {
         self.system.toggle_autostart();
@@ -4472,6 +4480,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     }
     Effect::AudioVocals(lowered) => {
       backend.engine.set_vocals_lowered(lowered);
+      Task::none()
+    }
+    Effect::AudioVocalCut(cut) => {
+      backend.engine.set_vocal_cut(cut);
       Task::none()
     }
     Effect::ListSettingsDevices => Task::future(tokio::task::spawn_blocking(

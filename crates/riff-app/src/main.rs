@@ -3,7 +3,7 @@
 
 use riff_app::app::{Program, StartArgs};
 use riff_app::system::startup::{self, Launch, Outcome};
-use riff_app::system::{autostart, cli};
+use riff_app::system::{autostart, cli, control_cli};
 use riff_app::theme::fonts;
 use riff_app::window::PersistedWindowState;
 use riff_core::paths;
@@ -71,6 +71,10 @@ fn main() -> iced::Result {
   // `riff lyrics`: never opens a window or takes the channel, detected first.
   if cli::is_lyrics_command(raw_args) {
     std::process::exit(cli::run());
+  }
+  // `riff play`, `status` and the like: same rule.
+  if let Some(command) = control_cli::parse(raw_args) {
+    std::process::exit(control_cli::run(command));
   }
   init_tracing();
   riff_app::crash::install(paths::log_dir());

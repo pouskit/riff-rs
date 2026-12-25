@@ -1,6 +1,7 @@
 //! The search bar: what its panel lists, the links it opens and the ideas asked from YouTube while typing.
 
 use crate::app::{App, Effect};
+use crate::i18n::UI_KEYS;
 use crate::library_search::{LibraryHit, LibraryIndex};
 use crate::link::{self, Link};
 use crate::manage::ManageMessage;
@@ -434,6 +435,18 @@ impl App {
       }
       Link::List(id) => self.open_linked_list(id),
       Link::Artist(id) => self.show_artist("", Some(id)),
+      Link::Song(id) => {
+        let tag = ReplyTag::LinkSong {
+          run: self.ui.search.link_run,
+          track_gen: self.player.track_gen,
+          radio: false,
+        };
+        vec![get_json(
+          tag,
+          "/api/ytm/link-track",
+          vec![("id".to_string(), id)],
+        )]
+      }
       Link::Album(id) => {
         let album = SavedAlbum {
           id: Some(id),
@@ -510,15 +523,19 @@ impl App {
     if (run, track_gen) != (self.ui.search.link_run, self.player.track_gen) {
       return Vec::new();
     }
-    let track = result
-      .ok()
-      .and_then(|value| tracks_of(&value["tracks"]).into_iter().next());
-    match track {
+    let value = result.unwrap_or_default();
+    match tracks_of(&value["tracks"]).into_iter().next() {
       Some(track) => self.play_linked(track, radio),
-      None => vec![toast_effect_kind(
-        "This link could not be opened",
-        ToastKind::Error,
-      )],
+      None => {
+        // What the link of another service tells; a video link only fails.
+        let told = value["error"]
+          .as_str()
+          .filter(|error| UI_KEYS.contains(error))
+          .unwrap_or("This link could not be opened");
+        let title = value["title"].as_str().unwrap_or_default();
+        let told = self.i18n.t(told).replace("{title}", title);
+        vec![toast_effect_kind(&told, ToastKind::Error)]
+      }
     }
   }
 }

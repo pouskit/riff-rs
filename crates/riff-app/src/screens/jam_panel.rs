@@ -9,13 +9,15 @@ use super::right_panel::ellipsize;
 use super::settings::switch_colors;
 use super::sidebar::{faded, rgb};
 use crate::app::{App, Message};
-use crate::jam::JamMessage;
+use crate::jam::protocol::Participant;
 use crate::jam::state::{JamState, Phase};
+use crate::jam::{JamMessage, Role};
 use crate::motion::ViewPose;
 use crate::theme::tokens::local as button_metrics;
 use crate::theme::tokens::queue as metrics;
 use crate::theme::{fonts, icons};
-use crate::ui_ids::named;
+use crate::ui_ids::{named, named_key};
+use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use crate::widgets::text_field::text_field;
 use crate::widgets::view_transition::view_transition;
@@ -112,6 +114,27 @@ fn firewall<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   )
 }
 
+/// "Remove" of a guest, asked again before it is done.
+fn remove_button<'a>(app: &App, c: Roles, guest: &Participant) -> Element<'a, Message> {
+  let named_in = |key: &str| app.i18n.t(key).replace("{name}", &guest.name);
+  let question = Message::OpenDialog(
+    Dialog {
+      title: named_in("Remove {name}?"),
+      body: app
+        .i18n
+        .t("They cannot come back into this Jam, unless they restart Riff."),
+      cancel: app.i18n.t("Cancel"),
+      confirm: Some(app.i18n.t("Remove")),
+    },
+    Some(Box::new(jam(JamMessage::Kick(guest.id)))),
+  );
+  let button = tip(
+    action(app, c, "Remove", question),
+    named_in("Remove {name} from this Jam"),
+  );
+  named_key("jam-kick", &guest.id, button)
+}
+
 /// Participants, the host marked "(host)".
 fn participants<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Message>> {
   let host = app.i18n.t("(host)");
@@ -122,11 +145,17 @@ fn participants<'a>(app: &App, c: Roles, state: &JamState) -> Vec<Element<'a, Me
     } else {
       participant.name.clone()
     };
-    text(label)
+    let name = text(label)
       .size(BODY_TEXT)
       .font(fonts::MEDIUM)
       .color(c.on_surface)
-      .width(Fill)
+      .width(Fill);
+    if state.role != Role::Host || participant.host {
+      return name.into();
+    }
+    row![name, remove_button(app, c, participant)]
+      .spacing(8)
+      .align_y(Vertical::Center)
       .into()
   }));
   rows

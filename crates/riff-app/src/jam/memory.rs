@@ -18,16 +18,37 @@ struct HubInner {
   next: u64,
   listeners: HashMap<u64, mpsc::Sender<Link>>,
   switches: Vec<Arc<Switch>>,
+  dialers: u64,
 }
 
-/// Shared directory of the in-memory listeners.
+/// Shared directory of the in-memory listeners. The second field is the identity of who connects through this
+/// handle; without one, each dialer draws its own.
 #[derive(Debug, Clone, Default)]
-pub struct Hub(Arc<Mutex<HubInner>>);
+pub struct Hub(Arc<Mutex<HubInner>>, Option<String>);
 
 impl Hub {
   #[must_use]
   pub fn new() -> Self {
     Self::default()
+  }
+
+  /// The same directory, connecting as this guest: kept from one session to the next, like the key of a Riff.
+  #[must_use]
+  pub fn as_guest(&self, identity: &str) -> Self {
+    Self(Arc::clone(&self.0), Some(identity.to_string()))
+  }
+
+  /// The handle of a new dialer: its identity is that of all its connections.
+  pub(super) fn dialer(&self) -> Self {
+    if self.1.is_some() {
+      return self.clone();
+    }
+    let number = {
+      let mut inner = self.lock();
+      inner.dialers += 1;
+      inner.dialers
+    };
+    self.as_guest(&format!("mem-dialer-{number}"))
   }
 
   fn lock(&self) -> std::sync::MutexGuard<'_, HubInner> {
@@ -64,16 +85,18 @@ impl Hub {
     let (guest, host) = tokio::io::duplex(PIPE_BYTES);
     let switch = Arc::new(Switch::default());
     self.lock().switches.push(switch.clone());
-    let wrap = |stream, peer: &str| {
+    let identity = self.1.clone().unwrap_or_else(|| "mem-raw".to_string());
+    let wrap = |stream, peer: &str, identity: &str| {
       let (reader, writer) = tokio::io::split(stream);
       Link {
         reader: Box::new(Cut::new(reader, switch.clone())),
         writer: Box::new(Cut::new(writer, switch.clone())),
         peer: peer.to_string(),
+        identity: identity.to_string(),
       }
     };
-    let host_link = wrap(host, "mem-guest");
-    let guest_link = wrap(guest, "mem-host");
+    let host_link = wrap(host, "mem-guest", &identity);
+    let guest_link = wrap(guest, "mem-host", "mem-host");
     sender
       .send(host_link)
       .await

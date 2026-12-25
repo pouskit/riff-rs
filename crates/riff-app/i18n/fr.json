@@ -1044,6 +1044,7 @@
  "Popular artists": "Artistes du moment",
  "YouTube Music request failed": "La requête à YouTube Music a échoué",
  "This album link leads nowhere": "Ce lien d'album ne mène nulle part",
+ "This track link leads nowhere": "Ce lien de titre ne mène nulle part",
  "The service of this link did not answer. Try again later.": "Le service de ce lien n'a pas répondu. Réessayez plus tard.",
  "This album is not on YouTube Music": "Cet album n'est pas sur YouTube Music",
  "Page not found": "Page introuvable",
@@ -1180,5 +1181,11 @@
  "Folder deleted": "Dossier supprimé",
  "New folder": "Nouveau dossier",
  "Untitled folder": "Dossier sans titre",
- "Folder name": "Nom du dossier"
+ "Folder name": "Nom du dossier",
+ "Riff follows {count} folders at most. This one is read once.": "Riff suit {count} dossiers au plus. Celui-ci est lu une seule fois.",
+ "Remove {name}?": "Retirer {name} ?",
+ "They cannot come back into this Jam, unless they restart Riff.": "Cette personne ne pourra plus revenir dans ce Jam, sauf si elle redémarre Riff.",
+ "Remove {name} from this Jam": "Retirer {name} de ce Jam",
+ "The host removed you from this Jam": "L'hôte vous a retiré de ce Jam",
+ "Vocal removal": "Suppression de la voix"
 }

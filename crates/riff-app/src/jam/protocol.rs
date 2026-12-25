@@ -3,7 +3,7 @@
 use super::{MAX_ID_CHARS, MAX_NAME_CHARS, MAX_PARTICIPANTS, MAX_TEXT_CHARS, MAX_URL_CHARS};
 use crate::audio_prefs::{Sound, is_default_preset};
 use crate::stream::effective_platform;
-use crate::user_data::Track;
+use crate::user_data::{Track, is_youtube_id};
 use riff_plugins::manifest::{is_invisible, is_layout_control};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -170,6 +170,8 @@ pub enum Refusal {
   Room,
   Full,
   Version,
+  /// The host removed this guest from the jam. An older Riff cannot read it and only sees the link close.
+  Kicked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +248,9 @@ pub struct WireTrack {
   pub url: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub search_query: Option<String>,
+  /// Video chosen for this track by who adds it, for this jam only. An older Riff ignores it.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub video: Option<String>,
 }
 
 fn strip_controls(text: &str) -> String {
@@ -355,6 +360,7 @@ impl WireTrack {
       cover: track.cover.clone(),
       url: track.url.clone(),
       search_query: track.search_query.clone(),
+      video: track.chosen_video().map(str::to_string),
     })
   }
 
@@ -387,6 +393,7 @@ impl WireTrack {
       cover: clean_cover(self.cover),
       url,
       search_query: clean_text(self.search_query, MAX_TEXT_CHARS),
+      video: self.video.filter(|id| is_youtube_id(id)),
     })
   }
 
@@ -403,6 +410,7 @@ impl WireTrack {
       url: self.url,
       search_query: self.search_query,
       platform: Some(self.platform),
+      jam_video: self.video,
       ..Track::default()
     }
   }

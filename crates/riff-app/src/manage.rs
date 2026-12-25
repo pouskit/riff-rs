@@ -1173,12 +1173,14 @@ impl App {
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     // The file does not carry them.
     let keep_sounds = std::mem::take(&mut self.data.track_sounds);
+    let keep_chosen = std::mem::take(&mut self.data.chosen_videos);
     let keep_folders = std::mem::take(&mut self.data.local_folders);
     let keep_sidebar = std::mem::take(&mut self.data.sidebar_folders);
     let keep_offline = std::mem::take(&mut self.data.offline_lists);
     self.data = data;
     self.data.offline_lists = keep_offline;
     self.data.track_sounds = keep_sounds;
+    self.data.chosen_videos = keep_chosen;
     self.data.local_folders = keep_folders;
     self.data.sidebar_folders = keep_sidebar;
     self.data.tidy_folders();

@@ -281,10 +281,18 @@ pub enum TvkSlider {
   Weight,
   Gap,
   Speed,
+  /// Not of the text: how much lowering the vocals takes.
+  Vocals,
 }
 
 impl TvkSlider {
-  pub const ALL: [Self; 4] = [Self::Size, Self::Weight, Self::Gap, Self::Speed];
+  pub const ALL: [Self; 5] = [
+    Self::Size,
+    Self::Weight,
+    Self::Gap,
+    Self::Speed,
+    Self::Vocals,
+  ];
 
   #[must_use]
   pub const fn label(self) -> &'static str {
@@ -293,6 +301,7 @@ impl TvkSlider {
       Self::Weight => "Weight",
       Self::Gap => "Line spacing",
       Self::Speed => "Animation speed",
+      Self::Vocals => "Vocal removal",
     }
   }
 
@@ -303,6 +312,7 @@ impl TvkSlider {
       Self::Weight => TvkStyle::WEIGHT,
       Self::Gap => TvkStyle::GAP,
       Self::Speed => TvkStyle::SPEED,
+      Self::Vocals => TvkStyle::VOCALS,
     };
     (low as i32, high as i32)
   }
@@ -314,13 +324,14 @@ impl TvkSlider {
       Self::Weight => 100,
       Self::Gap => 1,
       Self::Speed => 25,
+      Self::Vocals => 5,
     }
   }
 
   #[must_use]
   pub fn format(self, value: i32) -> String {
     match self {
-      Self::Size => format!("{value}%"),
+      Self::Size | Self::Vocals => format!("{value}%"),
       Self::Weight => value.to_string(),
       Self::Gap => format!("{value}px"),
       Self::Speed => format!("{value}ms"),
@@ -336,6 +347,7 @@ impl TvkSlider {
       Self::Weight => style.weight,
       Self::Gap => style.gap,
       Self::Speed => style.speed,
+      Self::Vocals => style.vocals,
     };
     i32::try_from(raw).unwrap_or(i32::MAX).clamp(low, high)
   }
@@ -348,6 +360,7 @@ impl TvkSlider {
       Self::Weight => style.weight = value,
       Self::Gap => style.gap = value,
       Self::Speed => style.speed = value,
+      Self::Vocals => style.vocals = value,
     }
   }
 }
@@ -661,6 +674,12 @@ impl App {
     }
   }
 
+  /// Share of the middle the engine takes while the vocals are lowered.
+  pub(crate) fn vocal_cut_effect(&self) -> Effect {
+    let percent = TvkSlider::Vocals.value(&self.settings.visual.tvk);
+    Effect::AudioVocalCut(percent as f32 / 100.0)
+  }
+
   /// `None` when they are not lowered: the engine only hears of changes.
   pub(crate) fn restore_vocals(&mut self) -> Option<Effect> {
     self
@@ -747,10 +766,10 @@ impl App {
       }
       TvkMessage::Slider(slider, value) => {
         slider.set(&mut visual.tvk, value);
-        return if slider == TvkSlider::Speed {
-          Vec::new()
-        } else {
-          self.relayout_in_place()
+        return match slider {
+          TvkSlider::Speed => Vec::new(),
+          TvkSlider::Vocals => vec![self.vocal_cut_effect()],
+          TvkSlider::Size | TvkSlider::Weight | TvkSlider::Gap => self.relayout_in_place(),
         };
       }
       TvkMessage::Visualizer(on) => visual.tvk_visualizer = on,
@@ -764,6 +783,7 @@ impl App {
         visual.tvk_visualizer = true;
         self.lyrics.transition = None;
         let mut effects = self.relayout_in_place();
+        effects.push(self.vocal_cut_effect());
         effects.extend(self.save_settings());
         return effects;
       }
@@ -995,6 +1015,7 @@ mod tests {
       (TvkSlider::Weight, (400, 900), 100, 700),
       (TvkSlider::Gap, (4, 40), 1, 16),
       (TvkSlider::Speed, (150, 900), 25, 900),
+      (TvkSlider::Vocals, (30, 100), 5, 90),
     ];
     assert_eq!(TvkSlider::ALL.len(), specs.len());
     let mut app = with_lyrics();
@@ -1010,6 +1031,37 @@ mod tests {
     assert_eq!(TvkSlider::Weight.format(700), "700");
     assert_eq!(TvkSlider::Gap.format(16), "16px");
     assert_eq!(TvkSlider::Speed.format(900), "900ms");
+  }
+
+  #[test]
+  fn the_vocal_removal_reaches_the_engine_at_each_change() {
+    let cut = |effects: &[Effect]| {
+      effects.iter().find_map(|effect| match effect {
+        Effect::AudioVocalCut(cut) => Some(*cut),
+        _ => None,
+      })
+    };
+    let mut app = with_lyrics();
+    assert_eq!(
+      cut(&app.startup_sound()),
+      None,
+      "the engine has the default"
+    );
+    let layout = app.lyrics.layout.params;
+    let effects = send(&mut app, TvkMessage::Slider(TvkSlider::Vocals, 45));
+    assert_eq!(cut(&effects), Some(0.45));
+    assert_eq!(app.lyrics.layout.params, layout);
+    assert_eq!(cut(&app.startup_sound()), Some(0.45), "at launch");
+    assert_eq!(cut(&app.replaced_sound()), Some(0.45));
+    // A file written by hand.
+    app.settings.visual.tvk.vocals = u32::MAX;
+    assert_eq!(cut(&app.startup_sound()), Some(1.0));
+    assert_eq!(cut(&send(&mut app, TvkMessage::Reset)), Some(0.9));
+    assert_eq!(
+      cut(&app.replaced_sound()),
+      Some(0.9),
+      "sent even by default"
+    );
   }
 
   #[test]
@@ -1055,6 +1107,7 @@ mod tests {
       gap: 30,
       anim: TvkAnim::None,
       speed: 200,
+      vocals: 40,
       extra: serde_json::from_str(r#"{"future":1}"#).unwrap(),
     };
     visual.tvk_visualizer = false;

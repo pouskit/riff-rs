@@ -826,6 +826,135 @@ fn the_end_of_the_jam_gives_the_guest_back_the_previous_queue() {
   assert!(has_toast(&effects, "The host ended the Jam"));
 }
 
+const MINE: &str = "mmmmmmmmmmm";
+const THEIRS: &str = "ttttttttttt";
+
+#[test]
+fn a_guest_plays_the_version_of_the_host_for_this_jam_only() {
+  let song = Track {
+    platform: Some("ytmusic".to_string()),
+    ..track("a")
+  };
+  let mut app = base_app(Vec::new());
+  app.data.set_chosen_video(&song, Some(MINE));
+  let table = app.data.chosen_videos.clone();
+  jam(&mut app, JamMessage::CodeInput("riffjam-test".to_string()));
+  jam(&mut app, JamMessage::Join);
+  let mut playback = playback_state(&AB[..1], 0, 1, 1, 0, true);
+  if let Some(current) = &mut playback.current {
+    current.track.video = Some(THEIRS.to_string());
+  }
+  let effects = event(
+    &mut app,
+    JamEvent::Joined {
+      you: 1,
+      participants: participants(),
+      queue: QueueState {
+        qv: 1,
+        entries: Vec::new(),
+      },
+      playback,
+      anchor: Instant::now(),
+    },
+  );
+  let (resolving, ..) = resolved(&effects).expect("resolved");
+  assert_eq!(resolving.chosen_video(), Some(THEIRS));
+  assert_eq!(app.data.history[0].saved_video(), Some(MINE));
+  assert_eq!(app.data.chosen_videos, table);
+
+  event(&mut app, JamEvent::Ended(EndCause::HostEnded));
+  assert_eq!(app.data.history[0].chosen_video(), Some(MINE));
+}
+
+#[test]
+fn the_version_of_who_adds_a_track_plays_in_the_jam_only() {
+  // The guest: its choice is in the table only, the track added carries none.
+  let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
+  let found = track("z");
+  app.data.set_chosen_video(&found, Some(MINE));
+  let effects = app.jam_add(vec![found], false);
+  let [
+    JamOut::Command {
+      op: Op::Add { tracks, .. },
+      ..
+    },
+  ] = sent(&effects).as_slice()
+  else {
+    panic!("one command: {effects:?}");
+  };
+  assert_eq!(tracks[0].video.as_deref(), Some(MINE));
+
+  // The host.
+  let (mut app, _) = host();
+  let added = WireTrack {
+    video: Some(THEIRS.to_string()),
+    ..wire("z", "ytmusic")
+  };
+  let effects = guest_op(
+    &mut app,
+    Op::Add {
+      tracks: vec![added],
+      next: false,
+    },
+  );
+  let entry = queues(&effects)
+    .last()
+    .and_then(|queue| {
+      queue
+        .entries
+        .iter()
+        .find(|entry| entry.track.id.as_deref() == Some("z"))
+    })
+    .expect("broadcast");
+  assert_eq!(entry.track.video.as_deref(), Some(THEIRS));
+  assert!(app.data.chosen_videos.is_empty());
+  let kept = |app: &App| {
+    let added = app
+      .player
+      .queue
+      .iter()
+      .find(|track| track.id.as_deref() == Some("z"));
+    added.expect("queued").chosen_video().map(str::to_string)
+  };
+  assert_eq!(kept(&app).as_deref(), Some(THEIRS));
+  event(&mut app, JamEvent::Ended(EndCause::Stopped));
+  assert_eq!(kept(&app), None);
+}
+
+#[test]
+fn only_the_host_removes_a_guest() {
+  let (mut app, _) = host();
+  let kicked = |effects: &[Effect]| match sent(effects).as_slice() {
+    [JamOut::Kick(id)] => Some(*id),
+    [] => None,
+    other => panic!("{other:?}"),
+  };
+  assert_eq!(kicked(&jam(&mut app, JamMessage::Kick(1))), Some(1));
+  assert_eq!(
+    kicked(&jam(&mut app, JamMessage::Kick(0))),
+    None,
+    "the host"
+  );
+  assert_eq!(
+    kicked(&jam(&mut app, JamMessage::Kick(99))),
+    None,
+    "unknown"
+  );
+  let (mut app, ..) = guest(&AB, 0, 0, true, Vec::new());
+  assert_eq!(kicked(&jam(&mut app, JamMessage::Kick(1))), None);
+}
+
+#[test]
+fn a_removed_guest_is_told_so() {
+  let (mut app, ..) = guest(&AB, 0, 0, true, Vec::new());
+  let effects = event(
+    &mut app,
+    JamEvent::Ended(EndCause::Refused(Refusal::Kicked)),
+  );
+  assert!(app.jam.is_none());
+  assert!(has_toast(&effects, "The host removed you from this Jam"));
+}
+
 #[test]
 fn the_host_left_alone_gets_an_info_toast_and_keeps_the_queue() {
   let (mut app, _) = host();

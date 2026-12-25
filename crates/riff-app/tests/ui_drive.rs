@@ -28,8 +28,9 @@ use riff_app::explore::ExploreMessage;
 use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
 use riff_app::jam::code::JamCode;
+use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
-use riff_app::jam::{JamEvent, JamMessage, Role};
+use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
@@ -425,6 +426,101 @@ fn data_folder() {
 }
 
 const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the Northern Lights";
+
+#[test]
+#[ignore]
+fn local_unknown_duration() {
+  let mut app = library_app();
+  app.data.local_files[0].duration = None;
+  let mut d = Driver::new("local_unknown_duration", app);
+  d.send(Message::Navigate(Screen::Library));
+  d.advance(SETTLE);
+  d.snap("my-files");
+  let texts = d.visible_texts();
+  assert!(
+    texts.iter().any(|(text, _)| text == "3:21"),
+    "the rows are shown: {texts:?}"
+  );
+  assert!(texts.iter().all(|(text, _)| text != "0:00"), "{texts:?}");
+}
+
+#[test]
+#[ignore]
+fn track_pills_wheel() {
+  let mut d = Driver::new("track_pills_wheel", drive_app());
+  d.click_text("Midnight City 1");
+  d.resize(Size::new(1000.0, 700.0));
+  d.advance(SETTLE);
+  d.leave();
+  let pills = |d: &mut Driver| -> Vec<Rectangle> {
+    let names = d.visible_names();
+    names
+      .into_iter()
+      .filter(|(name, _)| name.starts_with("track-pill"))
+      .map(|(_, bounds)| bounds)
+      .collect()
+  };
+  let resting = pills(&mut d);
+  d.snap("pills");
+  let over = resting[0].center();
+  assert!(
+    resting
+      .last()
+      .is_some_and(|last| last.x + last.width > 900.0),
+    "the row overflows: {resting:?}"
+  );
+
+  d.wheel(over, -4.0);
+  d.advance(SETTLE);
+  let turned = pills(&mut d);
+  d.snap("pills-wheeled");
+  // The bounds are what shows of each pill: the first one stays at the edge, cut.
+  assert!(turned[1].x < resting[1].x, "{turned:?}");
+  assert_eq!(turned[1].y, resting[1].y);
+
+  d.wheel(over, 40.0);
+  d.advance(SETTLE);
+  assert_eq!(pills(&mut d), resting, "back to the start");
+}
+
+#[test]
+#[ignore]
+fn home_title_menus() {
+  let mut app = drive_app();
+  // Its titles repeat those of "Jump back in".
+  app.data.song_mixes = None;
+  let mut d = Driver::new("home_title_menus", app);
+  d.advance(SETTLE);
+  let title = |track: &Track| track.title_text().to_string();
+
+  let recent = title(d.app.recent_tracks()[0]);
+  d.right_click_text(&recent);
+  d.snap("jump-back-in");
+  d.click_text("Play next");
+  assert_eq!(next_up(&d)[0], recent);
+
+  // Not in the history, so not twice on the page.
+  let trending = title(&d.app.ui.home.trending[3]);
+  d.right_click_text(&trending);
+  d.snap("trending");
+  d.click_text("Play next");
+  assert_eq!(next_up(&d)[0], trending);
+
+  // The Menu key on a focused tile, as Shift+F10.
+  d.leave();
+  // Escape drops the focus: each try counts its Tabs from the start.
+  let found = (1..40).any(|count| {
+    d.escape();
+    (0..count).for_each(|_| d.tab(false));
+    d.key(keyboard::Key::Named(key::Named::ContextMenu), None);
+    d.app.menu.as_ref().is_some_and(|menu| {
+      menu.items.iter().any(|item| {
+        matches!(&item.message, Message::Ui(UiMessage::Track(track, _)) if title(track) == recent)
+      })
+    })
+  });
+  assert!(found, "no menu of {recent:?} from the keyboard");
+}
 
 /// The "For you" row of these seeds, sharing its 24 songs.
 fn row_of(seeds: &[&str]) -> SongMixes {
@@ -3120,6 +3216,57 @@ fn jam_link() {
   assert!(names.iter().all(|(name, _)| name != "jam-discord"));
 }
 
+/// "Remove" of a guest, its question, in English then in French.
+#[test]
+#[ignore]
+fn jam_remove_guest() {
+  let mut app = drive_app();
+  app.settings.jam_name = "Lea".into();
+  let mut d = Driver::new("jam_remove_guest", app);
+  let guest = |id, name: &str| Participant {
+    id,
+    name: name.to_string(),
+    host: id == 0,
+  };
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.app.jam = None;
+    d.send(Message::Jam(JamMessage::Start));
+    for event in [
+      JamEvent::Hosting {
+        ticket: "K7Q-M2X".into(),
+      },
+      JamEvent::Participants(vec![
+        guest(0, "Lea"),
+        guest(1, "Alice"),
+        guest(2, "A guest with a very long name"),
+      ]),
+    ] {
+      d.send(Message::Jam(JamMessage::Event(1, Box::new(event))));
+    }
+    d.app.ui.jam_panel.open = true;
+    d.resize(Size::new(1280.0, 720.0));
+    d.advance(SETTLE);
+    d.hover(Point::new(10.0, 10.0));
+    d.snap(&format!("{lang}-panel"));
+    assert!(
+      d.visible_names()
+        .iter()
+        .all(|(name, _)| name != "jam-kick-0")
+    );
+
+    d.take_effects();
+    d.click_id("jam-kick-1");
+    d.advance(SETTLE);
+    d.snap(&format!("{lang}-question"));
+    let remove = d.app.i18n.t("Remove");
+    // The last one is the button of the question.
+    d.click_text(&remove);
+    assert!(d.app.dialog.is_none());
+    assert!(d.take_effects().contains(&Effect::JamSend(JamOut::Kick(1))));
+  }
+}
+
 // ------------------------------------------------------------------ Explore page
 
 /// The answers of the core to the recorded responses of YouTube Music (`riff-core/tests/fixtures`).
@@ -3692,6 +3839,27 @@ fn karaoke_vocals() {
       d.advance(SETTLE);
     }
   }
+}
+
+/// The "Vocal removal" slider of the style panel, at the narrowest size, in French.
+#[test]
+#[ignore]
+fn karaoke_vocal_removal() {
+  let mut d = Driver::new("karaoke_vocal_removal", drive_app());
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  d.send(Message::Lyrics(LyricsMessage::Tvk(TvkMessage::SetPanel(
+    true,
+  ))));
+  d.resize(Size::new(1280.0, 720.0));
+  d.advance(SETTLE);
+  d.snap("panel");
+  let label = d.app.i18n.t("Vocal removal");
+  let names = d.visible_texts();
+  assert!(
+    names.iter().any(|(text, _)| *text == label),
+    "{label}: {names:?}"
+  );
 }
 
 /// An album link pasted in the search field: loading, page, album absent from YouTube Music, then a dead link.

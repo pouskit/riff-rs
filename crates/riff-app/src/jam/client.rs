@@ -65,6 +65,8 @@ enum Failure {
 enum Outcome {
   Stopped,
   HostEnded,
+  /// Removed by the host: no reconnection.
+  Kicked,
   Lost,
 }
 
@@ -326,6 +328,7 @@ impl Guest {
       match self.run_session(session, commands).await {
         Outcome::Stopped => return EndCause::Stopped,
         Outcome::HostEnded => return EndCause::HostEnded,
+        Outcome::Kicked => return EndCause::Refused(Refusal::Kicked),
         Outcome::Lost => {}
       }
       current = match self.reconnect(commands).await {
@@ -383,6 +386,7 @@ impl Guest {
         message = session.frames.recv() => match message {
           None => return Outcome::Lost,
           Some(HostMsg::End { .. }) => return Outcome::HostEnded,
+          Some(HostMsg::Refused { reason: Refusal::Kicked }) => return Outcome::Kicked,
           Some(message) => self.on_host_message(message),
         },
         command = commands.recv() => {

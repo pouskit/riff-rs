@@ -73,6 +73,8 @@ pub struct Link {
   pub writer: Box<dyn AsyncWrite + Send + Unpin>,
   /// Log label: short identifier of the peer, never an IP address.
   pub peer: String,
+  /// Whole identity of the peer, as the transport authenticated it: what an exclusion names. Never logged.
+  pub identity: String,
 }
 
 impl fmt::Debug for Link {
@@ -361,7 +363,7 @@ impl Transport {
       }),
       #[cfg(test)]
       Self::Memory(ref hub) => Ok(Dialer {
-        kind: DialerKind::Memory(hub.clone()),
+        kind: DialerKind::Memory(hub.dialer()),
       }),
     }
   }

@@ -522,5 +522,12 @@
  "Folder deleted": "Папка удалена",
  "New folder": "Новая папка",
  "Untitled folder": "Папка без названия",
- "Folder name": "Название папки"
+ "Folder name": "Название папки",
+ "Riff follows {count} folders at most. This one is read once.": "Riff отслеживает не более {count} папок. Эта папка читается один раз.",
+ "Remove {name}?": "Удалить {name}?",
+ "They cannot come back into this Jam, unless they restart Riff.": "Этот участник не сможет вернуться в этот джем, пока не перезапустит Riff.",
+ "Remove": "Удалить",
+ "Remove {name} from this Jam": "Удалить {name} из этого джема",
+ "The host removed you from this Jam": "Организатор удалил вас из этого джема",
+ "Vocal removal": "Подавление вокала"
 }

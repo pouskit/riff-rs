@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod bridge;
 pub mod channel;
 pub mod cli;
+pub mod control_cli;
 pub mod events;
 pub mod host;
 #[cfg(any(windows, target_os = "linux"))]
@@ -94,6 +95,8 @@ pub enum SystemEvent {
   /// Link of a shared playlist: show the window on its page.
   OpenPlaylist(SharedList),
   Command(Command),
+  /// Command typed in a terminal (`riff play`): never deduplicated like a media key.
+  Control(protocol::Control),
   /// Notification area menu: show or hide the window.
   ToggleWindow,
   /// Notification area menu: toggles "Always on top" of the main window.

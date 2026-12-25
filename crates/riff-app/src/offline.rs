@@ -633,7 +633,13 @@ pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Pla
   let platform = &data.platform;
   let mut plan = Plan::default();
   if !data.offline_lists.is_empty() {
-    // The order of `adopt_chosen_video`: the first copy with a choice wins.
+    // The order of `adopt_chosen_video`: the table, then the first copy with a choice. Never the video of a jam.
+    for entry in &data.chosen_videos {
+      plan
+        .chosen
+        .entry(entry.id.clone())
+        .or_insert_with(|| entry.video.clone());
+    }
     let copies = data
       .favorites
       .iter()
@@ -642,7 +648,7 @@ pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Pla
       .chain(&data.history)
       .chain(queue);
     for track in copies {
-      if let Some(video) = track.chosen_video() {
+      if let Some(video) = track.saved_video() {
         plan
           .chosen
           .entry(track.canonical_id(platform))
@@ -656,15 +662,14 @@ pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Pla
     .flat_map(|scope| scope_tracks(data, scope))
     .filter(|track| !track.is_local());
   for track in tracks {
+    let id = track.canonical_id(platform);
     let video = track
-      .chosen_video()
-      .is_none()
-      .then(|| plan.chosen.get(&track.canonical_id(platform)))
-      .flatten();
-    let key = video.map_or_else(
-      || key_of(track, platform),
-      |video| format!("{YOUTUBE_IDENTITY}:{video}"),
-    );
+      .saved_video()
+      .or_else(|| plan.chosen.get(&id).map(String::as_str))
+      .map(str::to_string);
+    let key = video
+      .as_ref()
+      .map_or(id, |video| format!("{YOUTUBE_IDENTITY}:{video}"));
     // A longer key would not be read back: its file would be nobody's.
     if key.len() > MAX_KEY_BYTES || plan.wanted.contains(&key) {
       continue;
@@ -675,9 +680,8 @@ pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Pla
       .is_some_and(|missed| now_ms.abs_diff(missed.at) < MISSED_FOR_MS);
     if !recent && !index.tracks.contains_key(&key) {
       let mut track = track.clone();
-      if let Some(video) = video {
-        track.set_chosen_video(Some(video));
-      }
+      track.jam_video = None;
+      track.set_chosen_video(video.as_deref());
       plan.save.push((key.clone(), track));
     }
     plan.wanted.insert(key);

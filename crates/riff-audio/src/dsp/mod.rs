@@ -255,6 +255,11 @@ impl Chain {
     self.vocal.set_enabled(on);
   }
 
+  /// Share of the centre that lowering the vocals takes, see [`vocal::VocalCut::set_cut`].
+  pub fn set_vocal_cut(&mut self, cut: f32) {
+    self.vocal.set_cut(cut);
+  }
+
   /// Vocals asked to be lowered on an input without stereo.
   pub fn vocals_are_mono(&self) -> bool {
     self.vocal.is_mono()

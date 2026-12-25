@@ -116,6 +116,23 @@ fn de_folders<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<String>, D::Error>
   Ok(folders)
 }
 
+/// Most tracks whose chosen video is kept: past it, the oldest leaves.
+pub const MAX_CHOSEN_VIDEOS: usize = 5_000;
+
+/// Entry of `chosenVideos`, `id` being the canonical ID of the track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenVideo {
+  pub id: String,
+  pub video: String,
+}
+
+fn de_chosen<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<ChosenVideo>, D::Error> {
+  let mut chosen: Vec<ChosenVideo> = items_from(Value::deserialize(de)?);
+  chosen.retain(|entry| !entry.id.is_empty() && is_youtube_id(&entry.video));
+  chosen.truncate(MAX_CHOSEN_VIDEOS);
+  Ok(chosen)
+}
+
 /// Readable elements of a JSON array: an invalid element is skipped, the rest is kept.
 fn items_from<T: serde::de::DeserializeOwned>(value: Value) -> Vec<T> {
   match value {
@@ -225,6 +242,9 @@ pub struct Track {
     skip_serializing_if = "Option::is_none"
   )]
   pub like_source: Option<String>,
+  /// Video chosen by who added the track to the current jam: never written, cleared when the jam ends.
+  #[serde(skip)]
+  pub jam_video: Option<String>,
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -304,9 +324,16 @@ impl Track {
     self.platform.as_deref() == Some("local")
   }
 
-  /// Video the user chose for this track ("Choose another version").
+  /// Video to play for this track: the one of the jam, else the saved choice.
   #[must_use]
   pub fn chosen_video(&self) -> Option<&str> {
+    let jam = self.jam_video.as_deref().filter(|id| is_youtube_id(id));
+    jam.or_else(|| self.saved_video())
+  }
+
+  /// Video the user chose for this track ("Choose another version").
+  #[must_use]
+  pub fn saved_video(&self) -> Option<&str> {
     self
       .extra
       .get(CHOSEN_VIDEO)
@@ -1087,6 +1114,10 @@ pub struct UserData {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub track_sounds: Vec<PinnedSound>,
+  /// Videos chosen for tracks, most recent first, so that a choice outlives the copies that carry it. Omitted while
+  /// empty.
+  #[serde(deserialize_with = "de_chosen", skip_serializing_if = "Vec::is_empty")]
+  pub chosen_videos: Vec<ChosenVideo>,
   #[serde(deserialize_with = "de_vec_lenient")]
   pub blocked_tracks: Vec<BlockedTrack>,
   pub blocked_artists: Vec<String>,
@@ -1151,6 +1182,7 @@ impl Default for UserData {
       offline_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
       track_sounds: Vec::new(),
+      chosen_videos: Vec::new(),
       blocked_tracks: Vec::new(),
       blocked_artists: Vec::new(),
       track_renames: Map::new(),
@@ -1281,6 +1313,7 @@ impl UserData {
       offline_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
       track_sounds: Vec::new(),
+      chosen_videos: Vec::new(),
       blocked_tracks: stored_items(storage, "riff_blocked_tracks"),
       blocked_artists: stored_items(storage, "riff_blocked_artists"),
       track_renames: stored_map(storage, "riff_track_renames"),
@@ -1512,10 +1545,11 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 17] = [
+const LENIENT_LIST_KEYS: [&str; 18] = [
   "sidebarFolders",
   "starterArtists",
   "trackSounds",
+  "chosenVideos",
   "favorites",
   "playlists",
   "history",

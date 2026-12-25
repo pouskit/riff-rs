@@ -6,8 +6,8 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 
 /// Extensions the audio engine decodes: a file outside this list is never offered for playback.
-pub const PLAYABLE: [&str; 10] = [
-  "mp3", "m4a", "flac", "opus", "wav", "ogg", "oga", "aac", "webm", "weba",
+pub const PLAYABLE: [&str; 12] = [
+  "mp3", "m4a", "flac", "opus", "wav", "ogg", "oga", "aac", "webm", "weba", "aif", "aiff",
 ];
 
 pub(super) fn is_playable(path: &Path) -> bool {

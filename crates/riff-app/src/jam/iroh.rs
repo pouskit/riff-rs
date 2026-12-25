@@ -8,11 +8,11 @@ use super::transport::{Link, ROOM_LEN, Room, TransportError};
 use super::{AbortOnDrop, CLOSE_TIMEOUT, HANDSHAKE_TIMEOUT, MAX_PENDING};
 use iroh::address_lookup::{N0_DNS_PKARR_RELAY_PROD, PkarrRelayClient};
 use iroh::endpoint::{Connection, Incoming, VarInt, WeakConnectionHandle, presets};
-use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey, TransportAddr};
 use iroh_tickets::endpoint::EndpointTicket;
 use iroh_tickets::{ParseError, Ticket};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
@@ -143,12 +143,16 @@ impl IrohConfig {
     )))
   }
 
-  /// Endpoint ready to accept; the boolean says whether a relay is expected.
-  async fn bind(&self) -> Result<(Endpoint, bool), TransportError> {
+  /// Endpoint ready to accept; the boolean says whether a relay is expected. Without a `key`, it draws one.
+  async fn bind(&self, key: Option<SecretKey>) -> Result<(Endpoint, bool), TransportError> {
     #[cfg(test)]
     if self.loopback {
       use iroh::endpoint::{NetReportConfig, PortmapperConfig};
-      let endpoint = Endpoint::builder(presets::Minimal)
+      let mut builder = Endpoint::builder(presets::Minimal);
+      if let Some(key) = key {
+        builder = builder.secret_key(key);
+      }
+      let endpoint = builder
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .map_err(|_| bind_failed())?
@@ -164,12 +168,22 @@ impl IrohConfig {
     let mut builder = Endpoint::builder(presets::N0)
       .clear_address_lookup()
       .alpns(vec![ALPN.to_vec()]);
+    if let Some(key) = key {
+      builder = builder.secret_key(key);
+    }
     if let Some(relay) = self.relay.as_ref() {
       builder = builder.relay_mode(RelayMode::custom([relay.clone()]));
     }
     let endpoint = builder.bind().await.map_err(|_| bind_failed())?;
     Ok((endpoint, true))
   }
+}
+
+/// Key of this Riff as a guest, drawn at its first Jam and never written: a host that excludes it keeps it out until
+/// Riff restarts.
+fn guest_key() -> SecretKey {
+  static KEY: LazyLock<SecretKey> = LazyLock::new(SecretKey::generate);
+  KEY.clone()
 }
 
 fn bind_failed() -> TransportError {
@@ -287,7 +301,7 @@ impl Publisher {
 
 impl IrohListener {
   pub(super) async fn bind(config: &IrohConfig, room: Room) -> Result<Self, TransportError> {
-    let (endpoint, relay_expected) = config.bind().await?;
+    let (endpoint, relay_expected) = config.bind(None).await?;
     let relay_reached = !relay_expected
       || tokio::time::timeout(RELAY_WAIT, endpoint.online())
         .await
@@ -429,6 +443,7 @@ async fn admit(incoming: Incoming, links: mpsc::Sender<Link>, connections: Conne
     return;
   };
   let peer = connection.remote_id().fmt_short().to_string();
+  let identity = connection.remote_id().to_string();
   {
     let mut open = connections.lock().unwrap_or_else(PoisonError::into_inner);
     open.retain(|handle| handle.upgrade().is_some());
@@ -438,6 +453,7 @@ async fn admit(incoming: Incoming, links: mpsc::Sender<Link>, connections: Conne
     reader: Box::new(recv),
     writer: Box::new(send),
     peer,
+    identity,
   };
   if links.send(link).await.is_err() {
     close_connection(&connection);
@@ -456,7 +472,7 @@ pub(super) struct IrohDialer {
 
 impl IrohDialer {
   pub(super) async fn bind(config: &IrohConfig) -> Result<Self, TransportError> {
-    let (endpoint, _) = config.bind().await?;
+    let (endpoint, _) = config.bind(Some(guest_key())).await?;
     let rendezvous = config.relay_client(&endpoint);
     Ok(Self {
       endpoint,
@@ -512,6 +528,7 @@ impl IrohDialer {
       reader: Box::new(recv),
       writer: Box::new(send),
       peer: connection.remote_id().fmt_short().to_string(),
+      identity: connection.remote_id().to_string(),
     })
   }
 
@@ -523,7 +540,6 @@ impl IrohDialer {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use iroh::SecretKey;
   use std::net::SocketAddr;
 
   fn sample_addr(ips: &[&str]) -> EndpointAddr {
@@ -659,7 +675,7 @@ mod tests {
 
   #[tokio::test]
   async fn an_invalid_rendezvous_url_never_falls_back_to_the_default_server() {
-    let (endpoint, _) = IrohConfig::loopback().bind().await.expect("endpoint");
+    let (endpoint, _) = IrohConfig::loopback().bind(None).await.expect("endpoint");
     let real = |no_rendezvous: bool| IrohConfig {
       loopback: false,
       no_rendezvous,
@@ -754,6 +770,36 @@ mod tests {
     assert_eq!(kept.relay_urls().count(), 1);
     assert_eq!(kept.id, addr.id);
     assert_eq!(filter_addr(addr.clone(), true), addr);
+  }
+
+  /// An exclusion holds through a new session of the same Riff, its dialer being a new one.
+  #[tokio::test]
+  async fn every_dialer_of_a_riff_has_the_same_identity() {
+    use tokio::io::AsyncWriteExt;
+    let config = IrohConfig::loopback();
+    let mut listener = IrohListener::bind(&config, Room([1; ROOM_LEN]))
+      .await
+      .expect("listener");
+    let (_, addr) = parse_ticket(listener.ticket()).expect("ticket");
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+      let dialer = IrohDialer::bind(&config).await.expect("dialer");
+      let mut link = dialer.connect(&addr).await.expect("connect");
+      // The host sees a stream once something is written on it.
+      link.writer.write_all(b"x").await.expect("write");
+      let host = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("in time")
+        .expect("open")
+        .expect("link");
+      assert_ne!(host.identity, link.identity, "the guest, not the host");
+      assert!(host.identity.starts_with(&host.peer));
+      seen.push(host.identity);
+      drop(link);
+      dialer.close().await;
+    }
+    assert_eq!(seen[0], seen[1]);
+    listener.close().await;
   }
 
   #[tokio::test]

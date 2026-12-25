@@ -94,6 +94,8 @@ pub struct TvkStyle {
   pub gap: u32,
   pub anim: TvkAnim,
   pub speed: u32,
+  /// Percent of the middle of the stereo image taken away while the vocals are lowered.
+  pub vocals: u32,
   /// Unknown keys of `riff_tvk`: kept on write.
   #[serde(flatten)]
   pub extra: serde_json::Map<String, Value>,
@@ -109,6 +111,7 @@ impl Default for TvkStyle {
       gap: 16,
       anim: TvkAnim::Slide,
       speed: 900,
+      vocals: 90,
       extra: serde_json::Map::new(),
     }
   }
@@ -120,6 +123,7 @@ impl TvkStyle {
   pub const WEIGHT: (u32, u32) = (400, 900);
   pub const GAP: (u32, u32) = (4, 40);
   pub const SPEED: (u32, u32) = (150, 900);
+  pub const VOCALS: (u32, u32) = (30, 100);
 
   /// Values brought back within the slider bounds.
   #[must_use]
@@ -130,6 +134,7 @@ impl TvkStyle {
       weight: fit(self.weight, Self::WEIGHT),
       gap: fit(self.gap, Self::GAP),
       speed: fit(self.speed, Self::SPEED),
+      vocals: fit(self.vocals, Self::VOCALS),
       ..self.clone()
     }
   }
@@ -152,7 +157,9 @@ impl TvkStyle {
     let nonzero =
       |key: &str, default: u32| number(key).filter(|value| *value > 0).unwrap_or(default);
     let text = |key: &str| parsed.get(key).and_then(Value::as_str);
-    let known: [&str; 7] = ["font", "align", "size", "weight", "gap", "anim", "speed"];
+    let known: [&str; 8] = [
+      "font", "align", "size", "weight", "gap", "anim", "speed", "vocals",
+    ];
     Self {
       font: text("font")
         .filter(|font| !font.is_empty())
@@ -163,6 +170,7 @@ impl TvkStyle {
       gap: number("gap").unwrap_or(defaults.gap),
       anim: text("anim").map_or(defaults.anim, TvkAnim::from_key),
       speed: nonzero("speed", defaults.speed),
+      vocals: nonzero("vocals", defaults.vocals),
       extra: parsed
         .into_iter()
         .filter(|(key, _)| !known.contains(&key.as_str()))

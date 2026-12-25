@@ -36,3 +36,10 @@ Gapless junction, generated on 2026-12-24 with FFmpeg 9.1 and `-f lavfi`, 48 kHz
 | `half_*.mp3` | `ffmpeg -f lavfi -i "aevalsrc=0.3*sin(2*PI*997*(t+T)):s=48000:d=0.5" -c:a libmp3lame -b:a 64k -bitexact` |
 | `half_*.m4a` | same source with `-c:a aac -b:a 64k -bitexact` |
 | `half_*.opus` | same source with `-c:a libopus -b:a 64k -bitexact` |
+
+Apple formats, generated on 2026-12-25 with FFmpeg, 0.3 s, mono, same license:
+
+| File | Command |
+|---|---|
+| `alac.m4a` | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=0.3" -c:a alac -bitexact alac.m4a` |
+| `tone.aiff` | `ffmpeg -f lavfi -i "sine=frequency=1000:sample_rate=22050:duration=0.3" -c:a pcm_s16be -bitexact tone.aiff` |

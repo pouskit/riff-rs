@@ -3,6 +3,7 @@
 use crate::app::{App, Effect};
 use crate::settings::LegacyStorage;
 use crate::track_sound::TrackSound;
+use crate::visuals::settings::TvkStyle;
 use crate::widgets::toast::ToastKind;
 use riff_audio::output::DeviceInfo;
 use riff_audio::{AudioSettings, EqGains, HqEngine, HqSettings};
@@ -767,6 +768,9 @@ impl App {
     if let Some(id) = self.settings.sound.output_device.clone() {
       effects.push(Effect::AudioDevice(Some(id)));
     }
+    if self.settings.visual.tvk.vocals != TvkStyle::default().vocals {
+      effects.push(self.vocal_cut_effect());
+    }
     effects
   }
 
@@ -777,6 +781,7 @@ impl App {
       Effect::AudioMix(self.data.volume, self.data.muted),
       Effect::AudioSound(Box::new(self.ui.audio.live.to_engine())),
       self.hq_effect(),
+      self.vocal_cut_effect(),
     ];
     effects.extend(self.sync_track_sound());
     effects

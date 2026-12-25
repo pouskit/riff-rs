@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 use url::Url;
 
+mod duration;
 mod tags;
 
 const MAX_TAG_CHARS: usize = 500;
@@ -25,9 +26,11 @@ const MAX_FOLDER_DEPTH: usize = 16;
 const MAX_TAG_BYTES: u64 = 4 * 1024 * 1024;
 const UNKNOWN_HEAD_BYTES: usize = 64 * 1024;
 
-pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac";
+pub const AUDIO_EXT_FILTER: &str = "*.mp3;*.m4a;*.flac;*.wav;*.ogg;*.opus;*.aac;*.aif;*.aiff";
 pub const MEDIA_EXT_FILTER: &str = "*.jpg;*.jpeg;*.png;*.gif;*.webp;*.svg;*.mp4;*.webm;*.mov";
-const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "ogg", "opus", "aac"];
+const AUDIO_EXTS: &[&str] = &[
+  "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "aif", "aiff",
+];
 
 pub fn path_to_file_url(p: &Path) -> String {
   Url::from_file_path(p)
@@ -618,7 +621,8 @@ fn extract_local_track_metadata_in(file_path: &Path, covers_dir: &Path) -> Optio
     "year": year,
     "trackNum": track_num,
     "trackNumber": track_num,
-    "duration": 0,
+    // Unknown is null: 0 marks an entry written before the duration was read.
+    "duration": duration::read_duration(file_path),
     "thumbnail": cover_url,
     "cover": cover_url,
     "coverUrl": cover_url,
@@ -1026,7 +1030,7 @@ mod tests {
       assert!(!is_audio_file(Path::new(name)), "{name}");
     }
     for name in [
-      "a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac", "g.opus",
+      "a.mp3", "b.m4a", "c.flac", "d.wav", "e.ogg", "f.aac", "g.opus", "h.aif", "i.AIFF",
     ] {
       assert!(is_audio_file(Path::new(name)), "{name}");
     }

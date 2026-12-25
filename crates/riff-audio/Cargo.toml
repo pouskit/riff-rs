@@ -14,7 +14,7 @@ cpal = "0.18.2"
 opus-pure = "0.2.6"
 rtrb = "0.4.1"
 rustfft = "6.4.1"
-symphonia = { version = "0.6.1", features = ["aac", "isomp4", "mp3"] }
+symphonia = { version = "0.6.1", features = ["aac", "aiff", "alac", "isomp4", "mp3"] }
 rubato = { version = "5.0.1", default-features = false }
 thiserror = "2.0.21"
 tracing = "0.1.44"

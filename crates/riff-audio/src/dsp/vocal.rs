@@ -9,9 +9,11 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
-/// Share of the centre taken away: -20 dB on a bare voice, 12 to 13 dB measured on a real song, with fewer artefacts
-/// than all of it.
-const CUT: f32 = 0.9;
+/// Share of the centre taken away unless set otherwise: -20 dB on a bare voice, 12 to 13 dB measured on a real song,
+/// with fewer artefacts than all of it.
+pub const CUT_DEFAULT: f32 = 0.9;
+/// Shares that can be asked for.
+pub const CUT_RANGE: (f32, f32) = (0.3, 1.0);
 /// Windows covering each sample. Their square root Hann windows, twice over, add up to half of this.
 const OVERLAP: usize = 4;
 /// Band in Hz: nothing below the first edge or above the last, everything between the two middle ones.
@@ -72,6 +74,11 @@ pub struct VocalCut {
   pos: usize,
   /// Samples received since the buffers were empty, up to one window.
   filled: usize,
+  /// Share of the centre taken now, on its way to `target`.
+  cut: f32,
+  target: f32,
+  /// Change of `cut` per sample.
+  cut_step: f32,
   /// Progress of the crossfade from the input to the delayed output.
   fade: u32,
   fade_frames: u32,
@@ -112,6 +119,9 @@ impl VocalCut {
       centre: zeros(),
       pos: 0,
       filled: 0,
+      cut: CUT_DEFAULT,
+      target: CUT_DEFAULT,
+      cut_step: 0.0,
       fade: 0,
       fade_frames: ((FADE_SECONDS * sample_rate) as u32).max(1),
       smoothing: (1.0 - (-((size / OVERLAP) as f64) / (sample_rate * SMOOTHING_SECONDS)).exp())
@@ -123,6 +133,20 @@ impl VocalCut {
       mono_after: (MONO_SECONDS * sample_rate) as usize,
       enabled: false,
     }
+  }
+
+  /// Share of the centre to take, within [`CUT_RANGE`]; a value that is not a number gives the default. Heard, it moves
+  /// over the time of a fade, sample by sample.
+  pub fn set_cut(&mut self, cut: f32) {
+    self.target = if cut.is_finite() {
+      cut.clamp(CUT_RANGE.0, CUT_RANGE.1)
+    } else {
+      CUT_DEFAULT
+    };
+    if !self.enabled && self.fade == 0 {
+      self.cut = self.target;
+    }
+    self.cut_step = (self.target - self.cut).abs() / self.fade_frames as f32;
   }
 
   /// Switching on is heard once the delay line is full. Both ways are a crossfade.
@@ -156,6 +180,7 @@ impl VocalCut {
     self.pos = 0;
     self.filled = 0;
     self.fade = 0;
+    self.cut = self.target;
     self.forget_stereo();
   }
 
@@ -185,7 +210,12 @@ impl VocalCut {
       let samples = left.iter_mut().zip(right);
       let delayed = delay_left.iter_mut().zip(delay_right).zip(centre);
       for ((l, r), ((old_left, old_right), centre)) in samples.zip(delayed) {
-        let removed = CUT * *centre;
+        if self.cut < self.target {
+          self.cut = (self.cut + self.cut_step).min(self.target);
+        } else if self.cut > self.target {
+          self.cut = (self.cut - self.cut_step).max(self.target);
+        }
+        let removed = self.cut * *centre;
         let (wet_left, wet_right) = (*old_left - removed, *old_right - removed);
         *centre = 0.0;
         *old_left = sanitize(*l);
@@ -391,6 +421,78 @@ mod tests {
         .max(out[1][i].abs())
     });
     db(f64::from(error) / 0.5)
+  }
+
+  fn cut_to(cut: f32) -> VocalCut {
+    let mut vocal = switched_on(FS);
+    vocal.set_cut(cut);
+    run(&mut vocal, &left_only(tone(FS, 500.0, 0.2, 0.5)));
+    vocal
+  }
+
+  #[test]
+  fn the_cut_sets_how_much_of_the_centre_leaves() {
+    for (cut, level) in [(0.3, db(0.7)), (0.5, db(0.5)), (CUT_DEFAULT, -20.0)] {
+      let out = run(&mut cut_to(cut), &centred(tone(FS, 1_000.0, 0.3, 2.0)));
+      let found = db(amplitude(FS, &out[0], 1_000.0) / 0.3);
+      assert!((found - level).abs() < 0.5, "{cut}: {found} dB");
+    }
+    let out = run(&mut cut_to(1.0), &centred(tone(FS, 1_000.0, 0.3, 2.0)));
+    let found = db(amplitude(FS, &out[0], 1_000.0) / 0.3);
+    assert!(found < -40.0, "1.0: {found} dB");
+  }
+
+  #[test]
+  fn a_hostile_cut_is_brought_back_within_bounds() {
+    let same = |a: f32, b: f32| {
+      let voice = centred(tone(FS, 1_000.0, 0.3, 1.0));
+      assert_eq!(
+        run(&mut cut_to(a), &voice),
+        run(&mut cut_to(b), &voice),
+        "{a} {b}"
+      );
+    };
+    same(-5.0, CUT_RANGE.0);
+    same(0.0, CUT_RANGE.0);
+    same(7.0, CUT_RANGE.1);
+    same(f32::NAN, CUT_DEFAULT);
+    same(f32::INFINITY, CUT_DEFAULT);
+  }
+
+  /// While it plays, the cut moves over 30 ms: no step larger than one of the signal.
+  #[test]
+  fn changing_the_cut_makes_no_click() {
+    let mut vocal = cut_to(CUT_RANGE.0);
+    let input = centred(tone(FS, 1_000.0, 0.3, 3.0));
+    let [mut left, mut right] = input.clone();
+    for (block, (l, r)) in left.chunks_mut(128).zip(right.chunks_mut(128)).enumerate() {
+      // Changed back and forth, also before the previous ramp is over.
+      for (at, cut) in [(200, 1.0), (300, 0.3), (302, 1.0), (500, 0.3)] {
+        if block == at {
+          vocal.set_cut(cut);
+        }
+      }
+      vocal.process(l, r);
+    }
+    let step = (TAU / FS * 0.3 * 1_000.0) as f32 * 1.02;
+    // Past the fill and the fade in.
+    for (i, pair) in left.windows(2).enumerate().skip(2 * window(FS)) {
+      let jump = (pair[1] - pair[0]).abs();
+      assert!(jump <= step, "i={i}: {jump} over {step}");
+    }
+    let end = db(amplitude(FS, &left, 1_000.0) / 0.3);
+    assert!((end - db(0.7)).abs() < 0.5, "{end} dB");
+  }
+
+  /// Sample for sample: choosing the default changes nothing.
+  #[test]
+  fn the_default_cut_is_the_untouched_one() {
+    let voice = tone(FS, 1_000.0, 0.3, 1.0);
+    let input = [add(&voice, &tone(FS, 440.0, 0.3, 1.0)), voice];
+    let mut chosen = switched_on(FS);
+    chosen.set_cut(CUT_DEFAULT);
+    assert_eq!(run(&mut chosen, &input), run(&mut switched_on(FS), &input));
+    assert_eq!(CUT_DEFAULT.to_bits(), 0.9_f32.to_bits());
   }
 
   #[test]

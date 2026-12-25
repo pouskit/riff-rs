@@ -1,10 +1,11 @@
 //! Artist, album and playlist pages of YouTube Music, anonymous.
 
-use super::link_album::{self, LinkFailure, LinkedAlbum};
+use super::link_album::{self, LinkFailure, LinkedAlbum, LinkedTrack};
 use super::matching::{album_score, is_nobody, norm_text};
 use super::search::{YtmFailure, ytm_browse_more, ytm_browse_request, ytm_filtered_search};
 use super::ytm_items::{self, YtmArtist, YtmArtistPage, YtmCollection, YtmItem, YtmMore, YtmTrack};
 use crate::core::Core;
+use crate::discovery::{YtmUnreachable, find_song_on_ytm};
 use crate::library::find_cached_file;
 use crate::reply::{CoreResult, Params, json_response};
 use regex::Regex;
@@ -178,16 +179,31 @@ fn artist_json(id: &str, page: &YtmArtistPage) -> Value {
   })
 }
 
+fn cached_page(core: &Core, key: &str) -> Option<Value> {
+  let guard = core.caches.artist_cache.lock().ok()?;
+  let (_, cached) = guard.iter().find(|(k, _)| k == key)?;
+  Some(cached.clone())
+}
+
+/// Keeps the last [`CACHE_MAX_ENTRIES`] pages of artists and discographies.
+fn keep_page(core: &Core, key: String, value: Value) {
+  if let Ok(mut guard) = core.caches.artist_cache.lock() {
+    guard.retain(|(k, _)| *k != key);
+    if guard.len() >= CACHE_MAX_ENTRIES {
+      guard.remove(0);
+    }
+    guard.push((key, value));
+  }
+}
+
 async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Value, PageError> {
   let key = if id.is_empty() {
     format!("name:{name}::{hint}").to_lowercase()
   } else {
     format!("id:{id}")
   };
-  if let Ok(guard) = core.caches.artist_cache.lock()
-    && let Some((_, cached)) = guard.iter().find(|(k, _)| *k == key)
-  {
-    return Ok(cached.clone());
+  if let Some(cached) = cached_page(core, &key) {
+    return Ok(cached);
   }
   let (id, sure) = if id.is_empty() {
     let (artist, sure) = find_artist(core, name, hint).await?;
@@ -200,12 +216,8 @@ async fn artist_page(core: &Core, id: &str, name: &str, hint: &str) -> Result<Va
   let mut value = artist_json(&id, &page);
   value["isSure"] = Value::Bool(sure);
   let listed = !page.tracks.is_empty() || !page.albums.is_empty() || !page.singles.is_empty();
-  if listed && let Ok(mut guard) = core.caches.artist_cache.lock() {
-    guard.retain(|(k, _)| *k != key);
-    if guard.len() >= CACHE_MAX_ENTRIES {
-      guard.remove(0);
-    }
-    guard.push((key, value.clone()));
+  if listed {
+    keep_page(core, key, value.clone());
   }
   Ok(value)
 }
@@ -264,13 +276,23 @@ pub async fn releases(core: &Core, params: Params) -> CoreResult {
   if !ytm_items::is_releases_id(&id) || !ytm_items::is_search_token(more) {
     return refused("Invalid releases id");
   }
+  let key = format!("releases:{id}:{more}");
+  let answer = |items: Value| json_response(200, &json!({ "success": true, "items": items }));
+  if let Some(items) = cached_page(core, &key) {
+    return answer(items);
+  }
   match ytm_browse_request(core, &id, Some(more)).await {
     Ok(doc) => {
       let items: Vec<Value> = ytm_items::parse_releases(&doc)
         .iter()
         .map(YtmItem::to_json)
         .collect();
-      json_response(200, &json!({ "success": true, "items": items }))
+      let listed = !items.is_empty();
+      let items = Value::Array(items);
+      if listed {
+        keep_page(core, key, items.clone());
+      }
+      answer(items)
     }
     Err(failure) => failed(failure.into(), ""),
   }
@@ -443,6 +465,49 @@ fn absent(wanted: &Wanted) -> CoreResult {
   )
 }
 
+/// What a link says when its service gives nothing to look for. `dead`: the service knows no such page.
+fn unresolved(failure: LinkFailure, dead: &'static str) -> CoreResult {
+  match failure {
+    LinkFailure::Offline => failed(PageError::Failed(YtmFailure::Offline), ""),
+    LinkFailure::Unknown => failed(PageError::NotFound, dead),
+    LinkFailure::Unread => json_response(
+      502,
+      &json!({
+        "success": false,
+        "error": "The service of this link did not answer. Try again later."
+      }),
+    ),
+  }
+}
+
+/// `/api/ytm/link-track`: the YouTube Music song of a track link of Deezer or Spotify, never another one.
+pub async fn link_track(core: &Core, params: Params) -> CoreResult {
+  let Some(link) = LinkedTrack::parse(&field(&params, "id")) else {
+    return refused("Invalid track id");
+  };
+  let (title, artist, seconds) = match link_album::resolve_track(core, &link).await {
+    Ok(found) => found,
+    Err(failure) => return unresolved(failure, "This track link leads nowhere"),
+  };
+  match find_song_on_ytm(core, &artist, &title, seconds, 5).await {
+    Ok(Some(mut track)) => {
+      // A result of the backup search does not name its platform.
+      track["platform"] = Value::from("youtube");
+      json_response(200, &json!({ "success": true, "tracks": [track] }))
+    }
+    Ok(None) => json_response(
+      404,
+      &json!({
+        "success": false,
+        "notFound": true,
+        "error": "Not found on YouTube Music: {title}",
+        "title": title
+      }),
+    ),
+    Err(YtmUnreachable) => failed(PageError::Failed(YtmFailure::Refused), ""),
+  }
+}
+
 /// `/api/ytm/album`: an album or a playlist by its YouTube Music id, or an album by its title and artist. An album
 /// link of Deezer or Spotify is read at its service for both, any other foreign id is never sent anywhere.
 pub async fn album(core: &Core, params: Params) -> CoreResult {
@@ -474,19 +539,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
       if let Some(link) = &link {
         match link_album::resolve(core, link).await {
           Ok(named) => (wanted.title, wanted.artist) = named,
-          Err(LinkFailure::Offline) => return failed(PageError::Failed(YtmFailure::Offline), ""),
-          Err(LinkFailure::Unknown) => {
-            return failed(PageError::NotFound, "This album link leads nowhere");
-          }
-          Err(LinkFailure::Unread) => {
-            return json_response(
-              502,
-              &json!({
-                "success": false,
-                "error": "The service of this link did not answer. Try again later."
-              }),
-            );
-          }
+          Err(failure) => return unresolved(failure, "This album link leads nowhere"),
         }
       }
       match album_page(core, &wanted).await {

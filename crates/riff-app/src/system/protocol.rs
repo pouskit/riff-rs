@@ -28,6 +28,23 @@ pub enum Request {
   Open { link: String },
   /// `riff lyrics`: receive the lyrics state at each change.
   Lyrics,
+  /// `riff play` and the like: what a media key would do.
+  Control { action: Control },
+  /// `riff status`: the answer is one [`Status`].
+  Status,
+}
+
+/// Action of a [`Request::Control`]. Volumes are percents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Control {
+  Play,
+  Pause,
+  Toggle,
+  Next,
+  Prev,
+  Volume(u8),
+  VolumeBy(i8),
 }
 
 /// The link carries the code of a jam: it is not written.
@@ -37,6 +54,8 @@ impl fmt::Debug for Request {
       Self::Show { paths } => f.debug_struct("Show").field("paths", paths).finish(),
       Self::Open { .. } => f.write_str("Open { .. }"),
       Self::Lyrics => f.write_str("Lyrics"),
+      Self::Control { action } => write!(f, "Control({action:?})"),
+      Self::Status => f.write_str("Status"),
     }
   }
 }
@@ -65,6 +84,23 @@ impl Reply {
       error: Some(error.to_string()),
     }
   }
+}
+
+/// Longest text of a [`Status`], in characters: the line stays far under [`MAX_LINE`].
+pub const MAX_STATUS_CHARS: usize = 500;
+
+/// Answer to `riff status`. Nothing playing: the texts are empty and the times 0.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Status {
+  pub playing: bool,
+  pub title: String,
+  pub artist: String,
+  pub album: String,
+  /// Seconds.
+  pub position: f64,
+  pub duration: f64,
+  /// Percent.
+  pub volume: u8,
 }
 
 /// State broadcast to `riff lyrics` clients.
@@ -98,6 +134,16 @@ impl Request {
       && Invite::from_link(link).is_none()
     {
       return Err(ProtocolError::Invalid(NOT_A_LINK.into()));
+    }
+    if let Self::Control { action } = self {
+      let fits = match action {
+        Control::Volume(percent) => percent <= 100,
+        Control::VolumeBy(step) => (-100..=100).contains(&step),
+        _ => true,
+      };
+      if !fits {
+        return Err(ProtocolError::Invalid("volume out of range".into()));
+      }
     }
     if let Self::Show { paths } = &self {
       if paths.len() > MAX_PATHS {
@@ -195,6 +241,48 @@ mod tests {
   #[tokio::test]
   async fn parses_lyrics() {
     assert_eq!(read(b"{\"type\":\"lyrics\"}\n").await, Ok(Request::Lyrics));
+  }
+
+  #[tokio::test]
+  async fn parses_the_requests_of_the_terminal_commands() {
+    for (line, request) in [
+      (r#"{"type":"status"}"#, Request::Status),
+      (
+        r#"{"type":"control","action":"toggle"}"#,
+        Request::Control {
+          action: Control::Toggle,
+        },
+      ),
+      (
+        r#"{"type":"control","action":{"volume":100}}"#,
+        Request::Control {
+          action: Control::Volume(100),
+        },
+      ),
+      (
+        r#"{"type":"control","action":{"volume_by":-100}}"#,
+        Request::Control {
+          action: Control::VolumeBy(-100),
+        },
+      ),
+    ] {
+      assert_eq!(read(format!("{line}\n").as_bytes()).await, Ok(request));
+    }
+    for action in [
+      r#""stop""#,
+      r#"{"volume":101}"#,
+      r#"{"volume":-1}"#,
+      r#"{"volume":NaN}"#,
+      r#"{"volume":"nan"}"#,
+      r#"{"volume_by":101}"#,
+      r#"{"volume_by":-101}"#,
+    ] {
+      let line = format!("{{\"type\":\"control\",\"action\":{action}}}\n");
+      assert!(
+        matches!(read(line.as_bytes()).await, Err(ProtocolError::Invalid(_))),
+        "{action}"
+      );
+    }
   }
 
   #[tokio::test]

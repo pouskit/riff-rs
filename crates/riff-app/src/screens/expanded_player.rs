@@ -26,6 +26,7 @@ use crate::theme::icons;
 use crate::theme::tokens;
 use crate::ui::{ListId, UiMessage};
 use crate::widgets::view_transition::view_transition;
+use crate::widgets::wheel::turned_wheel;
 use iced::alignment::Vertical;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{column, container, image, mouse_area, opaque, row, scrollable, space, stack};
@@ -290,7 +291,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let top = container(
     row![
       playbar::collapse_button(app),
-      container(pills).center_x(Fill)
+      container(turned_wheel(pills)).center_x(Fill)
     ]
     .extend(pin)
     .spacing(GAP / 2.0)
