@@ -60,11 +60,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
     1,
     "inside a staging folder renamed as a whole",
   ),
-  (
-    "riff-core/src/local_media.rs",
-    3,
-    "temporary then rename; two exports to a file the user picks",
-  ),
+  ("riff-core/src/local_media.rs", 1, "temporary then rename"),
   ("riff-core/src/logging.rs", 3, "logs, appended"),
   ("riff-core/src/net/replay.rs", 1, "test fixtures recording"),
   (

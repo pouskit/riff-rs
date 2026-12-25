@@ -1,4 +1,5 @@
 use crate::paths;
+use crate::persist;
 use crate::util::too_many_values;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -780,7 +781,7 @@ pub fn playlists_export(payload: &Value) -> (String, String) {
 /// Writes the playlist export to the chosen location.
 #[must_use]
 pub fn write_playlists_export(file_path: &Path, content: &str) -> Value {
-  match fs::write(file_path, content) {
+  match persist::write_atomic(file_path, content.as_bytes()) {
     Ok(()) => json!({
       "success": true,
       "canceled": false,
@@ -906,7 +907,7 @@ pub fn account_export_name(payload: &Value) -> String {
 #[must_use]
 pub fn write_account_export(file_path: &Path, payload: &Value) -> Value {
   match encrypt_account(payload)
-    .and_then(|bytes| fs::write(file_path, bytes).map_err(|e| e.to_string()))
+    .and_then(|bytes| persist::write_atomic(file_path, &bytes).map_err(|e| e.to_string()))
   {
     Ok(()) => json!({
       "success": true,
@@ -974,6 +975,33 @@ pub fn read_account_file(file_path: &Path) -> Value {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// A second name for the old export keeps the old bytes only if the new one replaced it instead of rewriting it: cut
+  /// short, a rewrite would lose both.
+  #[test]
+  fn an_export_over_an_older_one_replaces_it_whole() {
+    let dir = crate::test_temp::TempDir::new("exports-atomic");
+    let (lists, account) = (dir.join("lists.csv"), dir.join("me.rfacc"));
+    for (path, kept) in [(&lists, "kept-lists"), (&account, "kept-account")] {
+      fs::write(path, "old").unwrap();
+      fs::hard_link(path, dir.join(kept)).unwrap();
+    }
+    assert_eq!(write_playlists_export(&lists, "new")["success"], true);
+    assert_eq!(
+      write_account_export(&account, &json!({ "a": 1 }))["success"],
+      true
+    );
+    assert_eq!(fs::read_to_string(&lists).unwrap(), "new");
+    assert_eq!(read_account_file(&account)["success"], true);
+    for kept in ["kept-lists", "kept-account"] {
+      assert_eq!(fs::read_to_string(dir.join(kept)).unwrap(), "old", "{kept}");
+    }
+    assert_eq!(
+      fs::read_dir(&*dir).unwrap().count(),
+      4,
+      "no temporary file left"
+    );
+  }
 
   /// An AIFF file whose `ID3 ` chunk follows the audio, of an odd length, as written by taggers.
   fn aiff_of(kind: &[u8; 4], id3_size: u32, id3: &[u8]) -> Vec<u8> {
