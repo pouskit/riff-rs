@@ -480,5 +480,13 @@
  "Configure": "Налаштувати",
  "Blur": "Розмиття",
  "Background brightness": "Яскравість фону",
- "Panel opacity": "Непрозорість панелей"
+ "Panel opacity": "Непрозорість панелей",
+ "Move to folder": "Перемістити в папку",
+ "Remove from folder": "Прибрати з папки",
+ "Rename folder": "Перейменувати папку",
+ "Delete folder": "Видалити папку",
+ "Folder deleted": "Папку видалено",
+ "New folder": "Нова папка",
+ "Untitled folder": "Папка без назви",
+ "Folder name": "Назва папки"
 }

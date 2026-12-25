@@ -1140,7 +1140,7 @@
  "Ctrl + Alt + Shift + ↓": "Ctrl + Alt + Maj + ↓",
  "Lists": "Listes",
  "Move up or down": "Monter ou descendre",
- "Move one page": "Avancer d'une page",
+ "Move one page": "Monter ou descendre d'une page",
  "First or last row": "Première ou dernière ligne",
  "Play the row": "Lire la ligne",
  "Open the row menu": "Ouvrir le menu de la ligne",
@@ -1151,5 +1151,13 @@
  "Enter": "Entrée",
  "Menu / Shift + F10": "Menu / Maj + F10",
  "Del": "Suppr",
- "⌫ / Del": "⌫ / Suppr"
+ "⌫ / Del": "⌫ / Suppr",
+ "Move to folder": "Déplacer vers un dossier",
+ "Remove from folder": "Retirer du dossier",
+ "Rename folder": "Renommer le dossier",
+ "Delete folder": "Supprimer le dossier",
+ "Folder deleted": "Dossier supprimé",
+ "New folder": "Nouveau dossier",
+ "Untitled folder": "Dossier sans titre",
+ "Folder name": "Nom du dossier"
 }

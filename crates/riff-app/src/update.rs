@@ -4255,13 +4255,25 @@ Platform: {}
         let message = self.i18n.t("Queue cleared");
         self.offer_undo(Undo::Queue(Box::new(saved)), &message)
       }
-      UiMessage::OpenPlaylist(id) => self.open_playlist(id),
+      UiMessage::OpenPlaylist(id) => {
+        if self.release_ends_drag(&id) {
+          Vec::new()
+        } else {
+          self.open_playlist(id)
+        }
+      }
       UiMessage::NewPlaylist => self.open_modal(Modal::CreatePlaylist {
         name: String::new(),
         tracks: Vec::new(),
       }),
+      UiMessage::Folder(message) => self.update_folders(message),
       UiMessage::ModalName(text) => {
-        if let Some(Modal::CreatePlaylist { name, .. }) = &mut self.ui.modal {
+        if let Some(
+          Modal::CreatePlaylist { name, .. }
+          | Modal::MoveToFolder { name, .. }
+          | Modal::RenameFolder { name, .. },
+        ) = &mut self.ui.modal
+        {
           *name = text;
         }
         Vec::new()
@@ -4835,6 +4847,8 @@ Platform: {}
         effects.push(toast_effect("Track info updated"));
         effects
       }
+      Modal::MoveToFolder { playlist, name } => self.file_in_new_folder(&playlist, &name),
+      Modal::RenameFolder { id, name } => self.confirm_folder_rename(&id, &name),
       Modal::AddToPlaylist { .. }
       | Modal::Biography { .. }
       | Modal::Shortcuts
@@ -4850,6 +4864,10 @@ Platform: {}
   }
 
   fn modal_choose(&mut self, id: &str) -> Vec<Effect> {
+    if let Some(Modal::MoveToFolder { playlist, .. }) = &self.ui.modal {
+      let playlist = playlist.clone();
+      return self.file_playlist(&playlist, Some(id));
+    }
     let Some(Modal::AddToPlaylist { tracks }) = self.ui.modal.clone() else {
       return Vec::new();
     };
