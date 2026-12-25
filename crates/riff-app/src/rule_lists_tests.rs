@@ -260,6 +260,11 @@ fn a_smart_playlist_is_read_only() {
   app.ui.selection_list = Some(ListId::Playlist);
   app.ui.selection.insert(track("a").canonical_id("ytmusic"));
   let _ = ui(&mut app, UiMessage::SelectionRemove);
+  assert_eq!(
+    app.ui.selection.len(),
+    1,
+    "a removal refused keeps the selection"
+  );
   let shown = Shown {
     first: 0,
     end: 2,

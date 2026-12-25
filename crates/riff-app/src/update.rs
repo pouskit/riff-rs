@@ -4600,8 +4600,11 @@ Platform: {}
   }
 
   pub(crate) fn selection_remove(&mut self) -> Vec<Effect> {
-    let tracks = self.selected_tracks();
     let list = self.ui.selection_list;
+    if list.is_some_and(|list| self.open_list_is_smart(list)) {
+      return Vec::new();
+    }
+    let tracks = self.selected_tracks();
     self.clear_selection();
     match list {
       Some(ListId::Local) => self.remove_local(&tracks),
