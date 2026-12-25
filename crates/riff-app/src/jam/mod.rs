@@ -143,9 +143,9 @@ pub const CORRECTION_COOLDOWN: Duration = Duration::from_secs(4);
 pub const GUEST_CHANNEL: usize = 64;
 /// Timeout granted to closing a listener or a link.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Wait before closing a link whose room is wrong.
 /// Time a host leaves to tell an excluded guest.
 pub const KICK_GRACE: Duration = Duration::from_secs(2);
+/// Wait before closing a link whose room is wrong.
 pub const REFUSE_DELAY: Duration = Duration::from_secs(1);
 /// Wait for the host left alone (after at least one guest) before closing the jam: covers the reconnection of a
 /// guest (1 + 3 + 6 s of delays plus the setup).

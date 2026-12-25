@@ -465,11 +465,11 @@ fn absent(wanted: &Wanted) -> CoreResult {
   )
 }
 
-/// What a link says when its service gives nothing to look for.
-fn unresolved(failure: LinkFailure) -> CoreResult {
+/// What a link says when its service gives nothing to look for. `dead`: the service knows no such page.
+fn unresolved(failure: LinkFailure, dead: &'static str) -> CoreResult {
   match failure {
     LinkFailure::Offline => failed(PageError::Failed(YtmFailure::Offline), ""),
-    LinkFailure::Unknown => failed(PageError::NotFound, "This album link leads nowhere"),
+    LinkFailure::Unknown => failed(PageError::NotFound, dead),
     LinkFailure::Unread => json_response(
       502,
       &json!({
@@ -487,7 +487,7 @@ pub async fn link_track(core: &Core, params: Params) -> CoreResult {
   };
   let (title, artist, seconds) = match link_album::resolve_track(core, &link).await {
     Ok(found) => found,
-    Err(failure) => return unresolved(failure),
+    Err(failure) => return unresolved(failure, "This track link leads nowhere"),
   };
   match find_song_on_ytm(core, &artist, &title, seconds, 5).await {
     Ok(Some(mut track)) => {
@@ -539,7 +539,7 @@ pub async fn album(core: &Core, params: Params) -> CoreResult {
       if let Some(link) = &link {
         match link_album::resolve(core, link).await {
           Ok(named) => (wanted.title, wanted.artist) = named,
-          Err(failure) => return unresolved(failure),
+          Err(failure) => return unresolved(failure, "This album link leads nowhere"),
         }
       }
       match album_page(core, &wanted).await {

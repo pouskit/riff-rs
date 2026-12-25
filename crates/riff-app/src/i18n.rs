@@ -1065,6 +1065,7 @@ pub const UI_KEYS: &[&str] = &[
   "Popular artists",
   "YouTube Music request failed",
   "This album link leads nowhere",
+  "This track link leads nowhere",
   "The service of this link did not answer. Try again later.",
   "This album is not on YouTube Music",
   "Page not found",

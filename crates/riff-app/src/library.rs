@@ -445,7 +445,6 @@ pub fn local_file_path(track: &Track) -> Option<&str> {
     .filter(|path| !path.is_empty())
 }
 
-/// What [`UserData::remove_local_files`] took.
 /// What [`UserData::follow_folder`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Followed {
@@ -456,6 +455,7 @@ pub enum Followed {
   Full,
 }
 
+/// What [`UserData::remove_local_files`] took.
 #[derive(Debug, Clone)]
 pub struct RemovedLocal {
   removed: Vec<(usize, Track)>,

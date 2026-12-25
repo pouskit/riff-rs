@@ -554,8 +554,9 @@ impl Host {
       return;
     };
     tracing::debug!(id, "jam: guest excluded");
-    if self.guests.is_empty() && self.alone_since.is_none() {
-      self.alone_since = Some(Instant::now());
+    // Removing the last guest is not being left alone: the jam waits for others, as a new one does.
+    if self.guests.is_empty() {
+      self.ever_guest = false;
     }
     self.kicked.insert(guest.identity);
     let farewell = HostMsg::Refused {

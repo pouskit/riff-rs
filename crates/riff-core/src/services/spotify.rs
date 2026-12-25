@@ -1423,8 +1423,16 @@ mod tests {
     assert_eq!(hit.callback.code, "C");
     write_http(&mut hit.stream, 200, "ok").await;
 
-    // Second request: the listener is closed.
-    assert!(Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err());
+    // Second request: the listener is closed. A free port can be given at once to another test, for a moment.
+    let mut closed = false;
+    for _ in 0..100 {
+      closed = Client::connect((Ipv4Addr::LOCALHOST, port)).await.is_err();
+      if closed {
+        break;
+      }
+      tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(closed);
   }
 
   #[tokio::test]

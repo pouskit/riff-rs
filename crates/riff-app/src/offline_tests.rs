@@ -928,6 +928,22 @@ fn a_lost_profile_erases_nothing_and_a_deleted_list_loses_its_scope() {
   assert_eq!(erased(&effects), [key(1), key(2)]);
 }
 
+/// The choice may live in the table alone, and the video of a jam is not one.
+#[test]
+fn the_table_of_choices_decides_the_video_to_save_and_a_jam_does_not() {
+  let mut app = app();
+  let mut from_jam = track(1);
+  from_jam.jam_video = Some("ddddddddddd".to_string());
+  app.data.favorites = vec![from_jam, track(2)];
+  app.data.set_chosen_video(&track(2), Some(VIDEO));
+  app.data.favorites[1].set_chosen_video(None);
+  app.data.offline_lists = vec![FAVORITES_SCOPE.to_string()];
+  let plan = plan(&app.data, &[], &Index::default(), 0);
+  let keys: Vec<&str> = plan.save.iter().map(|(key, _)| key.as_str()).collect();
+  assert_eq!(keys, [key(1), format!("{YOUTUBE_IDENTITY}:{VIDEO}")]);
+  assert_eq!(plan.save[0].1.chosen_video(), None);
+}
+
 #[test]
 fn a_chosen_version_is_saved_once_under_its_video() {
   let mut app = app();

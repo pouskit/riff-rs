@@ -1403,7 +1403,7 @@ async fn a_track_youtube_music_does_not_hold_is_told_by_name() {
 #[tokio::test]
 async fn a_dead_or_unread_track_link_is_told_like_an_album_link() {
   let gone = r#"{"error":{"type":"DataException","message":"no data","code":800}}"#;
-  let dead = "This album link leads nowhere";
+  let dead = "This track link leads nowhere";
   let no_artist = embed(&json!({ "state": { "data": { "entity":
     { "type": "track", "name": "One More Time", "artists": [], "duration": 1 } } } }));
   for (id, status, response, told) in [

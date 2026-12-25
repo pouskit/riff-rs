@@ -1769,6 +1769,21 @@ async fn an_excluded_guest_stops_and_cannot_come_back() {
   assert_eq!(names(&host.participants().await), ["Hote", "Bob", "Carol"]);
 }
 
+/// The host who removes the only guest keeps the jam for others.
+#[tokio::test]
+async fn excluding_the_last_guest_does_not_close_the_jam() {
+  let hub = Hub::new();
+  let (mut host, ticket) = host_with(&hub, alone_config()).await;
+  let mut alice = guest(&hub.as_guest("alice"), &ticket, "Alice");
+  alice.joined().await;
+  assert_eq!(host.participants().await.len(), 2);
+  host.send(JamOut::Kick(1));
+  assert_eq!(alice.ended().await, EndCause::Refused(Refusal::Kicked));
+  tokio::time::sleep(ALONE * 3).await;
+  let mut bob = guest(&hub.as_guest("bob"), &ticket, "Bob");
+  bob.joined().await;
+}
+
 /// Its link is full: the farewell cannot leave, the host does not wait for it.
 #[tokio::test]
 async fn excluding_a_guest_that_stopped_reading_does_not_hold_the_host() {

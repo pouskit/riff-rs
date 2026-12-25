@@ -1545,7 +1545,7 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 17] = [
+const LENIENT_LIST_KEYS: [&str; 18] = [
   "sidebarFolders",
   "starterArtists",
   "trackSounds",
