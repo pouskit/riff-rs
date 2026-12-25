@@ -23,6 +23,7 @@ pub mod listening;
 pub mod lyrics;
 pub mod manage;
 pub mod mood;
+pub mod offline;
 pub mod playbar;
 pub mod playlist_detail;
 pub mod playlists;

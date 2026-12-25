@@ -2,6 +2,7 @@
 //! of the old Tauri interface.
 
 use crate::{logging, paths};
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::Path;
@@ -15,11 +16,23 @@ fn is_cached_audio(path: &Path) -> bool {
     .is_some_and(|ext| AUDIO_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-fn size_in(tracks: &Path, thumbnails: &Path) -> u64 {
+/// Cached audio that may be cleared: not the files kept offline, `keep`. `None`: their names are unknown, no audio
+/// goes.
+fn is_clearable(path: &Path, keep: Option<&HashSet<String>>) -> bool {
+  is_cached_audio(path)
+    && keep.is_some_and(|keep| {
+      path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_none_or(|name| !keep.contains(name))
+    })
+}
+
+fn size_in(tracks: &Path, thumbnails: &Path, keep: Option<&HashSet<String>>) -> u64 {
   let mut total = 0;
   for (dir, audio_only) in [(tracks, true), (thumbnails, false)] {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-      if audio_only && !is_cached_audio(&entry.path()) {
+      if audio_only && !is_clearable(&entry.path(), keep) {
         continue;
       }
       if let Ok(meta) = entry.metadata()
@@ -32,25 +45,25 @@ fn size_in(tracks: &Path, thumbnails: &Path) -> u64 {
   total
 }
 
-fn clear_in(tracks: &Path, thumbnails: &Path) {
+fn clear_in(tracks: &Path, thumbnails: &Path, keep: Option<&HashSet<String>>) {
   for (dir, audio_only) in [(tracks, true), (thumbnails, false)] {
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-      if !audio_only || is_cached_audio(&entry.path()) {
+      if !audio_only || is_clearable(&entry.path(), keep) {
         let _ = fs::remove_file(entry.path());
       }
     }
   }
 }
 
-/// Size of the audio cache and thumbnails, in bytes.
+/// Size of the audio cache and thumbnails, in bytes, without the files of `keep` (see [`clear_cache`]).
 #[must_use]
-pub fn cache_size() -> u64 {
-  size_in(&paths::tracks_dir(), &paths::thumbnails_dir())
+pub fn cache_size(keep: Option<&HashSet<String>>) -> u64 {
+  size_in(&paths::tracks_dir(), &paths::thumbnails_dir(), keep)
 }
 
-/// Empties the audio cache and thumbnails.
-pub fn clear_cache() {
-  clear_in(&paths::tracks_dir(), &paths::thumbnails_dir());
+/// Empties the audio cache and thumbnails. The files named in `keep` stay; `None`: every audio file stays.
+pub fn clear_cache(keep: Option<&HashSet<String>>) {
+  clear_in(&paths::tracks_dir(), &paths::thumbnails_dir(), keep);
 }
 
 /// Replaces the home folder, whose name is often that of the person, whatever its case and separators.
@@ -114,6 +127,7 @@ pub fn diagnostics(app_version: &str) -> String {
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
+  use std::collections::HashSet;
 
   fn temp_dirs(name: &str) -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let root = TempDir::new(&format!("maintenance-{name}"));
@@ -130,7 +144,7 @@ mod tests {
     fs::write(tracks.join("b.OPUS"), [0; 5]).unwrap();
     fs::write(tracks.join("notes.txt"), [0; 100]).unwrap();
     fs::write(thumbnails.join("c.jpg"), [0; 2]).unwrap();
-    assert_eq!(size_in(&tracks, &thumbnails), 17);
+    assert_eq!(size_in(&tracks, &thumbnails, Some(&HashSet::new())), 17);
   }
 
   #[test]
@@ -139,18 +153,40 @@ mod tests {
     fs::write(tracks.join("a.mp3"), [0; 10]).unwrap();
     fs::write(tracks.join("notes.txt"), [0; 10]).unwrap();
     fs::write(thumbnails.join("c.jpg"), [0; 2]).unwrap();
-    clear_in(&tracks, &thumbnails);
+    clear_in(&tracks, &thumbnails, Some(&HashSet::new()));
     assert!(!tracks.join("a.mp3").exists());
     assert!(tracks.join("notes.txt").exists());
     assert!(!thumbnails.join("c.jpg").exists());
-    assert_eq!(size_in(&tracks, &thumbnails), 0);
+    assert_eq!(size_in(&tracks, &thumbnails, Some(&HashSet::new())), 0);
+  }
+
+  #[test]
+  fn the_files_kept_offline_are_neither_counted_nor_cleared() {
+    let (_root, tracks, thumbnails) = temp_dirs("kept");
+    fs::create_dir_all(tracks.join("covers")).unwrap();
+    fs::write(tracks.join("kept.m4a"), [0; 10]).unwrap();
+    fs::write(tracks.join("cached.m4a"), [0; 5]).unwrap();
+    fs::write(tracks.join("covers").join("0123"), [0; 3]).unwrap();
+    let kept = HashSet::from(["kept.m4a".to_string()]);
+    assert_eq!(size_in(&tracks, &thumbnails, Some(&kept)), 5);
+    clear_in(&tracks, &thumbnails, Some(&kept));
+    assert!(tracks.join("kept.m4a").exists());
+    assert!(tracks.join("covers").join("0123").exists());
+    assert!(!tracks.join("cached.m4a").exists());
+    // Unreadable index: which files it lists is unknown, no audio goes.
+    fs::write(tracks.join("cached.m4a"), [0; 5]).unwrap();
+    fs::write(thumbnails.join("c.jpg"), [0; 2]).unwrap();
+    assert_eq!(size_in(&tracks, &thumbnails, None), 2);
+    clear_in(&tracks, &thumbnails, None);
+    assert!(tracks.join("cached.m4a").exists());
+    assert!(!thumbnails.join("c.jpg").exists());
   }
 
   #[test]
   fn missing_folders_count_as_empty() {
     let absent = Path::new("Z:/absent/riff");
-    assert_eq!(size_in(absent, absent), 0);
-    clear_in(absent, absent);
+    assert_eq!(size_in(absent, absent, None), 0);
+    clear_in(absent, absent, None);
   }
 
   #[test]

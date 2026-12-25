@@ -633,6 +633,10 @@ impl App {
   ) -> Effect {
     let mut track = track.clone();
     self.adopt_chosen_video(&mut track);
+    let saved = (!force_yt_dlp)
+      .then(|| self.offline_saved(&track))
+      .flatten();
+    let short = self.offline_skippable(&track);
     Effect::ResolveTrack {
       token: self.player.token,
       track: Box::new(track),
@@ -642,6 +646,8 @@ impl App {
         force_yt_dlp,
         fresh: false,
         offline: self.ui.home.offline,
+        saved,
+        short,
       },
       start,
       crossfade,
@@ -665,7 +671,7 @@ impl App {
   }
 
   /// The current track never sounded: it leaves both histories.
-  fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
+  pub(crate) fn forget_unplayed(&mut self, track: &Track) -> Option<Effect> {
     let generation = self.player.track_gen;
     let heard = self
       .listen
@@ -795,6 +801,7 @@ impl App {
   /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
   fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
     self.resume_cancel();
+    self.offline_playback_refused();
     self.player.resolve_failures = 0;
     // No voice is left to resume: without a duration, the play button resolves again.
     self.playback.duration = None;
@@ -899,7 +906,7 @@ impl App {
     }
   }
 
-  fn loudness_write(&mut self) -> Effect {
+  pub(crate) fn loudness_write(&mut self) -> Effect {
     let path = loudness::path();
     let generation = riff_core::persist::Store::for_path(&path).generation();
     Effect::WriteLoudness(Box::new(self.loudness.clone()), path, generation)
@@ -1467,7 +1474,7 @@ impl App {
           if let Some(next) = self
             .player
             .preload(&|track| !in_jam && data.is_blocked(track))
-            .filter(|next| !next.is_local() && !next.is_cached)
+            .filter(|next| !next.is_local() && !next.is_cached && !self.offline_has(next))
           {
             effects.push(prefetch_effect(&next, &self.data.platform));
           }
@@ -1896,6 +1903,9 @@ impl App {
               return self.jam_resolve_failed();
             }
             if let Some(effects) = self.resume_failed() {
+              return effects;
+            }
+            if let Some(effects) = self.offline_skip(crossfade) {
               return effects;
             }
             if let Some(effects) = self.resolve_failed_retry(start, crossfade) {
@@ -3461,6 +3471,7 @@ impl App {
     }
     let Some(effect) = self
       .preparable(list, index)
+      .filter(|track| !self.offline_has(track))
       .map(|track| prefetch_effect(track, &self.data.platform))
     else {
       return Vec::new();
@@ -3951,6 +3962,9 @@ Platform: {}
         }
         if returned && self.screen == Screen::Explore {
           effects.extend(self.explore_loads());
+        }
+        if returned {
+          effects.extend(self.offline_network_returned());
         }
         effects
       }

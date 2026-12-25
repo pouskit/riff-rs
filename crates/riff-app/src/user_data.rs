@@ -1067,6 +1067,13 @@ pub struct UserData {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub shuffle_lists: Vec<String>,
+  /// Scopes (`favorites`, `pl:<id>`) kept available offline. riff-rs-specific key, omitted if empty.
+  #[serde(
+    rename = "offlineLists",
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub offline_lists: Vec<String>,
   /// YouTube Music liked songs sync state. riff-rs-specific key, omitted while default.
   #[serde(
     rename = "riff_rs_ytm_sync",
@@ -1141,6 +1148,7 @@ impl Default for UserData {
       liked_description: None,
       liked_cover: None,
       shuffle_lists: Vec::new(),
+      offline_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
       track_sounds: Vec::new(),
       blocked_tracks: Vec::new(),
@@ -1270,6 +1278,7 @@ impl UserData {
       liked_description: None,
       liked_cover: None,
       shuffle_lists: Vec::new(),
+      offline_lists: Vec::new(),
       ytm_sync: YtmSync::default(),
       track_sounds: Vec::new(),
       blocked_tracks: stored_items(storage, "riff_blocked_tracks"),
@@ -1503,7 +1512,7 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 16] = [
+const LENIENT_LIST_KEYS: [&str; 17] = [
   "sidebarFolders",
   "starterArtists",
   "trackSounds",
@@ -1520,6 +1529,7 @@ const LENIENT_LIST_KEYS: [&str; 16] = [
   "sidebarPinnedTracks",
   "riff_rs_shuffle_lists",
   "blockedTracks",
+  "offlineLists",
 ];
 
 /// Length of each lenient list as found in the file. `None`: the value is not an array. Absent or `null`: not listed.
@@ -2476,6 +2486,23 @@ mod tests {
     assert_eq!(imported.liked_cover, None);
     let exported = imported.to_legacy_entries();
     assert!(exported.keys().all(|key| !key.starts_with("riff_rs_")));
+  }
+
+  #[test]
+  fn the_offline_lists_survive_a_reload_and_are_omitted_when_empty() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let data = UserData {
+      offline_lists: vec!["favorites".to_string(), "pl:abc".to_string()],
+      ..UserData::default()
+    };
+    let raw = serde_json::to_value(&data).unwrap();
+    assert_eq!(raw["offlineLists"], json!(["favorites", "pl:abc"]));
+    let raw = serde_json::to_value(UserData::default()).unwrap();
+    assert!(raw.get("offlineLists").is_none());
+    fs::write(&path, r#"{"offlineLists":["pl:a",3,null]}"#).unwrap();
+    let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+    assert_eq!(loaded.offline_lists, ["pl:a"]);
   }
 
   #[test]

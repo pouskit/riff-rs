@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Available offline:** a button on a playlist and on the liked tracks saves their music and covers on this computer, one track at a time (about 100 tracks in half an hour, so that YouTube does not refuse the connection), then plays them without any network. Each row says whether its track is saved, waiting or impossible, with the reason. Tracks added later follow on their own. 5 GB at most; Settings, Storage, "Offline music" shows the size and removes everything, "Clear cache" leaves it alone.
 - **Lists on the keyboard:** in every list of tracks, the arrows, Page Up, Page Down, Home and End move a ring and the page follows, Enter plays, Shift+F10 opens the menu and Delete removes, with "Undo" by click or Ctrl+Z (Cmd+Z on macOS). A list is now a single stop of Tab. The down arrow goes from the search field to the results.
 - **Keyboard shortcuts window:** `?`, or "See all shortcuts" in Settings, shows every shortcut of Riff.
 - **Playlist folders:** in the sidebar, playlists can be filed in folders that open and close. Drag a playlist onto a folder, or use "Move to folder" in its menu, where a new folder is created too. Deleting a folder puts its playlists back at the root, with "Undo". A folder only holds a reference: the playlists themselves, their exports and backups do not change.

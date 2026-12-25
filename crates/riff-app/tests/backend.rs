@@ -315,9 +315,50 @@ async fn offline_a_cached_track_is_played_before_its_chosen_version_is_asked() {
     force_yt_dlp: false,
     fresh: false,
     offline: true,
+    saved: None,
+    short: false,
   };
   let playable = resolve_source(backend, track, options)
     .await
     .expect("source");
   assert!(matches!(playable.source, Source::File(path) if path.ends_with("offlineSong.m4a")));
+}
+
+/// A track kept offline is played from its file, its cover read beside it: nothing is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_track_and_its_cover_need_no_network() {
+  let backend = Arc::new(backend());
+  let tracks = riff_core::paths::tracks_dir();
+  let covers = riff_app::offline::covers_dir(&tracks);
+  std::fs::create_dir_all(&covers).expect("covers directory");
+  let file = tracks.join("o_saved.m4a");
+  std::fs::write(&file, vec![0; 70_000]).expect("saved file");
+  // Without a saved file, this one would be searched on YouTube Music.
+  let track = Track {
+    id: Some("123".to_string()),
+    title: Some("Song".to_string()),
+    platform: Some("deezer".to_string()),
+    ..Track::default()
+  };
+  let options = ResolveOptions {
+    platform: "ytmusic".to_string(),
+    quality: "medium".to_string(),
+    force_yt_dlp: false,
+    fresh: false,
+    offline: false,
+    saved: Some(file.clone()),
+    short: false,
+  };
+  let playable = resolve_source(Arc::clone(&backend), track, options)
+    .await
+    .expect("source");
+  assert!(matches!(playable.source, Source::File(path) if path == file));
+
+  let url = "https://i.ytimg.com/vi/offlineCover/hqdefault.jpg";
+  let kept = covers.join(riff_app::offline::cover_name(url));
+  std::fs::write(&kept, b"cover bytes").expect("saved cover");
+  let bytes = riff_app::images::fetch_bytes(&backend, url)
+    .await
+    .expect("cover");
+  assert_eq!(bytes, b"cover bytes");
 }

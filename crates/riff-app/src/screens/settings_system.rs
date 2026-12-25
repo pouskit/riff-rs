@@ -10,7 +10,9 @@ use super::settings::{
 use crate::app::{App, Message};
 use crate::backups::{self, counts_label, date_label};
 use crate::code_editor::{EditorMessage, EditorTarget};
+use crate::manage::human_size;
 use crate::manage::{BREW_FFMPEG, FolderKind, ImportKind, ManageMessage, Progress};
+use crate::offline::OfflineMessage;
 use crate::plugins::PluginMessage;
 use crate::prefs::{Category, Control, Entry, Panel, SettingsMessage, TextKey};
 use crate::prefs_visual::VisualMessage;
@@ -41,6 +43,7 @@ use riff_plugins::{ConsentState, PluginEntry, PluginKind};
 const PROXY_ID: &str = "settings-proxy";
 const SVG_CACHE: &[u8] = include_bytes!("../../assets/icons/set-cache.svg");
 const SVG_TOOL: &[u8] = include_bytes!("../../assets/icons/set-tool.svg");
+const SVG_STORAGE: &[u8] = include_bytes!("../../assets/icons/set-storage.svg");
 const SVG_IMPORT: &[u8] = include_bytes!("../../assets/icons/set-import.svg");
 const SVG_EXPORT: &[u8] = include_bytes!("../../assets/icons/set-export.svg");
 const SVG_FOLDER: &[u8] = include_bytes!("../../assets/icons/set-folder.svg");
@@ -375,6 +378,38 @@ fn storage_row<'a>(
         Vec::new(),
       );
       return Some(mouse_area(line).on_press(clear).into());
+    }
+    ("Offline music", _) => {
+      let (tracks, bytes) = app.offline_totals();
+      let total = format!(
+        "{} \u{2022} {}",
+        app.i18n.count(tracks, "1 track", "{count} tracks"),
+        human_size(bytes)
+      );
+      let used = tracks > 0 || !app.data.offline_lists.is_empty();
+      let remove = used.then(|| {
+        confirm(
+          app,
+          "Offline music",
+          "Remove all offline music? Your playlists and liked tracks stay in your library.",
+          "Remove all",
+          Message::Offline(OfflineMessage::RemoveAll),
+        )
+      });
+      let actions = vec![pill(
+        p,
+        app.i18n.t("Remove all"),
+        Kind::Outline,
+        Size::ROW,
+        None,
+        remove,
+      )];
+      icon_row(
+        p,
+        icon_disc(p, SVG_STORAGE),
+        two_lines(Some(total)),
+        actions,
+      )
     }
     ("Tools for downloads", _) => {
       let status = &app.ui.manage.tools.status;
@@ -2286,6 +2321,7 @@ mod tests {
       labels,
       [
         "Clear cache",
+        "Offline music",
         "Tools for downloads",
         "Music folder",
         "Download folder",

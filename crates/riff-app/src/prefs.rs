@@ -167,6 +167,8 @@ pub enum Panel {
   YoutubeSignIn,
   Folders,
   Cache,
+  /// The music kept offline.
+  Offline,
   Backups,
   Proxy,
   YtDlp,
@@ -518,6 +520,12 @@ pub const ENTRIES: &[Entry] = &[
     "Clear cache",
     "Temporary web and partial data",
     Control::Panel(Panel::Cache),
+  ),
+  entry(
+    Category::Storage,
+    "Offline music",
+    "Playlists kept on this computer to play without a network",
+    Control::Panel(Panel::Offline),
   ),
   entry(
     Category::Storage,
@@ -1727,7 +1735,7 @@ mod tests {
       assert_eq!(Category::parse(former), Category::Appearance, "{former}");
     }
     assert_eq!(Category::ALL.len(), 9);
-    assert_eq!(ENTRIES.len(), 61);
+    assert_eq!(ENTRIES.len(), 62);
   }
 
   #[test]

@@ -280,6 +280,12 @@ impl App {
     }
     let mut data = restored.data;
     data.ytm_sync = std::mem::take(&mut self.data.ytm_sync);
+    // A copy made before a list was kept offline must not erase its music.
+    for scope in std::mem::take(&mut self.data.offline_lists) {
+      if !data.offline_lists.contains(&scope) {
+        data.offline_lists.push(scope);
+      }
+    }
     self.data = data;
     if let Some(stats) = restored.stats {
       self.stats = stats;
