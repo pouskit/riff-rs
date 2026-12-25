@@ -426,6 +426,45 @@ const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the North
 /// The "For you" row of these seeds, sharing its 24 songs.
 #[test]
 #[ignore]
+fn track_pills_wheel() {
+  let mut d = Driver::new("track_pills_wheel", drive_app());
+  d.click_text("Midnight City 1");
+  d.resize(Size::new(1000.0, 700.0));
+  d.advance(SETTLE);
+  d.leave();
+  let pills = |d: &mut Driver| -> Vec<Rectangle> {
+    let names = d.visible_names();
+    names
+      .into_iter()
+      .filter(|(name, _)| name.starts_with("track-pill"))
+      .map(|(_, bounds)| bounds)
+      .collect()
+  };
+  let resting = pills(&mut d);
+  d.snap("pills");
+  let over = resting[0].center();
+  assert!(
+    resting
+      .last()
+      .is_some_and(|last| last.x + last.width > 900.0),
+    "the row overflows: {resting:?}"
+  );
+
+  d.wheel(over, -4.0);
+  d.advance(SETTLE);
+  let turned = pills(&mut d);
+  d.snap("pills-wheeled");
+  // The bounds are what shows of each pill: the first one stays at the edge, cut.
+  assert!(turned[1].x < resting[1].x, "{turned:?}");
+  assert_eq!(turned[1].y, resting[1].y);
+
+  d.wheel(over, 40.0);
+  d.advance(SETTLE);
+  assert_eq!(pills(&mut d), resting, "back to the start");
+}
+
+#[test]
+#[ignore]
 fn home_title_menus() {
   let mut app = drive_app();
   // Its titles repeat those of "Jump back in".

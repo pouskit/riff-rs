@@ -1,4 +1,5 @@
-//! Horizontally scrolling row that leaves the vertical wheel to the page.
+//! Wheel over a horizontally scrolling row: [`horizontal_wheel`] leaves the vertical wheel to the page,
+//! [`turned_wheel`] turns it into a horizontal one where nothing else scrolls.
 //!
 //! `bindHorizontalWheel` (`app.js:9783`) only takes over horizontal wheel or Shift + wheel:
 //! the vertical wheel scrolls the page even above a row. iced's `scrollable`
@@ -15,9 +16,10 @@ struct State {
   shift: bool,
 }
 
-/// Content to which only the horizontal wheel is forwarded. See [`horizontal_wheel`].
+/// Content to which only the horizontal wheel is forwarded. See [`horizontal_wheel`] and [`turned_wheel`].
 pub struct HorizontalWheel<'a, Message, Renderer = iced::Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
+  turns_vertical: bool,
 }
 
 /// Wraps `content` (a horizontal `scrollable`).
@@ -26,7 +28,33 @@ pub fn horizontal_wheel<'a, Message, Renderer>(
 ) -> HorizontalWheel<'a, Message, Renderer> {
   HorizontalWheel {
     content: content.into(),
+    turns_vertical: false,
   }
+}
+
+/// Wraps `content` (a horizontal `scrollable`) that the vertical wheel scrolls too. The `scrollable` keeps the event
+/// only when its row moves.
+pub fn turned_wheel<'a, Message, Renderer>(
+  content: impl Into<Element<'a, Message, Theme, Renderer>>,
+) -> HorizontalWheel<'a, Message, Renderer> {
+  HorizontalWheel {
+    content: content.into(),
+    turns_vertical: true,
+  }
+}
+
+/// A mostly vertical wheel as a horizontal one, down going right. `None`: left as it is. Shift turns it already, in
+/// `scrollable` or before it (macOS).
+fn turned(delta: mouse::ScrollDelta, shift: bool) -> Option<mouse::ScrollDelta> {
+  use mouse::ScrollDelta::{Lines, Pixels};
+  let (Lines { x, y } | Pixels { x, y }) = delta;
+  if reaches_row(x, y, shift) {
+    return None;
+  }
+  Some(match delta {
+    Lines { .. } => Lines { x: y, y: 0.0 },
+    Pixels { .. } => Pixels { x: y, y: 0.0 },
+  })
 }
 
 /// True if the wheel must reach the row: more horizontal than vertical, or Shift held.
@@ -105,13 +133,17 @@ where
     viewport: &Rectangle,
   ) {
     let state = tree.state.downcast_mut::<State>();
+    let mut turned_event = None;
     match event {
       Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
         state.shift = modifiers.shift();
       }
       Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
         let (mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y }) = *delta;
-        if !reaches_row(x, y, state.shift) {
+        if self.turns_vertical {
+          turned_event = turned(*delta, state.shift)
+            .map(|delta| Event::Mouse(mouse::Event::WheelScrolled { delta }));
+        } else if !reaches_row(x, y, state.shift) {
           return;
         }
       }
@@ -119,7 +151,7 @@ where
     }
     self.content.as_widget_mut().update(
       &mut tree.children[0],
-      event,
+      turned_event.as_ref().unwrap_or(event),
       layout,
       cursor,
       renderer,
@@ -206,5 +238,22 @@ mod tests {
     assert!(!reaches_row(1.0, -3.0, false));
     assert!(reaches_row(3.0, 1.0, false));
     assert!(reaches_row(0.0, 3.0, true));
+  }
+
+  #[test]
+  fn a_vertical_wheel_is_turned_into_a_horizontal_one() {
+    use mouse::ScrollDelta::{Lines, Pixels};
+    let lines = |x, y| Lines { x, y };
+    assert_eq!(turned(lines(0.0, -3.0), false), Some(lines(-3.0, 0.0)));
+    assert_eq!(
+      turned(Pixels { x: 1.0, y: 8.0 }, false),
+      Some(Pixels { x: 8.0, y: 0.0 })
+    );
+    assert_eq!(turned(lines(3.0, 1.0), false), None, "already horizontal");
+    assert_eq!(
+      turned(lines(0.0, 3.0), true),
+      None,
+      "Shift turns it already"
+    );
   }
 }

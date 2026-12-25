@@ -70,6 +70,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Expanded player:** the mouse wheel scrolls the sound pills of the track when they do not all fit.
 - **Home titles:** the titles of "Jump back in" and "Trending now" open the track menu on right click (or Shift+F10), like the others.
 - **Followed folders:** adding a folder past the 50 Riff follows now says so, instead of reading it once in silence.
 - **Crossfade without a dip:** the two tracks now keep a constant level from one end of the fade to the other, even when the next one is slow to open, and both go through the equalizer, the effects and the limiter. Choosing a track during a long crossfade no longer leaves the old one sounding underneath.
