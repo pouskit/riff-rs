@@ -29,6 +29,12 @@ const AUDIBLE: f32 = 1e-6;
 /// Power of a bin under which its share of centre is not worth computing.
 const POWER_FLOOR: f32 = 1e-12;
 const SMOOTHING_SECONDS: f64 = 1.0;
+/// A bin whose side is this far under its middle, in power, tells how the centre is balanced.
+const CENTRAL_RATIO: f32 = 0.1;
+/// Bounds of the gain that levels the centre: 3 dB between the channels.
+const BALANCE_RANGE: (f32, f32) = (0.841_4, 1.188_5);
+/// Share of the way to the new balance made at each sample.
+const BALANCE_STEP: f32 = 1e-3;
 const MONO_SECONDS: f64 = 3.0;
 /// Larger or non-finite samples are taken as silence, so that they cannot poison what is kept.
 const SAMPLE_LIMIT: f32 = 1e6;
@@ -59,8 +65,9 @@ fn sanitize(sample: f32) -> f32 {
   }
 }
 
-/// Vocal cut, off until [`VocalCut::set_enabled`]. Off, it leaves the signal untouched and costs nothing. On, the
-/// output is one window late. All the memory is taken by [`VocalCut::new`].
+/// Vocal cut, off until [`VocalCut::set_enabled`]. Never switched on, it leaves the signal untouched and costs
+/// nothing. On, the output is one window late, and stays so once off: going back and forth would play that window
+/// twice at each switch. All the memory is taken by [`VocalCut::new`].
 pub struct VocalCut {
   forward: Arc<dyn Fft<f32>>,
   inverse: Arc<dyn Fft<f32>>,
@@ -88,6 +95,12 @@ pub struct VocalCut {
   /// Part of the cut in use: 0 when switched off, 1 when on, in between while the vocals leave or come back.
   strength: f32,
   strength_step: f32,
+  /// Smoothed energies of the central bins, left and right.
+  central: [f32; 2],
+  /// Gain of the left that levels the centre, its inverse for the right. A record 0.5 dB louder on one side would
+  /// otherwise leave 5 dB more of the voice there.
+  balance: f32,
+  balance_target: f32,
   smoothing: f32,
   /// Smoothed energies of `left + right` and `left - right` in the band.
   middle: f32,
@@ -132,6 +145,9 @@ impl VocalCut {
       fade_frames: ((FADE_SECONDS * sample_rate) as u32).max(1),
       strength: 0.0,
       strength_step: (1.0 / (SWITCH_SECONDS * sample_rate)) as f32,
+      central: [0.0; 2],
+      balance: 1.0,
+      balance_target: 1.0,
       smoothing: (1.0 - (-((size / OVERLAP) as f64) / (sample_rate * SMOOTHING_SECONDS)).exp())
         as f32,
       middle: 0.0,
@@ -189,12 +205,15 @@ impl VocalCut {
     self.filled = 0;
     self.fade = 0;
     self.strength = 0.0;
+    self.central = [0.0; 2];
+    self.balance = 1.0;
+    self.balance_target = 1.0;
     self.cut = self.target;
     self.forget_stereo();
   }
 
   pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-    // Disabled, it still runs until the fade out is over.
+    // Never switched on, or not long enough to fill the delay line.
     if !self.enabled && self.fade == 0 {
       return;
     }
@@ -224,8 +243,12 @@ impl VocalCut {
         } else if self.cut > self.target {
           self.cut = (self.cut - self.cut_step).max(self.target);
         }
+        self.balance += BALANCE_STEP * (self.balance_target - self.balance);
         let removed = self.cut * self.strength * *centre;
-        let (wet_left, wet_right) = (*old_left - removed, *old_right - removed);
+        let (wet_left, wet_right) = (
+          *old_left - removed / self.balance,
+          *old_right - removed * self.balance,
+        );
         *centre = 0.0;
         *old_left = sanitize(*l);
         *old_right = sanitize(*r);
@@ -233,15 +256,12 @@ impl VocalCut {
           self.filled += 1;
           continue;
         }
-        if self.enabled {
-          self.fade = (self.fade + 1).min(self.fade_frames);
-          self.strength = (self.strength + self.strength_step).min(1.0);
-        } else if self.strength > 0.0 {
-          // The vocals are back before the delay goes.
-          self.strength = (self.strength - self.strength_step).max(0.0);
+        self.fade = (self.fade + 1).min(self.fade_frames);
+        self.strength = if self.enabled {
+          (self.strength + self.strength_step).min(1.0)
         } else {
-          self.fade = self.fade.saturating_sub(1);
-        }
+          (self.strength - self.strength_step).max(0.0)
+        };
         if self.fade == self.fade_frames {
           (*l, *r) = (wet_left, wet_right);
         } else if self.fade > 0 {
@@ -252,11 +272,7 @@ impl VocalCut {
       }
       done += run;
       self.pos = (self.pos + run) % size;
-      if !self.enabled && self.fade == 0 {
-        self.reset();
-        return;
-      }
-      if self.pos.is_multiple_of(hop) {
+      if self.pos.is_multiple_of(hop) && (self.enabled || self.strength > 0.0) {
         self.analyse();
       }
     }
@@ -277,11 +293,18 @@ impl VocalCut {
 
     let (low, high) = self.frame.split_at_mut(size / 2);
     let (mut middle, mut side) = (0.0, 0.0);
+    let mut central = [0.0; 2];
+    let level = self.balance_target;
     let pairs = low.iter_mut().skip(1).zip(high.iter_mut().skip(1).rev());
     for ((bin, mirror), &mask) in pairs.zip(self.mask.iter().skip(1)) {
       let mirrored = mirror.conj();
       let l = (*bin + mirrored) * 0.5;
       let r = (*bin - mirrored) * Complex32::new(0.0, -0.5);
+      if (l - r).norm_sqr() < CENTRAL_RATIO * (l + r).norm_sqr() {
+        central[0] += mask * l.norm_sqr();
+        central[1] += mask * r.norm_sqr();
+      }
+      let (l, r) = (l * level, r / level);
       let (sum, difference) = (l + r, l - r);
       let (sum_power, difference_power) = (sum.norm_sqr(), difference.norm_sqr());
       middle += mask * sum_power;
@@ -299,6 +322,17 @@ impl VocalCut {
     // Neither has a mirror, and both are out of the band.
     for bin in [low.first_mut(), high.first_mut()].into_iter().flatten() {
       *bin = Complex32::default();
+    }
+
+    for (smoothed, energy) in self.central.iter_mut().zip(central) {
+      *smoothed += self.smoothing * (energy - *smoothed);
+    }
+    let [left, right] = self.central;
+    if left > POWER_FLOOR && right > POWER_FLOOR {
+      self.balance_target = (right / left)
+        .sqrt()
+        .sqrt()
+        .clamp(BALANCE_RANGE.0, BALANCE_RANGE.1);
     }
 
     if !self.stereo {
@@ -521,17 +555,19 @@ mod tests {
   }
 
   #[test]
-  fn switched_off_again_leaves_every_bit_alone() {
+  fn switched_off_again_only_the_delay_is_left() {
     let mut cut = armed(FS);
     let input = [tone(FS, 300.0, 0.4, 0.5), tone(FS, 700.0, 0.4, 0.5)];
     run(&mut cut, &input);
     cut.set_enabled(false);
-    // The way back of the vocals, then the fade out.
+    // The way back of the vocals.
     run(&mut cut, &input);
     run(&mut cut, &input);
     let out = run(&mut cut, &input);
-    for (a, b) in out.iter().flatten().zip(input.iter().flatten()) {
-      assert_eq!(a.to_bits(), b.to_bits());
+    for (out, input) in out.iter().zip(&input) {
+      for (a, b) in out[window(FS)..].iter().zip(input) {
+        assert_eq!(a.to_bits(), b.to_bits());
+      }
     }
     assert!(!cut.is_mono());
   }
@@ -638,6 +674,19 @@ mod tests {
     let levels = [0.03, 0.25, 0.9].map(|from| peak(&gone, from));
     assert!(levels[0] > 0.7 && levels[1] > 0.3, "gone: {levels:?}");
     assert!(levels[2] < 0.2, "gone: {levels:?}");
+  }
+
+  /// Seen on an old record 0.5 dB louder on the left: what was left of it leaned by 3 to 7 dB.
+  #[test]
+  fn a_centre_louder_on_one_side_leaves_no_louder_side() {
+    let mut cut = armed(FS);
+    let voice = tone(FS, 1_000.0, 0.3, 4.0);
+    let left = voice.iter().map(|v| v * 1.06).collect();
+    let [left, right] = run(&mut cut, &[left, voice]);
+    let level = |channel: &[f32]| db(amplitude(FS, channel, 1_000.0) / 0.3);
+    let (left, right) = (level(&left), level(&right));
+    assert!(left < -15.0 && right < -15.0, "{left} dB, {right} dB");
+    assert!((left - right).abs() < 1.5, "{left} dB, {right} dB");
   }
 
   #[test]

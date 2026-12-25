@@ -87,8 +87,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Covers:** one cover that fails or takes more than 6 seconds no longer hides those of the same server for 10 minutes. On YouTube Music, that was nearly every cover, banner and artist picture.
 - **Lyrics translation:** Google refused every request of Riff, and the lines silently stayed in their language.
 - **Discord on macOS:** the activity shows. Riff looked for Discord in a folder it never uses there. The name of the Discord account is no longer written in the log.
-- **Rain and vinyl:** the rain is darker, with more drops, instead of a white noise; the crackles of the vinyl are clearly heard.
-- **Lower the vocals:** they leave and come back over half a second instead of at once, and a tab at the top of the full-screen view tells that its settings are there.
+- **Vinyl:** its crackles are clearly heard.
+- **Lower the vocals:** they leave and come back over half a second instead of at once, what is left no longer leans to one side on a record that is slightly louder there, and a tab at the top of the full-screen view tells that its settings are there.
 - **Lyrics in the Discord status:** the line sent is the one about to be sung, 2 seconds ahead, to make up for the time Discord takes to show it. Still one every 5 seconds at most.
 - **Joining a Jam:** a guest starts at the position of the host at once. Until then, the guest was late for a few seconds, by the time since the last message of the host, then jumped.
 - **Jam panel:** the name field shows the name the others will see, instead of staying empty.
