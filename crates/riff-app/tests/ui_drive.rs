@@ -5618,25 +5618,18 @@ fn past_listens() {
     both_sizes(&mut d, &format!("{lang}-spotify-answered"));
     d.send(Message::Ui(UiMessage::ModalClose));
 
-    let songs = riff_app::ytm_sync::TakeoutSongs {
-      tracks: vec![Track {
-        id: Some("aaaaaaaaaaa".to_string()),
-        title: Some("Aube".to_string()),
-        artist: Some("Nova".to_string()),
-        platform: Some("youtube".to_string()),
-        ..Track::default()
-      }],
-      listened: (0..2_600)
-        .map(|n| Listened {
-          id: format!("{n:011}"),
-          plays: 1,
-          first: 1_790_000_000_000,
-          last: 1_790_000_000_000,
-          times: vec![1_790_000_000_000],
-        })
-        .collect(),
-      complete: true,
-    };
+    let listened: Vec<Listened> = (0..2_600)
+      .map(|n| Listened {
+        id: format!("{n:011}"),
+        plays: 1,
+        first: 1_790_000_000_000,
+        last: 1_790_000_000_000,
+        times: vec![1_790_000_000_000],
+      })
+      .collect();
+    let name = |song: &Listened| (song.id.clone(), ("Aube".to_string(), "Nova".to_string()));
+    let names = listened.iter().map(name).collect();
+    let songs = riff_app::ytm_sync::TakeoutSongs::named_by_file(listened, names);
     d.send(Message::Manage(ManageMessage::TakeoutRead(Some(Ok(
       Box::new(songs),
     )))));

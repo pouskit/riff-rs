@@ -509,10 +509,6 @@ pub enum Effect {
   SaveLastfmSession(Option<String>),
   /// Google Takeout file, read and named.
   PickTakeout,
-  /// Names of one batch of Takeout songs, by their video ids.
-  NameTakeout(u64, Vec<String>),
-  /// A minute between two batches.
-  TakeoutPause(u64),
   /// Closes the account page and deletes its session.
   YtmForget,
   /// Rating of one video, from one click.
@@ -4252,7 +4248,7 @@ fn forget_account(worker: Option<AccountWorker>) -> Task<Message> {
   })
 }
 
-/// Reads a Google Takeout file, then asks the names of its songs.
+/// Reads a Google Takeout file. YouTube Music is asked for names only when the file does not hold them.
 async fn read_takeout(
   path: std::path::PathBuf,
   backend: Arc<Backend>,
@@ -4271,8 +4267,11 @@ async fn read_takeout(
   let file = read.await.map_err(|err| err.to_string())??;
   let (ids, listened) = match file {
     Takeout::Playlist(ids) => (ids, Vec::new()),
-    // The most heard first: the others are named after the confirmation.
-    Takeout::History(songs) => (
+    Takeout::History { songs, names } if !names.is_empty() => {
+      return Ok(TakeoutSongs::named_by_file(songs, names));
+    }
+    // The most heard first.
+    Takeout::History { songs, .. } => (
       songs
         .iter()
         .take(takeout::MAX_SONGS)
@@ -4863,17 +4862,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
-    Effect::NameTakeout(token, ids) => {
-      let backend = Arc::clone(backend);
-      Task::future(async move {
-        let named = name_takeout(ids, backend).await;
-        Message::Manage(ManageMessage::TakeoutNamed(token, named))
-      })
-    }
-    Effect::TakeoutPause(token) => Task::future(async move {
-      tokio::time::sleep(crate::ytm_sync::BATCH_PAUSE).await;
-      Message::Manage(ManageMessage::TakeoutNext(token))
-    }),
     Effect::PickTakeout => {
       let backend = Arc::clone(backend);
       pick_dialog().then(move |dialog| {

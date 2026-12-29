@@ -1,10 +1,11 @@
 //! Google Takeout files (listening history, playlist CSV), the way in without a connected account, and the names of
-//! their songs: the files give video ids only, or names mixed with translated words.
+//! their songs: a history holds them, mixed with translated words; a playlist gives video ids only.
 
 use super::ytm_radio::{USER_AGENT, client_context, is_video_id, panel_video, song_of};
 use crate::core::Core;
 use crate::net::Http;
 use crate::reply::{CoreResult, Params, json_response};
+use crate::util::strip_youtube_topic;
 use reqwest::header;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -17,6 +18,10 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SONGS: usize = 2_000;
 /// Most dates of a history kept one by one, the latest ones.
 const MAX_TIMES: usize = 200_000;
+/// Songs from which what their titles share is the sentence around them, and not chance.
+const MIN_TITLES: usize = 20;
+/// Longest title or artist kept.
+const MAX_TEXT: usize = 300;
 /// Most cells looked at in a CSV line.
 const MAX_CELLS: usize = 64;
 
@@ -45,10 +50,17 @@ pub struct Listened {
   pub times: Vec<i64>,
 }
 
+/// Title and artist of songs, by video id.
+pub type Names = HashMap<String, (String, String)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Takeout {
   /// `watch-history.json`: YouTube Music songs, the most heard first, then the last heard.
-  History(Vec<Listened>),
+  History {
+    songs: Vec<Listened>,
+    /// Read in the file itself. Empty when it is too short, or tells them in a way not understood.
+    names: Names,
+  },
   /// Playlist CSV: video ids in the order of the file.
   Playlist(Vec<String>),
 }
@@ -97,10 +109,14 @@ fn history(text: &str) -> Result<Takeout, TakeoutError> {
     return Err(TakeoutError::Unknown);
   }
   let mut songs: HashMap<String, Listened> = HashMap::new();
+  let mut lines: HashMap<String, (&str, &str)> = HashMap::new();
   for entry in &entries {
     let Some(id) = music_video_id(entry) else {
       continue;
     };
+    if let Some(line) = line_of(entry) {
+      lines.entry(id.clone()).or_insert(line);
+    }
     let Some(at) = entry
       .get("time")
       .and_then(Value::as_str)
@@ -135,7 +151,103 @@ fn history(text: &str) -> Result<Takeout, TakeoutError> {
   if songs.is_empty() {
     return Err(TakeoutError::Empty);
   }
-  Ok(Takeout::History(songs))
+  Ok(Takeout::History {
+    songs,
+    names: names_in(&lines),
+  })
+}
+
+/// Title line and channel of an entry. A removed video has no channel left.
+fn line_of(entry: &Value) -> Option<(&str, &str)> {
+  let title = entry.get("title")?.as_str()?;
+  let channel = entry.get("subtitles")?.get(0)?.get("name")?.as_str()?;
+  Some((title, channel))
+}
+
+/// What nine lines out of ten start with.
+fn shared<I: Iterator<Item = char>>(lines: impl Iterator<Item = I>) -> String {
+  let mut left: Vec<I> = lines.collect();
+  let most = left.len() * 9;
+  let mut start = String::new();
+  loop {
+    let mut next: HashMap<char, Vec<I>> = HashMap::new();
+    for mut line in left {
+      if let Some(c) = line.next() {
+        next.entry(c).or_default().push(line);
+      }
+    }
+    match next.into_iter().find(|(_, lines)| lines.len() * 10 >= most) {
+      Some((c, lines)) if most > 0 => {
+        start.push(c);
+        left = lines;
+      }
+      _ => return start,
+    }
+  }
+}
+
+fn letters(name: &str) -> String {
+  let kept = name.chars().filter(|c| c.is_alphanumeric());
+  kept.flat_map(char::to_lowercase).collect()
+}
+
+/// The artists the file names in full, by their letters: a clip only has its channel, "TaylorSwiftVEVO" or "Queen
+/// Official".
+fn artists_in(lines: &HashMap<String, (&str, &str)>) -> HashMap<String, String> {
+  let mut artists: HashMap<String, String> = HashMap::new();
+  for (_, channel) in lines.values() {
+    let Some(name) = channel.trim().strip_suffix(" - Topic") else {
+      continue;
+    };
+    let name = name.trim().to_string();
+    let known = artists
+      .entry(letters(&name))
+      .or_insert_with(|| name.clone());
+    // The same whatever the order of the lines.
+    if name < *known {
+      *known = name;
+    }
+  }
+  artists.remove("");
+  artists
+}
+
+/// The names of the songs. Their titles come inside a sentence in the language of the account ("Watched X",
+/// "X angesehen"), which is what the titles of the file share at both ends.
+fn names_in(lines: &HashMap<String, (&str, &str)>) -> Names {
+  if lines.len() < MIN_TITLES {
+    return Names::new();
+  }
+  let titles = || lines.values().map(|line| line.0);
+  let before = shared(titles().map(str::chars));
+  let after: String = shared(titles().map(|title| title.chars().rev()))
+    .chars()
+    .rev()
+    .collect();
+  // Bare titles, or a file in several languages: there is no telling which.
+  if before.is_empty() && after.is_empty() {
+    return Names::new();
+  }
+  let cut = |text: &str| text.trim().chars().take(MAX_TEXT).collect::<String>();
+  let artists = artists_in(lines);
+  let artist_of = |channel: &str| {
+    let bare = channel.strip_suffix("VEVO").unwrap_or(channel).trim();
+    let known = |name: &str| artists.get(&letters(name)).cloned();
+    let short = bare.strip_suffix("Official").unwrap_or(bare);
+    known(bare)
+      .or_else(|| known(short))
+      .unwrap_or_else(|| strip_youtube_topic(bare))
+  };
+  let name = |&(title, channel): &(&str, &str)| {
+    let title = cut(title.strip_prefix(&*before)?.strip_suffix(&*after)?);
+    let artist = cut(&artist_of(channel.trim()));
+    let address = title.starts_with("https://") || title.starts_with("http://");
+    (!title.is_empty() && !artist.is_empty() && !address).then_some((title, artist))
+  };
+  lines
+    .iter()
+    .filter_map(|(id, line)| Some((id.clone(), name(line)?)))
+    .collect()
 }
 
 /// Drops the oldest dates past `max` in all. The counts stay those of the file.
@@ -354,7 +466,7 @@ mod tests {
       { "header": "YouTube Music", "title": "deleted", "time": "2026-12-04T10:00:00Z" },
       null, 3
     ]);
-    let Ok(Takeout::History(songs)) = parse(file.to_string().as_bytes()) else {
+    let Ok(Takeout::History { songs, .. }) = parse(file.to_string().as_bytes()) else {
       panic!("history")
     };
     let short: Vec<(&str, u64)> = songs.iter().map(|s| (s.id.as_str(), s.plays)).collect();
@@ -377,7 +489,7 @@ mod tests {
       music("bbbbbbbbbbb", "2026-12-01T10:00:00Z"),
       music("ccccccccccc", "2026-12-04T10:00:00Z"),
     ]);
-    let Ok(Takeout::History(songs)) = parse(file.to_string().as_bytes()) else {
+    let Ok(Takeout::History { songs, .. }) = parse(file.to_string().as_bytes()) else {
       panic!("history")
     };
     let ids: Vec<&str> = songs.iter().map(|song| song.id.as_str()).collect();
@@ -415,10 +527,134 @@ mod tests {
         )
       })
       .collect();
-    let Ok(Takeout::History(songs)) = parse(Value::from(rows).to_string().as_bytes()) else {
+    let Ok(Takeout::History { songs, .. }) = parse(Value::from(rows).to_string().as_bytes()) else {
       panic!("history")
     };
     assert_eq!(songs.len(), MAX_SONGS + 10);
+  }
+
+  /// A title of its own for each number: what they share is only what the file puts around them.
+  fn title(n: usize) -> String {
+    let letter = |n: usize| char::from(b'a' + (n % 26) as u8);
+    format!("{}{} {}", letter(n * 7), n * 31, letter(n * 11 + 3))
+  }
+
+  fn named(n: usize, sentence: &str, channel: &str) -> Value {
+    json!({
+      "header": "YouTube Music",
+      "title": sentence,
+      "titleUrl": format!("https://music.youtube.com/watch?v={n:011}"),
+      "subtitles": [{ "name": channel, "url": "https://www.youtube.com/channel/x" }],
+      "time": "2026-12-01T10:00:00Z",
+    })
+  }
+
+  fn names_of(rows: Vec<Value>) -> Names {
+    match parse(Value::from(rows).to_string().as_bytes()) {
+      Ok(Takeout::History { names, .. }) => names,
+      other => panic!("{other:?}"),
+    }
+  }
+
+  #[test]
+  fn the_file_names_its_songs_in_any_language() {
+    for (before, after) in [
+      ("Watched ", ""),
+      ("Vous avez regardé\u{a0}", ""),
+      ("", " angesehen"),
+      ("Je hebt ", " bekeken"),
+      ("Вы посмотрели видео \"", "\""),
+      ("「", "」を視聴しました"),
+    ] {
+      let rows = (0..40)
+        .map(|n| {
+          let channel = ["Les Lunes - Topic", "Sud"][n % 2];
+          named(n, &format!("{before}{}{after}", title(n)), channel)
+        })
+        .collect();
+      let names = names_of(rows);
+      assert_eq!(names.len(), 40, "{before}|{after}");
+      for (n, artist) in [(0, "Les Lunes"), (39, "Sud")] {
+        let expected = (title(n), artist.to_string());
+        assert_eq!(
+          names.get(&format!("{n:011}")),
+          Some(&expected),
+          "{before}|{after}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn a_clip_takes_the_name_its_artist_has_elsewhere_in_the_file() {
+    let channels = [
+      ("Clair Obscur - Topic", "Clair Obscur"),
+      ("ClairObscurVEVO", "Clair Obscur"),
+      ("Clair Obscur Official", "Clair Obscur"),
+      ("NordVEVO", "Nord"),
+      ("Sud Official", "Sud Official"),
+      ("!!! - Topic", "!!!"),
+      ("???", "???"),
+    ];
+    let rows = (0..42).map(|n| named(n, &format!("Watched {}", title(n)), channels[n % 7].0));
+    let names = names_of(rows.collect());
+    for (n, (channel, artist)) in channels.iter().enumerate() {
+      assert_eq!(names[&format!("{n:011}")].1, *artist, "{channel}");
+    }
+  }
+
+  #[test]
+  fn words_that_many_titles_share_stay_in_them() {
+    let of = |n: usize| match n % 3 {
+      0 => title(n),
+      _ => format!("The {}", title(n)),
+    };
+    let names = names_of(
+      (0..60)
+        .map(|n| named(n, &format!("Watched {}", of(n)), "Sud"))
+        .collect(),
+    );
+    assert_eq!(names["00000000001"].0, of(1));
+    assert_eq!(names["00000000003"].0, of(3));
+  }
+
+  #[test]
+  fn a_removed_video_and_another_kind_of_line_have_no_name() {
+    let mut rows: Vec<Value> = (0..60)
+      .map(|n| named(n, &format!("Watched {}", title(n)), "Sud"))
+      .collect();
+    let gone = "Watched https://music.youtube.com/watch?v=00000000060";
+    rows.push(named(60, gone, "Sud"));
+    rows.push(entry(
+      "YouTube Music",
+      "https://music.youtube.com/watch?v=00000000061",
+      "2026-12-01T10:00:00Z",
+    ));
+    rows.push(named(62, "Viewed a post", "Sud"));
+    rows.push(named(63, "Watched ", "Sud"));
+    rows.push(named(64, "Watched Aube", "  "));
+    let mut odd = named(65, "Watched Aube", "Sud");
+    odd["title"] = json!(12);
+    let mut odder = named(66, "Watched Aube", "Sud");
+    odder["subtitles"] = json!({ "name": "Sud" });
+    rows.extend([odd, odder]);
+    let long = "é".repeat(10_000);
+    rows.push(named(67, &format!("Watched {long}"), &long));
+    let names = names_of(rows);
+    assert_eq!(names.len(), 61);
+    let (title, artist) = &names["00000000067"];
+    assert_eq!((title.chars().count(), artist.chars().count()), (300, 300));
+  }
+
+  #[test]
+  fn too_few_titles_or_nothing_in_common_give_no_name() {
+    let few = (0..19).map(|n| named(n, &format!("Watched {}", title(n)), "Sud"));
+    assert!(names_of(few.collect()).is_empty());
+    let bare = (0..60).map(|n| named(n, &title(n), "Sud"));
+    assert!(names_of(bare.collect()).is_empty());
+    // One song heard a hundred times is one title.
+    let one = (0..100).map(|_| named(1, "Watched Aube", "Sud"));
+    assert!(names_of(one.collect()).is_empty());
   }
 
   #[test]

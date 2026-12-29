@@ -1321,8 +1321,6 @@ impl PartialEq for Cancel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFrom {
   Takeout,
-  /// A later batch of Takeout names, of the import of this number.
-  TakeoutRest(u64),
   Spotify,
 }
 
@@ -1357,8 +1355,6 @@ pub struct Imported {
   /// Spotify titles for the history and the statistics.
   pub tracks: Vec<Track>,
   pub listened: Vec<Listened>,
-  /// Takeout songs still without a name.
-  pub unnamed: Vec<String>,
   pub cancel: Cancel,
 }
 
@@ -1392,7 +1388,6 @@ impl ImportJob {
       rows,
       tracks,
       listened,
-      unnamed,
     } = past_listens::translate(
       &self.past,
       &self.log,
@@ -1429,7 +1424,6 @@ impl ImportJob {
       count,
       tracks,
       listened,
-      unnamed,
       cancel: self.cancel.clone(),
     })
   }
@@ -1750,7 +1744,6 @@ impl App {
 
   pub(crate) fn clear_listen_log(&mut self) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
-    self.ui.manage.youtube.takeout_rest = None;
     if let Some(unread) = &mut self.journal.unread {
       unread.waiting.clear();
       unread.cleared = true;
@@ -1769,7 +1762,6 @@ impl App {
   /// The log of a copy takes the place of this one.
   pub(crate) fn restore_listen_log(&mut self, log: ListenLog, archive: Option<Vec<u8>>) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
-    self.ui.manage.youtube.takeout_rest = None;
     self.journal.log = Arc::new(log);
     self.journal.unread = None;
     self.journal.touched = true;

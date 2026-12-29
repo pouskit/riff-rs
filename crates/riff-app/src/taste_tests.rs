@@ -352,7 +352,7 @@ fn an_import_during_a_task_waits_for_it_then_everything_is_learned_once() {
 }
 
 /// One song clicked on every evening of a Spotify history, brought in as the application does it.
-fn import(app: &mut App, from: ImportFrom, dir: &Path) -> Vec<Effect> {
+fn import(app: &mut App, dir: &Path) -> Vec<Effect> {
   let played = (1..=30)
     .map(|day| Played {
       end_ms: NOW_MS - day * DAY,
@@ -370,7 +370,8 @@ fn import(app: &mut App, from: ImportFrom, dir: &Path) -> Vec<Effect> {
     mostly: Mostly::Both,
     library: Vec::new(),
   };
-  let Some(Effect::ImportListens(from, mut import)) = app.import_past(from, past) else {
+  let Some(Effect::ImportListens(from, mut import)) = app.import_past(ImportFrom::Spotify, past)
+  else {
     panic!("no import");
   };
   import.dir = dir.to_path_buf();
@@ -380,26 +381,17 @@ fn import(app: &mut App, from: ImportFrom, dir: &Path) -> Vec<Effect> {
 }
 
 #[test]
-fn a_history_file_is_learned_from_and_the_names_that_follow_only_make_the_engine_stale() {
+fn a_history_file_is_learned_from() {
   let dir = TempDir::new("taste-history-file");
   let mut app = app(&dir);
   let before = learned(&app).clone();
-  let job_1 = job(import(&mut app, ImportFrom::Spotify, &dir), &dir).expect("a task");
+  let job = job(import(&mut app, &dir), &dir).expect("a task");
   assert!(matches!(
-    &job_1.orders[..],
+    &job.orders[..],
     [Order::Rebuild(input)] if input.weights == Some(Weights::default())
   ));
-  done(&mut app, job_1);
+  done(&mut app, job);
   assert_ne!(*learned(&app), before, "the choices of the file count");
-
-  let after = learned(&app).clone();
-  let effects = import(&mut app, ImportFrom::TakeoutRest(0), &dir);
-  assert!(job(effects, &dir).is_none(), "nothing before a question");
-  let asked = job(ask(&mut app), &dir).expect("a task");
-  assert!(matches!(
-    &asked.orders[..],
-    [Order::Rebuild(input), Order::Ask(_)] if input.weights == Some(after.clone())
-  ));
 }
 
 #[test]

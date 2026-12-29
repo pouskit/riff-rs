@@ -367,9 +367,6 @@ pub struct YoutubeUi {
   pub takeout: Option<Box<crate::ytm_sync::TakeoutSongs>>,
   /// What the question about a Takeout history says.
   pub takeout_body: String,
-  /// Songs of the history still to name, and the number of its import.
-  pub takeout_rest: Option<Box<crate::ytm_sync::TakeoutRest>>,
-  pub takeout_token: u64,
 }
 
 impl YoutubeUi {
@@ -521,10 +518,6 @@ pub enum ManageMessage {
   TakeoutApply,
   /// "Where did you mostly listen?" of a Takeout history, which confirms it.
   TakeoutListens(Mostly),
-  /// A minute after a request for names: the next one.
-  TakeoutNext(u64),
-  /// Names of one request, and whether all could be looked up; `None`: it failed.
-  TakeoutNamed(u64, Option<(Vec<Track>, bool)>),
   /// "Listening history" switch and question of the Spotify files.
   ImportHistory(bool),
   ImportMostly(Mostly),
@@ -1034,12 +1027,7 @@ impl App {
       }
     };
     let mut effects = self.listens_imported(&mut imported);
-    // The choices of the listener are in the first part: the later names of a Takeout history bring none.
-    if matches!(from, ImportFrom::TakeoutRest(_)) {
-      self.taste_stale();
-    } else {
-      self.taste_replaced();
-    }
+    self.taste_replaced();
     if !imported.tracks.is_empty() {
       self
         .data
@@ -1050,10 +1038,6 @@ impl App {
         .import_listens(&imported.tracks, &imported.listened, &platform);
       effects.push(self.data_changed());
       effects.push(self.stats_write());
-    }
-    if let ImportFrom::TakeoutRest(token) = from {
-      effects.extend(self.takeout_later(token));
-      return effects;
     }
     let listens = songs(
       &self.i18n,
@@ -1066,7 +1050,6 @@ impl App {
       let youtube = &mut self.ui.manage.youtube;
       youtube.takeout_busy = false;
       youtube.progress = Progress::Done(listens);
-      effects.extend(self.takeout_first_logged(&imported.unnamed));
     } else {
       let import = &mut self.ui.manage.import;
       // Opened again meanwhile: that window has its own state.
@@ -1088,13 +1071,7 @@ impl App {
       ImportFrom::Takeout => {
         let youtube = &mut self.ui.manage.youtube;
         youtube.takeout_busy = false;
-        youtube.takeout_rest = None;
         youtube.progress = progress;
-      }
-      // Without a blocking message: importing the file again takes up what is missing.
-      ImportFrom::TakeoutRest(token) => {
-        let rest = &mut self.ui.manage.youtube.takeout_rest;
-        rest.take_if(|rest| rest.token == token);
       }
       ImportFrom::Spotify => {
         let import = &mut self.ui.manage.import;
@@ -1700,8 +1677,6 @@ impl App {
         effects.extend(self.takeout_apply(mostly));
         effects
       }
-      ManageMessage::TakeoutNext(token) => self.takeout_next(token),
-      ManageMessage::TakeoutNamed(token, named) => self.takeout_named(token, named),
       ManageMessage::ImportHistory(checked) => {
         self.ui.manage.import.history = checked;
         Vec::new()

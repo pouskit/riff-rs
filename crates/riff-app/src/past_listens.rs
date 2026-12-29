@@ -70,8 +70,6 @@ pub struct Translated {
   /// Spotify titles for the history and the statistics, with their listens of 30 s and more.
   pub tracks: Vec<Track>,
   pub listened: Vec<Listened>,
-  /// Takeout songs nobody has named yet: they never enter the log.
-  pub unnamed: Vec<String>,
 }
 
 /// Every track of the library, the likes first.
@@ -253,10 +251,8 @@ fn takeout(
       let id = song_id(&asked, platform);
       match maker.known.song(&id).filter(|held| !held.title.is_empty()) {
         Some(held) => (id, held.clone()),
-        None => {
-          out.unnamed.push(song.id.clone());
-          continue;
-        }
+        // Nobody knows it, a removed video most often: it never enters the log.
+        None => continue,
       }
     };
     out.rows.extend(song.times.iter().map(|&at| {

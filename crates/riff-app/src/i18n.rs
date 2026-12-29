@@ -1325,8 +1325,6 @@ pub const UI_KEYS: &[&str] = &[
   "Riff could not write your listening history. It was left as it was.",
   "Your listening history is still being read. Try again in a moment.",
   "For your listening history, ask on the same Privacy page for “Account data” (the last year) or “Extended streaming history” (every listen), then pick those .json files too. Nothing is sent.",
-  "Riff adds 1 song to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time.",
-  "Riff adds {count} songs to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time.",
 ];
 
 const ENGLISH: &str = "en";

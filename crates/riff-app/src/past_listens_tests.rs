@@ -357,10 +357,9 @@ fn a_takeout_song_without_a_name_never_enters_the_log() {
   };
   let named = vec![video("bbbbbbbbbbb", "Brume")];
   let first = import(&dir, &mut log, takeout_of(named, listened(), Mostly::Phone));
-  assert_eq!(first.unnamed, ["aaaaaaaaaaa"]);
   assert_eq!(first.count, 1);
   assert_eq!(rows(&dir)[0].song.as_str(), "ytmusic:bbbbbbbbbbb");
-  // What the log already names is not asked again.
+  // What the log already names needs no other name.
   let second = import(
     &dir,
     &mut log,
@@ -370,7 +369,7 @@ fn a_takeout_song_without_a_name_never_enters_the_log() {
       Mostly::Phone,
     ),
   );
-  assert!(second.unnamed.is_empty());
+  assert_eq!(second.count, 2);
   assert_eq!(rows(&dir).len(), 2);
 }
 
@@ -805,102 +804,47 @@ fn a_refused_write_says_so() {
   assert!(app.journal.log.listens().is_empty());
 }
 
-/// `count` songs, the first one named.
+/// `count` songs named by the file, but the last one.
 fn takeout_history(app: &mut App, count: usize) {
-  let songs = TakeoutSongs {
-    tracks: vec![video("00000000000", "Aube")],
-    listened: (0..count)
-      .map(|n| heard(&format!("{n:011}"), &[NOW_MS - DAY - n as i64]))
-      .collect(),
-    complete: true,
-  };
+  let listened: Vec<Listened> = (0..count)
+    .map(|n| heard(&format!("{n:011}"), &[NOW_MS - DAY - n as i64]))
+    .collect();
+  let names = listened[..count - 1]
+    .iter()
+    .map(|song| {
+      let name = (format!("Aube {}", song.id), "Les Lunes".to_string());
+      (song.id.clone(), name)
+    })
+    .collect();
+  let songs = TakeoutSongs::named_by_file(listened, names);
   send(app, ManageMessage::TakeoutPick);
   send(app, ManageMessage::TakeoutRead(Some(Ok(Box::new(songs)))));
 }
 
-fn asked(effects: &[Effect]) -> Option<(u64, usize)> {
-  effects.iter().find_map(|effect| match effect {
-    Effect::NameTakeout(token, ids) => Some((*token, ids.len())),
-    _ => None,
-  })
-}
-
 #[test]
-fn a_takeout_history_is_confirmed_by_the_device_and_the_rest_is_named_in_batches() {
-  let dir = TempDir::new("past-batches");
+fn a_takeout_history_is_confirmed_by_the_device_and_enters_whole_at_once() {
+  let dir = TempDir::new("past-takeout");
   let mut app = app();
-  takeout_history(&mut app, 2_000 + 500 + 3);
+  takeout_history(&mut app, 2_604);
   assert_eq!(app.ui.modal, Some(Modal::ListenDevice));
-  assert!(
-    app
-      .ui
-      .manage
-      .youtube
-      .takeout_body
-      .contains("Up to 503 more")
-  );
+  let body = app.ui.manage.youtube.takeout_body.clone();
+  assert!(body.contains("adds 2,603 songs"), "{body}");
+  assert!(body.contains("Some songs of the file"), "{body}");
   assert!(app.data.history.is_empty() && app.journal.log.listens().is_empty());
 
   let effects = send(&mut app, ManageMessage::TakeoutListens(Mostly::Computer));
   assert_eq!(app.ui.modal, None);
   assert!(app.ui.manage.youtube.takeout_busy);
-  assert_eq!(app.data.history.len(), 1);
-  let effects = finish(&mut app, &dir, effects);
+  finish(&mut app, &dir, effects);
   assert!(!app.ui.manage.youtube.takeout_busy);
   assert_eq!(
     app.ui.manage.youtube.progress,
-    Progress::Done("Imported 1 listen.".to_string())
+    Progress::Done("Imported 2,603 listens.".to_string())
   );
-  // The first request is not made again for those it could not name.
-  let (token, ids) = asked(&effects).expect("a batch");
-  assert_eq!(ids, 500);
-
-  let named = vec![video("00000002000", "Brume")];
-  let effects = send(
-    &mut app,
-    ManageMessage::TakeoutNamed(token, Some((named, true))),
-  );
-  assert_eq!(app.stats.tracks.len(), 2);
-  let effects = finish(&mut app, &dir, effects);
-  assert!(effects.contains(&Effect::TakeoutPause(token)));
-  assert_eq!(app.journal.log.listens().len(), 2);
-  let effects = send(&mut app, ManageMessage::TakeoutNext(token));
-  assert_eq!(asked(&effects), Some((token, 3)));
-  let effects = send(
-    &mut app,
-    ManageMessage::TakeoutNamed(token, Some((Vec::new(), true))),
-  );
-  assert!(effects.is_empty(), "nothing left");
-  assert!(app.ui.manage.youtube.takeout_rest.is_none());
-}
-
-#[test]
-fn no_batch_is_asked_in_private_listening_offline_or_after_a_failure() {
-  let dir = TempDir::new("past-quiet");
-  for case in 0..4 {
-    let mut app = app();
-    takeout_history(&mut app, 2_100);
-    let effects = send(&mut app, ManageMessage::TakeoutListens(Mostly::Both));
-    match case {
-      0 => app.settings.private_listening = true,
-      1 => app.ui.home.offline = true,
-      2 => {
-        let _ = app.clear_listen_log();
-      }
-      _ => {}
-    }
-    let effects = finish(&mut app, &dir, effects);
-    let batch = asked(&effects);
-    assert_eq!(batch.is_some(), case == 3, "case {case}");
-    if let Some((token, _)) = batch {
-      // A batch of an import since replaced stops nothing of this one.
-      app.update(Message::ListenLogImported(
-        ImportFrom::TakeoutRest(token - 1),
-        Err(ImportFailure::Unwritable),
-      ));
-      assert!(app.ui.manage.youtube.takeout_rest.is_some());
-      let effects = send(&mut app, ManageMessage::TakeoutNamed(token, None));
-      assert!(effects.is_empty() && app.ui.manage.youtube.takeout_rest.is_none());
-    }
-  }
+  let last = app
+    .data
+    .history
+    .first()
+    .and_then(|track| track.title.clone());
+  assert_eq!(last.as_deref(), Some("Aube 00000000000"));
 }
