@@ -457,11 +457,11 @@ fn live(seed: u64) -> [f64; 2] {
 #[test]
 fn nine_listeners_in_ten_are_served_at_least_as_well_as_by_their_most_played() {
   let served: Vec<[f64; 2]> = std::thread::scope(|scope| {
-    let threads: Vec<_> = (0..6)
+    let threads: Vec<_> = (0..2)
       .map(|k| {
         scope.spawn(move || {
           (0..PEOPLE)
-            .filter(|n| n % 6 == k)
+            .filter(|n| n % 2 == k)
             .map(|n| live(1000 + n))
             .collect::<Vec<_>>()
         })

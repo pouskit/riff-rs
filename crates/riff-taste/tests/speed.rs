@@ -55,7 +55,7 @@ fn twenty_thousand_songs_and_two_hundred_thousand_listens() {
       ..home(noon)
     };
     [home(noon), next].map(|now| {
-      (0..20)
+      (0..60)
         .map(|_| {
           let clock = Instant::now();
           assert_eq!(engine.known(&now, 24).len(), 24);

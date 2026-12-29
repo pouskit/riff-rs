@@ -173,6 +173,14 @@ impl Engine {
     self.take(listen);
   }
 
+  /// Whether the title and the length of a song are known: what a listen of it is worth depends on them.
+  #[must_use]
+  pub fn has_met(&self, id: &SongId) -> bool {
+    let song = self.table.find(id);
+    let info = song.and_then(|song| self.table.songs.get(song as usize));
+    info.is_some_and(|info| info.titled && info.seconds.is_some())
+  }
+
   /// A song described after the fact.
   pub fn meet(&mut self, song: &Song) {
     let at = self.table.intern(&song.id);
