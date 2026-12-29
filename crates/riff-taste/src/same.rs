@@ -140,6 +140,8 @@ pub(crate) struct Info {
   pub covered: bool,
   pub library: bool,
   pub folder: u32,
+  /// Its page has lyrics, when told.
+  pub lyrics: Option<bool>,
   page: Option<(i64, Vec<u32>)>,
   /// The entry that stands for the song: all its versions point to it.
   pub group: u32,
@@ -213,6 +215,7 @@ impl Table {
       covered: false,
       library: false,
       folder: NONE,
+      lyrics: None,
       page: None,
       group: song,
     });
@@ -300,6 +303,7 @@ impl Table {
     info.seconds = song.seconds.filter(|&s| s > 0);
     info.upload = song.video == Some(Video::Upload);
     info.christmas_title = is_christmas(&song.title);
+    info.lyrics = song.lyrics;
     info.refused_artist = refused_artist;
     at
   }

@@ -234,6 +234,11 @@ impl At {
       usual: Habit::ALL.map(|habit| common.usual(habit, cases[habit as usize], t)),
     }
   }
+
+  /// Hour on the clock of the listener.
+  pub const fn hour(&self) -> u8 {
+    self.cases[Habit::Hour as usize]
+  }
 }
 
 /// What followed the current song in the past, by group: the value of the songs that came next, and among the ten

@@ -4,7 +4,7 @@ use crate::card::{Chunked, NONE, flag};
 use crate::facts::{Now, Usage, WorldId};
 use crate::listen::Moment;
 use crate::same::{Info, Table};
-use crate::score::Links;
+use crate::score::{At, Links};
 use crate::state::State;
 use crate::worlds::Worlds;
 use std::collections::BTreeMap;
@@ -159,6 +159,7 @@ pub(crate) struct Caps<'a> {
   pub worlds: &'a Worlds,
   pub current: Option<u32>,
   pub places: usize,
+  pub at: &'a At,
 }
 
 impl Caps<'_> {
@@ -195,7 +196,7 @@ impl Taken {
 
   pub fn world_full(&self, caps: &Caps, one: &Ranked) -> bool {
     let world = caps.worlds.of(one.group);
-    let cap = caps.worlds.cap(world, caps.places, caps.current);
+    let cap = caps.worlds.cap(world, caps.places, caps.current, caps.at);
     self.worlds.get(&world).copied().unwrap_or(0) >= cap
   }
 
