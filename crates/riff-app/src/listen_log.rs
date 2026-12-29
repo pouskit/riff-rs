@@ -551,7 +551,6 @@ impl ListenLog {
         Some((name_key(&info.artist, &info.title), at))
       })
       .collect();
-    drop(brought);
     for new in fresh {
       let at = places
         .get(&(new.song.clone(), new.source))
@@ -1724,7 +1723,7 @@ impl App {
   }
 
   /// The listens of a history file enter the log; `None` while it is not read yet.
-  pub fn import_past(&self, from: ImportFrom, past: Past) -> Option<Effect> {
+  pub(crate) fn import_past(&self, from: ImportFrom, past: Past) -> Option<Effect> {
     let log = self.journal.read_log()?;
     let job = ImportJob::new(
       riff_core::paths::resolve_data_dir(),
@@ -1755,6 +1754,7 @@ impl App {
 
   pub(crate) fn clear_listen_log(&mut self) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
+    self.ui.manage.youtube.takeout_rest = None;
     if let Some(unread) = &mut self.journal.unread {
       unread.waiting.clear();
       unread.cleared = true;
@@ -1772,6 +1772,7 @@ impl App {
   /// The log of a copy takes the place of this one.
   pub(crate) fn restore_listen_log(&mut self, log: ListenLog, archive: Option<Vec<u8>>) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
+    self.ui.manage.youtube.takeout_rest = None;
     self.journal.log = Arc::new(log);
     self.journal.unread = None;
     self.journal.touched = true;

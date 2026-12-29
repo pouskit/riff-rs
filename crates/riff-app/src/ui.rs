@@ -559,6 +559,8 @@ pub enum Modal {
   Tools,
   Download,
   Import(crate::manage::ImportKind),
+  /// "Where did you mostly listen?" before a Takeout history.
+  ListenDevice,
   /// Report of an import from Riff or from a `.rfacc` account: key names only, never values.
   ImportReport(Box<crate::import_report::ImportReport>),
   /// "Choose another version". `token`: the search of another opening is ignored.

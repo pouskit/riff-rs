@@ -478,6 +478,10 @@ pub enum Effect {
   SaveLastfmSession(Option<String>),
   /// Google Takeout file, read and named.
   PickTakeout,
+  /// Names of one batch of Takeout songs, by their video ids.
+  NameTakeout(u64, Vec<String>),
+  /// A minute between two batches.
+  TakeoutPause(u64),
   /// Closes the account page and deletes its session.
   YtmForget,
   /// Rating of one video, from one click.
@@ -4219,17 +4223,25 @@ async fn read_takeout(
       songs,
     ),
   };
+  match name_takeout(ids, backend).await {
+    Some((tracks, complete)) => Ok(TakeoutSongs {
+      tracks,
+      listened,
+      complete,
+    }),
+    None => Err("YouTube Music did not answer. Try again later.".to_string()),
+  }
+}
+
+/// Asks YouTube Music the songs of these ids, and whether all could be looked up.
+async fn name_takeout(ids: Vec<String>, backend: Arc<Backend>) -> Option<(Vec<Track>, bool)> {
   let body = serde_json::json!({ "ids": ids }).to_string();
   match backend
     .call("/api/ytm-songs", HashMap::new(), Some(body.into()))
     .await
   {
-    Ok(Reply::Json { body, .. }) => Ok(TakeoutSongs {
-      tracks: tracks_from(&body["tracks"]),
-      listened,
-      complete: body["complete"] == true,
-    }),
-    _ => Err("YouTube Music did not answer. Try again later.".to_string()),
+    Ok(Reply::Json { body, .. }) => Some((tracks_from(&body["tracks"]), body["complete"] == true)),
+    _ => None,
   }
 }
 
@@ -4793,6 +4805,17 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
+    Effect::NameTakeout(token, ids) => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let named = name_takeout(ids, backend).await;
+        Message::Manage(ManageMessage::TakeoutNamed(token, named))
+      })
+    }
+    Effect::TakeoutPause(token) => Task::future(async move {
+      tokio::time::sleep(crate::ytm_sync::BATCH_PAUSE).await;
+      Message::Manage(ManageMessage::TakeoutNext(token))
+    }),
     Effect::PickTakeout => {
       let backend = Arc::clone(backend);
       pick_dialog().then(move |dialog| {

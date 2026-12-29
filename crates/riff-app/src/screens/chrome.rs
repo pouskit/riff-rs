@@ -489,6 +489,10 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       app.i18n.t(kind.title()),
       super::manage::import_window(app, *kind),
     ),
+    Modal::ListenDevice => modal_frame(
+      app.i18n.t("Import from Google Takeout?"),
+      super::manage::listen_device_window(app),
+    ),
     Modal::TrackArt(track) => track_art_window(app, track),
     Modal::ImportReport(report) => sized_modal(
       app.i18n.t("Import report"),

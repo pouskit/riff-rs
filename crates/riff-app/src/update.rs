@@ -5196,6 +5196,7 @@ Platform: {}
       | Modal::Download
       | Modal::TrackArt(_)
       | Modal::Import(_)
+      | Modal::ListenDevice
       | Modal::ImportReport(_)
       | Modal::Versions { .. }
       | Modal::ShareCard(_) => self.close_modal(),
