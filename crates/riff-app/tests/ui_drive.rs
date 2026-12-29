@@ -1489,6 +1489,8 @@ fn backups() {
       settings: None,
       stats: None,
       months: None,
+      log: None,
+      archive: None,
     }),
   ))));
   d.advance(SETTLE);
@@ -5518,4 +5520,60 @@ fn placeholder_names_in_french() {
   d.click_id("bar-queue");
   d.click_text("Morceau sans titre");
   check(&mut d, "expanded");
+}
+
+#[test]
+#[ignore]
+fn private_listening() {
+  let mut d = Driver::new("private_listening", drive_app());
+  for (lang, entry, integrations) in [
+    ("en", "Private listening", "Integrations"),
+    ("fr", "Écoute privée", "Intégrations"),
+  ] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("no-cache")));
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      let tag = format!("{lang}-{}", size.height);
+      let whole = Rectangle::with_size(size);
+      d.resize(size);
+      d.send(Message::Navigate(Screen::Home));
+      d.advance(SETTLE);
+      assert!(!d.app.settings.private_listening);
+      // The "..." button only shows when the bar is short of room: the title opens the same menu.
+      if d.visible_names().iter().any(|(name, _)| name == "bar-more") {
+        d.click_id("bar-more");
+      } else {
+        d.right_click_text("Midnight City 1");
+      }
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{tag}-menu"), whole);
+      d.click_text(entry);
+      d.advance(SETTLE);
+      assert!(d.app.settings.private_listening, "{tag}");
+      let mark = d.center("bar-private");
+      d.hover(mark);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{tag}-mark"), whole);
+      let (_, visible) = d.whole_and_visible("bar-private");
+      assert!(visible.is_some(), "{tag}");
+
+      open_settings(&mut d);
+      d.click_text(integrations);
+      d.leave();
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{tag}-settings"), whole);
+
+      // Back from the settings, a click on the mark switches it off.
+      d.escape();
+      d.advance(SETTLE);
+      d.click_id("bar-private");
+      d.advance(SETTLE);
+      assert!(!d.app.settings.private_listening, "{tag}");
+      assert!(
+        d.visible_names()
+          .iter()
+          .all(|(name, _)| name != "bar-private"),
+        "{tag}"
+      );
+    }
+  }
 }

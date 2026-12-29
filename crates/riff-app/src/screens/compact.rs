@@ -5,7 +5,7 @@
 
 use super::chrome::{tip, tips};
 use super::home::blend;
-use super::playbar::{PROFILES, Scrubber, state_radius};
+use super::playbar::{PRIVATE_ON, PROFILES, Scrubber, private_switch, state_radius};
 use super::right_panel::ellipsize;
 use super::sidebar::{faded as alpha, rgb};
 use super::window_frame::overlay;
@@ -204,6 +204,17 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   ]
   .spacing(compact::BUTTON_GAP)
   .align_y(Vertical::Center);
+  let mark = app.settings.private_listening.then(|| {
+    tip(
+      title_button(icons::PRIVATE, private_switch(false), roles, false, true),
+      app.i18n.t(PRIVATE_ON),
+    )
+  });
+  let controls = row![]
+    .extend(mark)
+    .push(controls)
+    .spacing(compact::BUTTON_GAP)
+    .align_y(Vertical::Center);
   let drag = mouse_area(container(space()).width(Fill).height(Fill)).on_press(chrome(Action::Drag));
   row![drag, controls]
     .padding([0.0, compact::TITLEBAR_PADDING])

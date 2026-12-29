@@ -443,6 +443,48 @@ impl ListenMonths {
     self.count(track, platform, Tally { plays: 0, seconds }, at);
   }
 
+  /// Removes what a playback turned private had added.
+  pub fn take_back(
+    &mut self,
+    track: &Track,
+    platform: &str,
+    plays: u64,
+    seconds: f64,
+    at: MonthKey,
+  ) {
+    let Some(month) = self.months.get_mut(&at) else {
+      return;
+    };
+    // `true`: nothing is left.
+    let less = |tally: &mut Tally| {
+      tally.plays = tally.plays.saturating_sub(plays);
+      tally.seconds = (tally.seconds - seconds).max(0.0);
+      tally.plays == 0 && tally.seconds < 0.5
+    };
+    let empty = less(&mut month.tally);
+    let key = track.canonical_id(platform);
+    if month
+      .tracks
+      .get_mut(&key)
+      .is_some_and(|entry| less(&mut entry.tally))
+    {
+      month.tracks.remove(&key);
+    }
+    for name in credited(track.artist.as_deref().unwrap_or("")) {
+      let lower = name.to_lowercase();
+      if month
+        .artists
+        .get_mut(&lower)
+        .is_some_and(|artist| less(&mut artist.tally))
+      {
+        month.artists.remove(&lower);
+      }
+    }
+    if empty && month.tracks.is_empty() && month.artists.is_empty() {
+      self.months.remove(&at);
+    }
+  }
+
   fn count(&mut self, track: &Track, platform: &str, heard: Tally, at: MonthKey) {
     if !self.months.contains_key(&at) {
       // Full: no month is ever erased to make room.

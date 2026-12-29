@@ -22,7 +22,7 @@ pub(crate) struct Ahead {
   pub(crate) id: u64,
   /// Playback it was prepared behind.
   track_gen: u64,
-  track: Track,
+  pub(crate) track: Track,
   start: Duration,
   /// Gain given to the engine, once resolved.
   gain_db: f32,

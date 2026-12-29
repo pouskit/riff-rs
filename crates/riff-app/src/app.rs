@@ -651,6 +651,8 @@ pub struct App {
   pub(crate) gestures: Gestures,
   /// The message being applied comes from a terminal command: no gesture.
   pub(crate) scripted: bool,
+  /// Loudness keys whose measure was asked for before their playback turned private.
+  pub(crate) unmeasured: HashSet<String>,
   /// What the listening log was told.
   #[cfg(test)]
   pub(crate) told: Vec<crate::update::Told>,
@@ -802,6 +804,7 @@ impl App {
       #[cfg(test)]
       gestures: Gestures::new(Arc::new(crate::system::idle::tests::Fake::default())),
       scripted: false,
+      unmeasured: HashSet::new(),
       listen: None,
       #[cfg(test)]
       told: Vec::new(),

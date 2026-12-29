@@ -1,8 +1,10 @@
 use super::*;
 use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
+use crate::listen_months::ListenMonths;
 use crate::listen_stats::{ListenStats, Stat};
 use crate::player::Asked;
+use crate::prefs::{BoolKey, SettingsMessage};
 use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
 use crate::ui::{ListId, PlayerMessage, UiMessage};
@@ -673,7 +675,10 @@ fn close(app: &mut App) -> Vec<Effect> {
   })
 }
 
-fn rows(log: &ListenLog) -> Vec<(&str, Origin, bool, Option<End>, Option<u32>)> {
+/// Song, origin, picked, end and seconds heard of a row.
+type Noted<'a> = (&'a str, Origin, bool, Option<End>, Option<u32>);
+
+fn rows(log: &ListenLog) -> Vec<Noted<'_>> {
   log
     .listens()
     .iter()
@@ -1060,4 +1065,367 @@ fn the_technical_log_names_no_title_and_no_duration() {
   for secret in ["Secret", "secret", "987654", "Nova"] {
     assert!(!text.contains(secret), "{text}");
   }
+}
+
+fn private(app: &mut App, on: bool) -> Vec<Effect> {
+  app.update(Message::Settings(SettingsMessage::SetBool(
+    BoolKey::PrivateListening,
+    on,
+  )))
+}
+
+/// Last.fm connected, and a song of the history from before.
+fn listener() -> App {
+  let mut app = app();
+  log_read(&mut app);
+  app.ui.manage.lastfm.connected = true;
+  app.data.history = vec![played("c", 2), played("a", 1)];
+  app
+}
+
+/// Everything a listen leaves behind.
+fn traces(app: &App) -> (Vec<Track>, ListenStats, ListenMonths, usize, usize) {
+  (
+    app.data.history.clone(),
+    app.stats.clone(),
+    app.months.clone(),
+    app.journal.log.listens().len(),
+    app.data.wave_skips.len(),
+  )
+}
+
+fn lastfm(effects: &[Effect]) -> usize {
+  effects
+    .iter()
+    .filter(
+      |effect| matches!(effect, Effect::CoreJson { path, .. } if path.starts_with("/api/lastfm")),
+    )
+    .count()
+}
+
+/// Every effect of `seconds` of the current song.
+fn heard(app: &mut App, seconds: std::ops::RangeInclusive<u64>) -> Vec<Effect> {
+  app.update(Message::Audio(AudioEvent::Loaded {
+    duration: Some(Duration::from_secs(200)),
+    sample_rate: 48_000,
+  }));
+  seconds
+    .flat_map(|second| {
+      app.clock = Clock::fixed(app.clock.ms() + 1000, 60);
+      app.update(Message::Audio(AudioEvent::Position(Duration::from_secs(
+        second,
+      ))))
+    })
+    .collect()
+}
+
+#[test]
+fn a_private_song_leaves_no_trace_and_goes_nowhere() {
+  let mut app = listener();
+  private(&mut app, true);
+  let before = traces(&app);
+  app.player.my_wave = true;
+  play_first(&mut app);
+  app.player.my_wave = true;
+  // A skip before it counts, then a song heard well past it.
+  let mut effects = heard(&mut app, 0..=10);
+  effects.extend(next(&mut app));
+  effects.extend(heard(&mut app, 0..=150));
+  assert!(crate::system::bridge::discord_info(&app, 0, None).is_none());
+  effects.extend(next(&mut app));
+  effects.extend(close(&mut app));
+  assert_eq!(traces(&app), before);
+  assert_eq!(app.told, []);
+  assert_eq!(lastfm(&effects), 0);
+  assert_eq!(writes(&effects), 0);
+  assert!(!effects.iter().any(|effect| matches!(
+    effect,
+    Effect::WriteListenStats(..) | Effect::WriteListenMonths(..)
+  )));
+  assert!(opens(&effects).iter().all(Option::is_none));
+}
+
+#[test]
+fn switched_on_during_a_song_takes_back_what_the_song_left() {
+  let mut app = listener();
+  app.stats.tracks.extend([stat("a", 3, 10, 20)]);
+  let before = traces(&app);
+  play_first(&mut app);
+  let effects = heard(&mut app, 0..=60);
+  assert_eq!(lastfm(&effects), 1, "now playing");
+  assert_ne!(traces(&app), before);
+  assert_eq!(opens(&effects).iter().flatten().count(), 6);
+
+  let effects = private(&mut app, true);
+  assert_eq!(traces(&app), before);
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteListenStats(..)))
+  );
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::SaveSettings(_)))
+  );
+  assert_eq!(
+    opens(&effects),
+    [None],
+    "the position file drops it at once"
+  );
+  assert!(crate::system::bridge::discord_info(&app, 0, None).is_none());
+
+  let effects = heard(&mut app, 60..=190);
+  assert_eq!(lastfm(&effects), 0, "no scrobble");
+  next(&mut app);
+  assert_eq!(traces(&app), before);
+  assert_eq!(app.told, [crate::update::Told::Counted("a".to_string())]);
+}
+
+#[test]
+fn switched_off_during_a_song_keeps_it_private_until_another_one() {
+  let mut app = listener();
+  private(&mut app, true);
+  let before = traces(&app);
+  play_first(&mut app);
+  heard(&mut app, 0..=10);
+  let effects = private(&mut app, false);
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::SaveSettings(_)))
+  );
+  let effects = heard(&mut app, 10..=150);
+  assert_eq!(lastfm(&effects), 0);
+  assert!(crate::system::bridge::discord_info(&app, 0, None).is_none());
+  // Paused and played again, or on repeat: the same song.
+  app.update(Message::Player(PlayerMessage::ToggleRepeat));
+  app.update(Message::Audio(AudioEvent::Ended));
+  heard(&mut app, 0..=60);
+  assert_eq!(traces(&app), before);
+  assert_eq!(app.told, []);
+
+  app.update(Message::Player(PlayerMessage::ToggleRepeat));
+  next(&mut app);
+  assert!(crate::system::bridge::discord_info(&app, 0, None).is_some());
+  let effects = heard(&mut app, 0..=40);
+  assert_eq!(lastfm(&effects), 1);
+  next(&mut app);
+  assert_eq!(app.data.history[0].id.as_deref(), Some("c"));
+  assert_eq!(
+    app
+      .journal
+      .log
+      .listens()
+      .iter()
+      .map(|listen| listen.song.as_str())
+      .collect::<Vec<_>>(),
+    ["ytmusic:b"]
+  );
+}
+
+#[test]
+fn a_song_that_is_over_stays_as_it_was_noted() {
+  let mut app = listener();
+  app.ui.audio.sleep = crate::audio_prefs::SleepTimer::EndOfTrack;
+  play_first(&mut app);
+  heard(&mut app, 0..=200);
+  app.update(Message::Audio(AudioEvent::Ended));
+  let after = traces(&app);
+  assert_eq!(after.3, 1);
+  private(&mut app, true);
+  assert_eq!(traces(&app), after);
+}
+
+#[test]
+fn a_private_song_stays_private_after_a_restart() {
+  let mut before = listener();
+  private(&mut before, true);
+  play_first(&mut before);
+  heard(&mut before, 0..=10);
+  private(&mut before, false);
+  let state = serde_json::to_vec(&crate::resume::capture(&before.player)).unwrap();
+
+  let mut app = listener();
+  let untouched = traces(&app);
+  app.restore_playback(
+    crate::resume::Restore {
+      state: serde_json::from_slice(&state).unwrap(),
+      position: Duration::from_secs(10),
+      missing: false,
+    },
+    true,
+  );
+  app.update(Message::Player(PlayerMessage::TogglePlay));
+  heard(&mut app, 10..=60);
+  assert_eq!(traces(&app), untouched);
+  assert!(app.private());
+}
+
+#[test]
+fn private_listening_keeps_searches_and_levels_out() {
+  let mut app = listener();
+  private(&mut app, true);
+  app.update(Message::Ui(UiMessage::OpenSearchArtist(Box::new(
+    crate::ui::ArtistHit {
+      id: "UC1".to_string(),
+      name: "Nova".to_string(),
+      ..crate::ui::ArtistHit::default()
+    },
+  ))));
+  app.ui.search.library = vec![(
+    crate::library_search::LibraryHit::Track(Box::new(track("z"))),
+    Default::default(),
+  )];
+  app.open_library_line(0);
+  assert_eq!(app.data.search_history, []);
+
+  let effects = app.update(Message::Player(PlayerMessage::Resolved {
+    token: app.player.token,
+    start: Duration::ZERO,
+    crossfade: None,
+    result: Ok(crate::stream::Playable {
+      source: riff_audio::Source::File("a.mp3".into()),
+      loudness: Some(-9.0),
+    }),
+  }));
+  let level = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::AudioLoadSource(_, _, level) => Some(level),
+      _ => None,
+    })
+    .expect("loaded");
+  assert!(level.measure.is_none());
+  app.update(Message::Audio(AudioEvent::Loudness {
+    key: "ytmusic:z".into(),
+    lkfs: -9.0,
+  }));
+  assert!(app.loudness.is_empty());
+  // What was asked for still works.
+  app.update(Message::Ui(UiMessage::Track(
+    Box::new(track("z")),
+    crate::ui::TrackCommand::ToggleFavorite,
+  )));
+  assert!(app.data.is_favorite(&track("z")));
+}
+
+#[test]
+fn the_level_of_a_song_leaves_when_it_turns_private() {
+  let mut app = listener();
+  play_first(&mut app);
+  app.loudness.record("ytmusic:a", -9.0);
+  heard(&mut app, 0..=5);
+  let effects = private(&mut app, true);
+  assert!(app.loudness.is_empty());
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteLoudness(..)))
+  );
+  // A measure asked for before the switch ends after it was turned off again.
+  private(&mut app, false);
+  app.update(Message::Audio(AudioEvent::Loudness {
+    key: "ytmusic:a".into(),
+    lkfs: -9.0,
+  }));
+  assert!(app.loudness.is_empty());
+}
+
+#[test]
+fn a_listen_left_open_is_dropped_under_private_listening() {
+  let mut app = app();
+  app.settings.private_listening = true;
+  app.journal.recover(Some(open_listen()));
+  let effects = log_read(&mut app);
+  assert!(app.journal.log.listens().is_empty());
+  assert_eq!(writes(&effects), 1, "to empty the field");
+}
+
+#[test]
+fn the_switch_survives_a_restart_a_restored_copy_and_an_imported_account() {
+  let settings = NativeSettings {
+    private_listening: true,
+    ..NativeSettings::default()
+  };
+  let written = serde_json::to_string(&settings).unwrap();
+  let read: NativeSettings = serde_json::from_str(&written).unwrap();
+  assert!(read.private_listening);
+  assert!(!NativeSettings::default().private_listening);
+
+  let mut app = app();
+  app.settings.private_listening = true;
+  app.update(Message::Manage(
+    crate::manage::ManageMessage::BackupRestored(Ok(Box::new(crate::backups::Restored {
+      data: UserData::default(),
+      settings: Some(NativeSettings::default()),
+      stats: None,
+      months: None,
+      log: None,
+      archive: None,
+    }))),
+  ));
+  assert!(app.settings.private_listening);
+}
+
+#[test]
+fn the_current_track_menu_and_the_settings_search_offer_private_listening() {
+  let mut app = app();
+  play_first(&mut app);
+  for on in [false, true] {
+    app.settings.private_listening = on;
+    app.update(Message::Ui(UiMessage::CurrentMenu(iced::Point::ORIGIN)));
+    let menu = app.menu.take().expect("the menu of the track");
+    let item = menu
+      .items
+      .iter()
+      .find(|item| item.label == "Private listening")
+      .expect("the entry");
+    assert_eq!(item.active, on);
+    assert!(matches!(
+      item.message,
+      Message::Settings(SettingsMessage::SetBool(BoolKey::PrivateListening, value)) if value != on
+    ));
+  }
+  for query in [
+    "private",
+    "incognito",
+    "statistics",
+    "écoute privée",
+    "vie privée",
+  ] {
+    let french = I18n::load("fr", std::path::Path::new("none"));
+    assert!(
+      crate::prefs::matching(query, |key| french.t(key))
+        .iter()
+        .any(|entry| entry.label == "Private listening"),
+      "{query}"
+    );
+  }
+}
+
+#[test]
+fn a_song_heard_before_private_listening_stays_after_being_played_again() {
+  let mut app = listener();
+  app.ui.audio.sleep = crate::audio_prefs::SleepTimer::EndOfTrack;
+  play_first(&mut app);
+  heard(&mut app, 0..=200);
+  app.update(Message::Audio(AudioEvent::Ended));
+  let after = traces(&app);
+  private(&mut app, true);
+  app.update(Message::Player(PlayerMessage::TogglePlay));
+  heard(&mut app, 0..=10);
+  private(&mut app, false);
+  private(&mut app, true);
+  assert_eq!(traces(&app), after);
+}
+
+#[test]
+fn a_clock_set_far_back_leaves_every_date_as_it_was() {
+  let dir = TempDir::new("log-back");
+  let log = log_of(&[("a", NOW_MS), ("b", NOW_MS + DAY)]);
+  fs::write(dir.join(FILE_NAME), log.to_json()).unwrap();
+  let got = read(&dir, NOW_MS - 3_000 * DAY);
+  assert_eq!(got.log, log);
+  assert!(!got.dirty);
 }

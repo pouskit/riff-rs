@@ -2064,7 +2064,9 @@ fn integrations_row<'a>(
       Some((line.into(), plain_padding()))
     }
     "YouTube Account" => Some((youtube_row(app, p, entry), hint_padding())),
-    "Show when paused" => Some((toggle_row(app, p, entry, hinted, on, message), padding)),
+    "Show when paused" | "Private listening" => {
+      Some((toggle_row(app, p, entry, hinted, on, message), padding))
+    }
     _ => None,
   }
 }

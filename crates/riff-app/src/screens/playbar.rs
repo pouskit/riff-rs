@@ -17,6 +17,7 @@ use crate::images::{ImageKey, SIZE_CARD};
 use crate::jam::JamMessage;
 use crate::library::format_duration;
 use crate::motion::{self, ControlKey, HoverMix};
+use crate::prefs::{BoolKey, SettingsMessage};
 use crate::theme::tokens::playbar as bar;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{PlayerMessage, SidePanel, TrackCommand, UiMessage};
@@ -347,6 +348,8 @@ struct Controls {
   expand: bool,
   audio: bool,
   jam: bool,
+  /// The mark of private listening: never leaves while it is on.
+  private: bool,
 }
 
 impl Controls {
@@ -359,10 +362,17 @@ impl Controls {
 /// Width of the right column.
 fn right_width(shown: Controls, volume: f32) -> f32 {
   // The queue and lyrics buttons, then the optional ones; the mute button goes with the volume.
-  let pills = [true, true, shown.expand, shown.audio, shown.jam]
-    .into_iter()
-    .filter(|&shown| shown)
-    .count();
+  let pills = [
+    true,
+    true,
+    shown.expand,
+    shown.audio,
+    shown.jam,
+    shown.private,
+  ]
+  .into_iter()
+  .filter(|&shown| shown)
+  .count();
   let bars = if shown.bars {
     bar::MINI_BARS_WIDTH + bar::RIGHT_GAP
   } else {
@@ -378,12 +388,13 @@ fn right_width(shown: Controls, volume: f32) -> f32 {
 
 /// Controls of a right column `room` wide. They leave in this order: animated bars, expand, audio, Jam. `bars`: the
 /// setting shows the bars; `expanded`: the column of the expanded player, without the expand button.
-fn visible_controls(room: f32, expanded: bool, bars: bool) -> Controls {
+fn visible_controls(room: f32, expanded: bool, bars: bool, private: bool) -> Controls {
   let mut shown = Controls {
     bars,
     expand: !expanded,
     audio: true,
     jam: true,
+    private,
   };
   let leaving: [fn(&mut Controls); 4] = [
     |shown| shown.bars = false,
@@ -458,14 +469,19 @@ impl BarLayout {
 }
 
 /// Layout of the bar in a window `window` wide. `commands`: the buttons of the current track, if there is one.
-fn bar_layout(window: f32, commands: Option<Vec<TrackCommand>>, bars: bool) -> BarLayout {
+fn bar_layout(
+  window: f32,
+  commands: Option<Vec<TrackCommand>>,
+  bars: bool,
+  private: bool,
+) -> BarLayout {
   let total = (window - 2.0 * bar::PADDING_X - 2.0 * bar::COLUMN_GAP).max(0.0);
   let mut center = center_width(window);
   let side = (total - center) / 2.0;
   let mut volume = bar::VOLUME_WIDTH;
   let Some(commands) = commands else {
     // No title to keep and no "..." menu: the right column takes the room it needs.
-    let controls = visible_controls(total - center, false, bars);
+    let controls = visible_controls(total - center, false, bars, private);
     let right = right_width(controls, volume).max(side);
     return BarLayout {
       left: total - center - right,
@@ -477,7 +493,7 @@ fn bar_layout(window: f32, commands: Option<Vec<TrackCommand>>, bars: bool) -> B
       more: false,
     };
   };
-  let controls = visible_controls(side, false, bars);
+  let controls = visible_controls(side, false, bars, private);
   let (actions, more) = visible_actions(side, commands, controls.hides_button());
   let needed = left_width(usize::from(more));
   let mut left = side;
@@ -517,6 +533,7 @@ fn layout_of(app: &App) -> BarLayout {
     window_width(app),
     app.player.current.as_ref().map(current_commands),
     mini_bars_on(app),
+    app.settings.private_listening,
   )
 }
 
@@ -575,6 +592,23 @@ fn pill<'a>(
     pill_style(roles, lit, app.ui.controls.mix(hover_key(glyph), app.now)),
   )
   .into()
+}
+
+/// Tooltip of the mark of private listening.
+pub(super) const PRIVATE_ON: &str = "Private listening is on";
+
+pub(super) fn private_switch(on: bool) -> Message {
+  Message::Settings(SettingsMessage::SetBool(BoolKey::PrivateListening, on))
+}
+
+/// The check of private listening in the "..." menu of the current track.
+#[must_use]
+pub fn private_entry(app: &App) -> MenuItem<Message> {
+  let on = app.settings.private_listening;
+  MenuItem::new(app.i18n.t("Private listening"), private_switch(!on))
+    .icon(icons::PRIVATE)
+    .active(on)
+    .divider_before()
 }
 
 /// "..." button of the current track: it opens its menu at the pointer, like `list-more`.
@@ -1304,6 +1338,15 @@ fn right_column<'a>(
     };
     player(PlayerMessage::VolumeBy(y))
   });
+  if shown.private {
+    right = right.push(tip(
+      named(
+        "bar-private",
+        pill(app, roles, icons::PRIVATE, private_switch(false), true),
+      ),
+      app.i18n.t(PRIVATE_ON),
+    ));
+  }
   if shown.expand {
     right = right.push(tip(
       named(
@@ -1512,7 +1555,8 @@ pub fn expanded_bar(app: &App) -> Element<'_, Message> {
   } else {
     (room - 2.0 * bar::COLUMN_GAP - center) / 2.0
   };
-  let controls = visible_controls(room, true, mini_bars_on(app));
+  let private = app.settings.private_listening;
+  let controls = visible_controls(room, true, mini_bars_on(app), private);
   let max = (window.width - 2.0 * EXPANDED_EDGE).clamp(0.0, tokens::css(760.0));
   let size = tokens::text::PLAYBAR_TITLE * 1.25;
   let title = app.i18n.name(track.title_text());
@@ -1993,7 +2037,12 @@ mod tests {
   #[test]
   fn the_title_and_the_volume_come_first_and_nothing_overlaps() {
     for window in SCREENS {
-      let layout = bar_layout(window, Some(current_commands(&track("ytmusic"))), true);
+      let layout = bar_layout(
+        window,
+        Some(current_commands(&track("ytmusic"))),
+        true,
+        false,
+      );
       let gaps = 2.0 * bar::PADDING_X + 2.0 * bar::COLUMN_GAP;
       let used = gaps + layout.left + layout.center + layout.right;
       assert!(used <= window + 1e-3, "{window}: {layout:?}");
@@ -2011,7 +2060,12 @@ mod tests {
       let missing = layout.actions.len() < 5 || layout.controls.hides_button();
       assert_eq!(layout.more, missing, "{window}: {layout:?}");
     }
-    let wide = bar_layout(1920.0, Some(current_commands(&track("ytmusic"))), true);
+    let wide = bar_layout(
+      1920.0,
+      Some(current_commands(&track("ytmusic"))),
+      true,
+      false,
+    );
     assert_eq!(wide.actions.len(), 5);
     assert!(!wide.more && wide.controls.bars && wide.controls.expand);
     assert!(wide.controls.audio && wide.controls.jam);
@@ -2021,7 +2075,12 @@ mod tests {
 
   #[test]
   fn the_narrowest_usual_window_still_has_no_overlap() {
-    let layout = bar_layout(800.0, Some(current_commands(&track("ytmusic"))), true);
+    let layout = bar_layout(
+      800.0,
+      Some(current_commands(&track("ytmusic"))),
+      true,
+      false,
+    );
     assert!(
       right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
       "{layout:?}"
@@ -2030,9 +2089,23 @@ mod tests {
   }
 
   #[test]
+  fn the_private_listening_mark_takes_its_place_without_overlap() {
+    for window in [800.0].into_iter().chain(SCREENS) {
+      for commands in [None, Some(current_commands(&track("ytmusic")))] {
+        let layout = bar_layout(window, commands, true, true);
+        assert!(layout.controls.private, "{window}: {layout:?}");
+        assert!(
+          right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
+          "{window}: {layout:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
   fn without_a_track_no_button_is_lost_on_a_small_screen() {
     for window in SCREENS {
-      let layout = bar_layout(window, None, false);
+      let layout = bar_layout(window, None, false, false);
       assert!(!layout.controls.hides_button(), "{window}: {layout:?}");
       assert!(!layout.more && layout.left >= 0.0, "{window}: {layout:?}");
     }
@@ -2070,11 +2143,16 @@ mod tests {
 
   #[test]
   fn the_right_controls_leave_from_the_bars_to_the_jam() {
-    let mut shown = visible_controls(1000.0, false, true);
+    let mut shown = visible_controls(1000.0, false, true, false);
     assert!(shown.bars && shown.expand && shown.audio && shown.jam);
     let mut left = Vec::new();
     while shown.jam {
-      let next = visible_controls(right_width(shown, bar::VOLUME_WIDTH) - 1.0, false, true);
+      let next = visible_controls(
+        right_width(shown, bar::VOLUME_WIDTH) - 1.0,
+        false,
+        true,
+        false,
+      );
       left.push((next.bars, next.expand, next.audio, next.jam));
       shown = next;
     }

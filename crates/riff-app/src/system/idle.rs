@@ -148,7 +148,7 @@ impl Sources for System {
       let mut state = XINPUT_STATE::default();
       // SAFETY: `state` is a live `XINPUT_STATE`, and an empty slot is answered with an error code.
       let code = unsafe { XInputGetState(slot as u32, &mut state) };
-      (code == 0).then(|| Pad {
+      (code == 0).then_some(Pad {
         packet: state.dwPacketNumber,
         buttons: state.Gamepad.wButtons.0,
         left_trigger: state.Gamepad.bLeftTrigger,
@@ -177,7 +177,7 @@ impl Sources for System {
 
 /// `CGEventSourceSecondsSinceLastEventType` of the whole session, any kind of event.
 #[cfg(target_os = "macos")]
-fn mac_input() -> Option<u32> {
+fn other_input() -> Option<u32> {
   #[link(name = "CoreGraphics", kind = "framework")]
   unsafe extern "C" {
     fn CGEventSourceSecondsSinceLastEventType(state: i32, event_type: u32) -> f64;
@@ -187,14 +187,16 @@ fn mac_input() -> Option<u32> {
   (seconds.is_finite() && seconds >= 0.0).then_some(seconds as u32)
 }
 
+/// The system does not tell.
+#[cfg(not(any(windows, target_os = "macos")))]
+const fn other_input() -> Option<u32> {
+  None
+}
+
 #[cfg(not(windows))]
 impl Sources for System {
   fn input(&self) -> Option<u32> {
-    #[cfg(target_os = "macos")]
-    let input = mac_input();
-    #[cfg(not(target_os = "macos"))]
-    let input = None;
-    input
+    other_input()
   }
 
   fn pads(&self) -> [Option<Pad>; PADS] {

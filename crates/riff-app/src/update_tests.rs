@@ -8604,3 +8604,10 @@ fn only_a_command_given_by_a_person_is_a_gesture() {
   app.toggle_play();
   assert_eq!(app.gestures.since(app.clock.ms()), None);
 }
+
+#[test]
+fn the_radio_of_a_whole_list_asks_for_no_song() {
+  let mut app = app();
+  app.list_command(ListRef::Liked, ListCommand::Radio);
+  assert_eq!(asked(&app), (Origin::Radio, false));
+}

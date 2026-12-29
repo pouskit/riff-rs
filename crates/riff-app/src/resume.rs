@@ -114,6 +114,13 @@ pub struct ResumeState {
     deserialize_with = "or_default"
   )]
   pub radio_origin: Option<Origin>,
+  /// [`PlayerState::private`].
+  #[serde(
+    default,
+    skip_serializing_if = "std::ops::Not::not",
+    deserialize_with = "or_default"
+  )]
+  pub private: bool,
 }
 
 /// The places `start..end` as runs, nothing for the default one alone.
@@ -240,6 +247,7 @@ pub fn capture(player: &PlayerState) -> ResumeState {
       .then_some((player.asked.origin, player.asked.picked)),
     radio_origin: (player.radio && player.radio_origin != Origin::Radio)
       .then_some(player.radio_origin),
+    private: player.private,
   }
 }
 
@@ -288,6 +296,7 @@ fn signature(player: &PlayerState) -> u64 {
   }
   player.asked.hash(&mut hasher);
   player.radio_origin.hash(&mut hasher);
+  player.private.hash(&mut hasher);
   hasher.finish()
 }
 
@@ -621,6 +630,7 @@ impl App {
         }),
       );
     }
+    self.player.private = state.private;
     self.player.asked = state
       .current_asked
       .map_or_else(Asked::default, |(origin, picked)| Asked { origin, picked });
@@ -879,6 +889,7 @@ mod tests {
       asked: Vec::new(),
       current_asked: None,
       radio_origin: None,
+      private: false,
     }
   }
 

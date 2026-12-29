@@ -132,6 +132,7 @@ pub struct Kept {
   index: Option<usize>,
   queue_history: Vec<usize>,
   pub play_history: Vec<Track>,
+  private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +152,8 @@ pub struct PlayerState {
   pub asked: Asked,
   /// What the next pages of the radio are.
   pub radio_origin: Origin,
+  /// The current playback stays private to its end, whatever the setting says now.
+  pub private: bool,
   /// Read only outside this type: see [`PlayerState::set_shuffle`].
   pub shuffle: bool,
   pub repeat: bool,
@@ -205,6 +208,7 @@ impl PlayerState {
       current: None,
       asked: Asked::default(),
       radio_origin: Origin::Radio,
+      private: false,
       shuffle: false,
       repeat: false,
       radio: false,
@@ -571,6 +575,7 @@ impl PlayerState {
     }
     self.current = Some(track);
     self.asked = Asked::default();
+    self.private = false;
     self.loading = true;
     self.token += 1;
     self.track_gen += 1;
@@ -797,6 +802,7 @@ impl PlayerState {
       index: self.index,
       queue_history: self.queue_history.clone(),
       play_history: self.play_history.clone(),
+      private: self.private,
     }
   }
 
@@ -818,6 +824,7 @@ impl PlayerState {
     self.queue_history.retain(|&index| index < self.queue.len());
     self.play_history = kept.play_history;
     self.current = kept.current;
+    self.private = kept.private;
     self.loading = false;
     self.token += 1;
     self.track_gen += 1;
@@ -898,10 +905,11 @@ impl PlayerState {
     let Some(track) = self.current.clone() else {
       return false;
     };
-    let (track_gen, asked) = (self.track_gen, self.asked);
+    let (track_gen, asked, private) = (self.track_gen, self.asked, self.private);
     self.start(track, true);
     self.track_gen = track_gen;
     self.asked = asked;
+    self.private = private;
     true
   }
 

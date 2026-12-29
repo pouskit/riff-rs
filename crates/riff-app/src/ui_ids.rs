@@ -14,7 +14,7 @@
 //!   `top-platform-<id>` (`ytmusic`, `soundcloud`, `youtube`).
 //! - Playback bar: `bar-shuffle`, `bar-previous`, `bar-play`, `bar-next`, `bar-repeat`, `bar-like`, `bar-block`,
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
-//!   `bar-mute`, `bar-more`.
+//!   `bar-mute`, `bar-more`, `bar-private` (while private listening is on).
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
 //! - Home: `home-radio` ("Radio" of "For you"). Card of a new listener: `starter-close`, `starter-field`,
 //!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.

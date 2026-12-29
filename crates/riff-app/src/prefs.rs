@@ -105,6 +105,7 @@ pub enum BoolKey {
   Normalize,
   TrayOnClose,
   MediaSession,
+  PrivateListening,
   DiscordRpc,
   DiscordPaused,
   UpdateCheck,
@@ -220,6 +221,9 @@ const fn entry(
     control,
   }
 }
+
+/// What private listening leaves out, said beside its switch.
+pub const PRIVATE_HINT: &str = "What you play stays out of your history, your statistics and your habits, and is not sent to Last.fm or Discord.";
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
@@ -469,6 +473,12 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Integrations,
+    "Private listening",
+    PRIVATE_HINT,
+    Control::Toggle(BoolKey::PrivateListening),
+  ),
+  entry(
+    Category::Integrations,
     "Discord RPC",
     "",
     Control::Toggle(BoolKey::DiscordRpc),
@@ -686,6 +696,10 @@ const KEYWORDS: &[(&str, &str)] = &[
   ),
   ("Show explicit tag [E] on tracks", "tracks · morceaux"),
   ("Blocked artists & tracks", "tracks · morceaux bloqués"),
+  (
+    "Private listening",
+    "incognito privacy history statistics habits · incognito vie privée historique statistiques habitudes",
+  ),
   ("Interface language", "translation · traduction"),
   (
     "Lyrics translation",
@@ -873,6 +887,7 @@ impl App {
       BoolKey::Normalize => self.data.normalize,
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
+      BoolKey::PrivateListening => settings.private_listening,
       BoolKey::DiscordRpc => settings.discord_rpc,
       BoolKey::DiscordPaused => settings.discord_paused,
       BoolKey::UpdateCheck => settings.update_check,
@@ -945,6 +960,7 @@ impl App {
     match key {
       BoolKey::TrayOnClose => settings.tray_on_close = value,
       BoolKey::MediaSession => settings.media_session = value,
+      BoolKey::PrivateListening => return self.set_private(value),
       BoolKey::DiscordRpc => settings.discord_rpc = value,
       BoolKey::DiscordPaused => settings.discord_paused = value,
       BoolKey::UpdateCheck => settings.update_check = value,
@@ -1446,7 +1462,8 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 14] = [
+  const ALL_BOOLS: [BoolKey; 15] = [
+    BoolKey::PrivateListening,
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
@@ -1668,6 +1685,7 @@ mod tests {
     assert_eq!(
       labels(Category::Integrations),
       [
+        "Private listening",
         "Discord RPC",
         "Discord status",
         "Show when paused",
@@ -1735,7 +1753,7 @@ mod tests {
       assert_eq!(Category::parse(former), Category::Appearance, "{former}");
     }
     assert_eq!(Category::ALL.len(), 9);
-    assert_eq!(ENTRIES.len(), 62);
+    assert_eq!(ENTRIES.len(), 63);
   }
 
   #[test]

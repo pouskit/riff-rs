@@ -231,6 +231,8 @@ pub struct NativeSettings {
   /// A YouTube Music account is connected: ratings are sent on click, likes and `Song mixes` read on demand. Off by
   /// default, on only after the risk was accepted.
   pub ytm_account: bool,
+  /// Nothing played is noted nor sent to Last.fm or Discord, until switched off, restarts included.
+  pub private_listening: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
   /// Full-frame ambient background and translucent panels for immersive mode.
@@ -299,6 +301,7 @@ impl Default for NativeSettings {
       release_check: false,
       search_suggestions: None,
       ytm_account: false,
+      private_listening: false,
       reduce_motion: None,
       perf_mode: false,
       wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig::default(),
@@ -422,6 +425,7 @@ impl NativeSettings {
       release_check: defaults.release_check,
       search_suggestions: defaults.search_suggestions,
       ytm_account: defaults.ytm_account,
+      private_listening: defaults.private_listening,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")
         .map(|value| value == "true"),

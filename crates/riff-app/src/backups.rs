@@ -304,6 +304,7 @@ impl App {
       settings.settings_cat.clone_from(&kept.settings_cat);
       settings.adv_open = kept.adv_open;
       settings.ytm_account = kept.ytm_account;
+      settings.private_listening = kept.private_listening;
       settings.proxy_list.clone_from(&kept.proxy_list);
       settings.proxy_enabled = kept.proxy_enabled;
       settings.proxy_active.clone_from(&kept.proxy_active);
@@ -336,6 +337,11 @@ impl App {
     }
     if let Some(log) = restored.log {
       effects.push(self.restore_listen_log(log, restored.archive));
+    }
+    // The statistics it would give back were replaced.
+    if let Some(listen) = &mut self.listen {
+      listen.stat_before = None;
+      listen.month = None;
     }
     // It points into the history that was replaced.
     self.history_added = None;

@@ -18,6 +18,7 @@ use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
 use iced::Point;
 use riff_core::services::shared_list::{MAX_IDS, SharedList};
+use riff_taste::Origin;
 use serde_json::Value;
 
 /// Name of the playlist and of the file when exporting liked tracks.
@@ -321,7 +322,7 @@ impl App {
         {
           seed.extra.insert(RADIO_ID.to_string(), id.clone().into());
         }
-        self.start_track_radio(seed)
+        self.track_radio_from(seed, Origin::Radio)
       }
       ListCommand::Save
       | ListCommand::DownloadAll
