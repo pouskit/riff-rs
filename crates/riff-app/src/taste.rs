@@ -830,6 +830,7 @@ impl App {
       NOW => self.now_answered(answered),
       FOR_YOU => self.for_you_answered(answered),
       NEXT => self.next_answered(answered),
+      SHUFFLE => self.shuffle_answered(answered),
       _ => Vec::new(),
     }
   }
