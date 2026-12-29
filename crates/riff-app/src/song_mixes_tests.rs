@@ -734,9 +734,21 @@ fn an_answer_to_a_dropped_question_changes_nothing() {
   app.update(Message::Ui(UiMessage::HomeRefresh));
   app.drop_pending_mixes();
   assert!(app.for_you_answered(true).is_empty());
-  app.update(Message::Ui(UiMessage::HomeRefresh));
-  app.update(Message::Ui(UiMessage::ClearListening));
-  assert!(!app.ui.home.songs_busy, "the engine forgot the question");
+}
+
+#[test]
+fn a_question_is_still_answered_after_the_listens_are_cleared() {
+  let dir = TempDir::new("for-you-cleared");
+  let (data, log, reserve) = profile();
+  let (mut app, _) = launched(data, log, reserve, &dir);
+  // The task under way answers once the engine it asked is gone.
+  let mut effects = app.update(Message::Ui(UiMessage::HomeRefresh));
+  assert!(app.ui.home.songs_busy);
+  effects.extend(app.update(Message::Ui(UiMessage::ClearListening)));
+  let effects = play_out(&mut app, effects, &dir);
+  let release = send(&mut app, Message::ListenLogReplaced, &dir);
+  assert!(!app.ui.home.songs_busy, "never left waiting");
+  assert!(radios(&effects).is_empty() && radios(&release).is_empty());
 }
 
 #[test]

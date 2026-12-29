@@ -292,6 +292,7 @@ fn the_end_of_the_queue_with_repeat_reloads_the_same_track() {
 fn the_end_of_the_queue_with_autoplay_appends_tracks() {
   let mut app = app();
   app.data.autoplay = true;
+  app.settings.home_wave = false;
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
   loaded(&mut app);
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
@@ -389,6 +390,7 @@ fn autoplay_prepared_in_advance_starts_at_once_at_the_end() {
 fn autoplay_is_prepared_after_five_seconds_on_the_last_track() {
   let mut app = app();
   app.data.autoplay = true;
+  app.settings.home_wave = false;
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
   loaded(&mut app);
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
@@ -2341,6 +2343,8 @@ fn radio_plays_the_row_or_waits_for_it() {
 #[test]
 fn the_radio_is_refilled_and_continues() {
   let mut app = app();
+  // Without the engine, the radio of the song that plays.
+  app.settings.home_wave = false;
   set_row(&mut app, &["w"]);
   let effects = player(&mut app, PlayerMessage::PlayMyWave);
   assert!(effects.iter().any(|effect| matches!(
@@ -2370,34 +2374,6 @@ fn the_radio_refill_adds_neither_blocked_nor_liked_tracks() {
   let reply = json!({ "tracks": tracks(&["a", "x", "y", "new"]) });
   radio_reply(&mut app, reply);
   assert_eq!(ids(&app.player.queue), ["w", "new"]);
-}
-
-/// Without liked tracks, the engine can neither exclude them nor recognize the artists already known.
-#[test]
-fn the_radio_refill_tells_the_core_which_tracks_are_liked() {
-  let mut app = app();
-  set_row(&mut app, &["w"]);
-  let effects = player(&mut app, PlayerMessage::PlayMyWave);
-  let body: Value = effects
-    .iter()
-    .find_map(|effect| match effect {
-      Effect::CoreJson {
-        tag: ReplyTag::RadioRefill(_),
-        body: Some(body),
-        ..
-      } => serde_json::from_str(body).ok(),
-      _ => None,
-    })
-    .expect("reload request");
-  let liked: Vec<&str> = body["favorites"]
-    .as_array()
-    .expect("favorites")
-    .iter()
-    .filter_map(|track| track["id"].as_str())
-    .collect();
-  assert_eq!(liked, ["a", "b", "c"]);
-  assert_eq!(body["limit"], 12);
-  assert!(body["clientProfile"]["topArtists"].is_array());
 }
 
 #[test]
@@ -6064,18 +6040,19 @@ fn playing_a_list_ends_the_track_radio() {
 }
 
 #[test]
-fn for_you_keeps_the_vibe_route_and_no_seed() {
+fn for_you_asks_the_engine_and_keeps_no_seed() {
   let mut app = app();
   set_row(&mut app, &["w"]);
   let effects = player(&mut app, PlayerMessage::PlayMyWave);
   assert!(app.player.radio && app.player.radio_seed.is_none());
-  assert_eq!(radio_request(&effects).expect("refill").0, "/api/vibe");
+  assert!(radio_request(&effects).is_none() && app.ui.radio_loading);
 }
 
 #[test]
 fn autoplay_at_the_end_of_a_list_uses_the_last_track_as_seed_not_the_profile() {
   let mut app = app();
   app.data.autoplay = true;
+  app.settings.home_wave = false;
   ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
   loaded(&mut app);
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
@@ -6143,9 +6120,10 @@ fn the_queue_keys_stay_in_the_avoid_list_with_two_hundred_wave_skips() {
   assert_eq!(ids[0], "SXoQHp2cQQc");
   radio_reply(&mut app, json!({ "tracks": [] }));
   set_row(&mut app, &["w"]);
+  app.settings.home_wave = false;
   let effects = player(&mut app, PlayerMessage::PlayMyWave);
-  let (path, body) = radio_request(&effects).expect("vibe request");
-  assert_eq!(path, "/api/vibe");
+  let (path, body) = radio_request(&effects).expect("radio of the song");
+  assert_eq!(path, "/api/radio");
   assert_eq!(body["avoid"]["keys"][0], "artiste w::track w");
   assert_eq!(body["avoid"]["keys"].as_array().expect("keys").len(), 120);
 }
@@ -6330,8 +6308,11 @@ fn radio_plays_the_row_and_asks_for_more_before_its_end() {
   assert!(app.player.radio && app.player.my_wave && app.player.radio_seed.is_none());
   assert_eq!(ids(&app.player.queue), names);
   assert_eq!(toast_of(&effects), Some("Playing For you"));
-  assert!(!asks(&effects, "/api/vibe"));
-  let asked = (1..names.len()).find(|_| asks(&app.go_next(false, None), "/api/vibe"));
+  assert!(!app.ui.radio_loading);
+  let asked = (1..names.len()).find(|_| {
+    app.go_next(false, None);
+    app.ui.radio_loading
+  });
   assert!(asked.is_some_and(|at| at < names.len() - 1), "{asked:?}");
 }
 
@@ -6714,18 +6695,6 @@ fn recommendations_off_ask_nothing_until_they_are_turned_on() {
   assert!(!asks(&effects, "/api/ytm/charts"));
   assert!(asks(&show("sp-trend-sec"), "/api/ytm/charts"));
   assert!(songs_asked(&app).is_some());
-}
-
-#[test]
-fn the_discovery_mode_stops_with_its_button() {
-  let mut app = song_library();
-  app.data.discovery = true;
-  let sends = |app: &mut App| app.vibe_body().to_string().contains("discovery");
-  assert!(sends(&mut app));
-  app.settings.home_hidden = vec!["sp-made-sec".to_string()];
-  assert!(!sends(&mut app));
-  app.settings.home_hidden.clear();
-  assert!(sends(&mut app), "back with the section");
 }
 
 fn failed(app: &mut App, crossfade: Option<u32>, error: ResolveError) -> Vec<Effect> {

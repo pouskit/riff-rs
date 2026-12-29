@@ -33,7 +33,7 @@ use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
-use riff_app::listen_log::{ListenLog, Read};
+use riff_app::listen_log::{ListenLog, Read, SongInfo};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::listen_stats::Stat;
 use riff_app::lyrics::tvk::TvkMessage;
@@ -61,6 +61,7 @@ use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use riff_audio::Event as AudioEvent;
 use riff_core::net::system_proxy::Notice;
+use riff_taste::{Device, DeviceId, DeviceKind, End, Listen, Moment, Origin, SongId, Source};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -1413,6 +1414,123 @@ fn side_column() {
   d.advance(SETTLE);
   assert!(d.app.player.up_next().is_empty());
   d.snap("nothing-queued-french");
+}
+
+/// Plays the tasks of the engine the steps left, its files in the folder of the scenario.
+fn run_engine(d: &mut Driver) {
+  let dir = d.dir().join("data");
+  loop {
+    let jobs: Vec<_> = d
+      .take_effects()
+      .into_iter()
+      .filter_map(|effect| match effect {
+        Effect::Taste(job) => Some(*job),
+        _ => None,
+      })
+      .collect();
+    if jobs.is_empty() {
+      return;
+    }
+    for mut job in jobs {
+      for order in &mut job.orders {
+        if let Order::Rebuild(input) = order {
+          input.dir.clone_from(&dir);
+        }
+      }
+      d.send(Message::Taste(Box::new(job.run())));
+    }
+  }
+}
+
+/// Sixty titles heard over the last three weeks, none of them in the queue.
+fn heard_log() -> ListenLog {
+  let now = riff_core::util::now_millis() as i64;
+  let mut log = ListenLog::new(7);
+  log.extend((0..180).map(|n| {
+    let song = n % 60;
+    let listen = Listen {
+      song: SongId::new(&format!("ytmusic:heard{song:06}")),
+      device: Device {
+        id: DeviceId(0),
+        kind: DeviceKind::Computer,
+      },
+      source: Source::Riff,
+      start: Moment {
+        ms: now - (20 - n as i64 / 60 * 6) * 86_400_000 + n as i64 * 300_000,
+        offset_minutes: 60,
+      },
+      estimated: false,
+      lasted: Some(200),
+      heard: Some(200),
+      idle_start: Some(0),
+      idle_end: Some(0),
+      muted: false,
+      end: Some(End::Ended),
+      origin: Origin::List,
+      picked: true,
+      kept: false,
+    };
+    let info = SongInfo {
+      title: format!("Chosen here {song}"),
+      artist: format!("Neighbour band {song}"),
+      seconds: Some(200),
+    };
+    (listen, info)
+  }));
+  log
+}
+
+/// The current title has sounded for a few seconds.
+fn sounds(d: &mut Driver) {
+  d.send(Message::Audio(AudioEvent::Loaded {
+    duration: Some(Duration::from_secs(200)),
+    sample_rate: 48_000,
+  }));
+  d.send(Message::Audio(AudioEvent::Position(Duration::from_secs(3))));
+  run_engine(d);
+}
+
+/// The end of a list, "Next up" filled by the engine, then three of its titles skipped.
+#[test]
+#[ignore]
+fn what_follows() {
+  for (size, name) in [(SIZE, "1920"), (Size::new(1280.0, 720.0), "1280")] {
+    let mut d = Driver::new(&format!("what_follows-{name}"), drive_app());
+    d.app.data.autoplay = true;
+    d.send(Message::ListenLogRead(Box::new(Read {
+      log: heard_log(),
+      dirty: false,
+    })));
+    let reserve = Reserve::load(&d.dir().join("data").join("neighbours.json"), 0);
+    d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+    run_engine(&mut d);
+    d.resize(size);
+    let last = d.app.player.queue.len() - 1;
+    d.send(Message::Ui(UiMessage::RowActivated(ListId::Queue, last)));
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert!(next_up(&d).is_empty(), "{name}: the last of the list");
+    d.snap("end-of-the-list");
+    sounds(&mut d);
+    d.click_id("bar-next");
+    run_engine(&mut d);
+    d.advance(SETTLE);
+    let filled = next_up(&d);
+    assert_eq!(filled.len(), 23, "{name}: {filled:?}");
+    assert!(filled.iter().all(|title| title.starts_with("Chosen here")));
+    d.snap("filled");
+
+    for _ in 0..3 {
+      sounds(&mut d);
+      d.click_id("bar-next");
+      run_engine(&mut d);
+    }
+    d.advance(SETTLE);
+    let other = next_up(&d);
+    assert!(!other.is_empty(), "{name}");
+    assert!(d.app.player.radio && d.app.player.radio_seed.is_none());
+    d.snap("after-three-skips");
+  }
 }
 
 #[test]

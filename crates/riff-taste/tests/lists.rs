@@ -2,7 +2,7 @@
 
 mod support;
 
-use riff_taste::{End, Listen, Now, Origin, Owned, Page, Pick, Signal, Usage, Video, Why};
+use riff_taste::{End, Listen, Now, Origin, Owned, Page, Pick, Signal, Usage, Video, Why, WorldId};
 use std::collections::BTreeSet;
 use support::{World, at, home, id, listen, song};
 
@@ -357,4 +357,12 @@ fn the_share_of_new_songs_follows_what_the_listener_takes() {
     loyal.play("a", at(1 + n / 10, 8.0 + (n % 10) as f64));
   }
   assert!((share(&loyal) - 0.1).abs() < 1e-9);
+}
+
+#[test]
+fn the_world_of_a_song_is_the_one_of_its_pick() {
+  let engine = heard(120).engine(at(0, 12.0));
+  let list = engine.known(&home(at(0, 12.0)), 24);
+  assert!(list.iter().all(|p| engine.world_of(&p.song) == p.world));
+  assert_eq!(engine.world_of(&id("never met")), WorldId(0));
 }

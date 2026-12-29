@@ -28,6 +28,7 @@ use crate::user_data::{
   AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum,
   SongMixes, SortMode, Track, UserData, is_youtube_id,
 };
+use crate::what_follows::{Goal, rank_page};
 use crate::widgets::list_focus::RowKey;
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::toast::ToastKind;
@@ -341,6 +342,7 @@ impl App {
     shuffle: bool,
   ) {
     let platform = self.platform();
+    self.ui.next.forget_skips();
     self.set_player_shuffle(shuffle);
     self.player.play_list(track, list, start, &platform);
     self.player.scope = scope;
@@ -439,7 +441,7 @@ impl App {
     let chart = list == ListId::Trending && self.screen == Screen::Explore;
     if starts_radio(list) && !chart {
       return if list == ListId::SongMixes {
-        self.track_radio_from(track, Origin::ForYou)
+        self.clicked_radio(track, Origin::ForYou)
       } else {
         self.start_track_radio(track)
       };
@@ -497,17 +499,32 @@ impl App {
     self.start_current(None)
   }
 
-  /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
+  /// A track clicked alone: it plays, then its radio.
   pub(crate) fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
-    self.track_radio_from(track, Origin::Chosen)
+    self.clicked_radio(track, Origin::Chosen)
   }
 
-  /// [`App::start_track_radio`] of a track asked from `origin`; from `Radio`, nobody named the track.
+  /// [`App::start_track_radio`] of a track clicked in the row `origin`. YouTube is told nothing of a local file nor of
+  /// a SoundCloud track: the engine chooses what follows them, unless "Start radio" asks for more.
+  fn clicked_radio(&mut self, track: Track, origin: Origin) -> Vec<Effect> {
+    let platform = track.platform.as_deref().filter(|name| !name.is_empty());
+    let platform = platform.unwrap_or(&self.data.platform);
+    let seeded = !track.is_local() && platform != "soundcloud";
+    self.play_radio(track, origin, seeded)
+  }
+
+  /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself. From
+  /// `Radio`, nobody named the track.
   pub(crate) fn track_radio_from(&mut self, track: Track, origin: Origin) -> Vec<Effect> {
+    self.play_radio(track, origin, true)
+  }
+
+  /// `seeded`: what follows comes from the radio of the track, else from the engine.
+  fn play_radio(&mut self, track: Track, origin: Origin, seeded: bool) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;
     }
-    let toast = self.radio_toast(&track);
+    let toast = seeded.then(|| self.radio_toast(&track));
     // The radio list of an artist stays with the seed, out of the queue.
     let mut queued = track.clone();
     queued.extra.remove(RADIO_ID);
@@ -519,15 +536,19 @@ impl App {
     } else {
       Asked::picked(origin)
     });
-    self.player.radio_origin = Origin::Radio;
+    self.player.radio_origin = if seeded {
+      Origin::Radio
+    } else {
+      Origin::Autoplay
+    };
     self.player.radio = true;
     self.player.my_wave = false;
-    self.player.radio_seed = Some(track);
+    self.player.radio_seed = seeded.then_some(track);
     self.player.radio_continuation = None;
     self.player.radio_gen = self.player.radio_gen.wrapping_add(1);
     self.ui.radio_loading = false;
     let mut effects = self.start_current(None);
-    effects.push(toast);
+    effects.extend(toast);
     effects
   }
 
@@ -639,6 +660,9 @@ impl App {
     self.ui.autoplay_loading = false;
     self.ui.autoplay_waiting = false;
     self.ui.radio_waiting = false;
+    if self.player.asked.picked {
+      self.ui.next.forget_skips();
+    }
     // A blocked track played in another's jam does not enter the history, nor a private one.
     if self.private() {
       self.history_added = None;
@@ -1030,12 +1054,6 @@ impl App {
     effects.extend(self.neighbours_clear());
     effects.push(self.taste_clear());
     effects.extend(self.lastfm_history_reset());
-    // The engine forgot the question of "For you" too: nothing will answer it.
-    let asked = self.ui.home.songs_asked.take();
-    if asked.is_some_and(|asked| asked.token == self.ui.home.songs_token) {
-      self.ui.home.songs_busy = false;
-      self.ui.home.radio_wanted = false;
-    }
     effects
   }
 
@@ -1221,6 +1239,7 @@ impl App {
     self
       .told
       .push(Told::Counted(track.id.clone().unwrap_or_default()));
+    self.ui.next.forget_skips();
     let mut effects = self.neighbours_counted(track);
     effects.extend(self.lastfm_daily());
     effects
@@ -1278,6 +1297,7 @@ impl App {
     let platform = self.platform();
     self.note_stat_before(&track, &platform);
     self.stats.record_skip(&track, &platform, self.clock.ms());
+    self.riff_skipped(&track);
     Some(self.stats_write())
   }
 
@@ -1329,32 +1349,30 @@ impl App {
       NextStep::Autoplay => {
         self.ui.autoplay_waiting = true;
         if let Some(found) = self.ui.autoplay_found.take() {
-          return self.autoplay_ready(found);
+          return self.autoplay_take(found);
         }
         self.prepare_autoplay()
       }
     }
   }
 
-  /// Autoplay at the end of a list: the radio of the last track, never the global profile.
+  /// Autoplay at the end of a list: the engine first, on this computer.
   fn prepare_autoplay(&mut self) -> Vec<Effect> {
     if self.ui.autoplay_loading {
       return Vec::new();
     }
-    let Some(seed) = self.player.current.clone() else {
+    if self.player.current.is_none() {
       return Vec::new();
-    };
+    }
     self.ui.autoplay_loading = true;
-    let avoid = self.data.wave_avoid(self.clock.ms());
-    let body = self.radio_body(&seed, None, &avoid);
-    vec![Effect::PrepareAutoplay {
-      seed: Box::new(seed),
-      body,
-    }]
+    if self.ask_next(Goal::ListEnd(self.player.track_gen)) {
+      return Vec::new();
+    }
+    self.list_end_rescue(Vec::new())
   }
 
-  /// `buildAutoplayCandidates`: autoplay never proposes the queue, the recent history, a blocked track, a liked
-  /// track or another version of it (radio edit, live).
+  /// `buildAutoplayCandidates`: the radio that ends a list never proposes the queue, the recent history, a
+  /// blocked track, a liked track or another version of it (radio edit, live).
   fn usable_autoplay(&self, found: Vec<Track>) -> Vec<Track> {
     let platform = &self.data.platform;
     let key_of = |track: &Track| {
@@ -1411,11 +1429,26 @@ impl App {
       // Prepared for a track that no longer plays: the flags belong to the request of the current one.
       return Vec::new();
     }
-    self.ui.autoplay_loading = false;
-    let found = AutoplayFound {
-      tracks: self.usable_autoplay(found.tracks),
-      ..found
+    let tracks = self.usable_autoplay(found.tracks);
+    let spare = self.ui.next.take_spare();
+    // The radio of the last song found nothing: the few songs of the engine.
+    let found = if tracks.is_empty() && found.seed.is_some() && !spare.is_empty() {
+      AutoplayFound::from(spare)
+    } else {
+      AutoplayFound { tracks, ..found }
     };
+    self.autoplay_take(found)
+  }
+
+  /// What follows the list: kept until its end, played if the end waits for it. A radio has a `seed`, the engine
+  /// none.
+  pub(crate) fn autoplay_take(&mut self, mut found: AutoplayFound) -> Vec<Effect> {
+    if self.jam.is_some() {
+      return Vec::new();
+    }
+    self.ui.autoplay_loading = false;
+    // Blocked since it was found.
+    found.tracks.retain(|track| !self.data.is_blocked(track));
     if !self.ui.autoplay_waiting {
       self.ui.autoplay_found = Some(found);
       return Vec::new();
@@ -1438,11 +1471,11 @@ impl App {
     // A request of an older radio may still be in flight: its reply is dropped and does not clear the flag.
     self.ui.radio_loading = false;
     let mut effects = Vec::new();
-    if let Some(seed) = found.seed {
-      effects.push(self.radio_toast(&seed));
-      self.player.radio_seed = Some(seed);
-      self.player.radio_continuation = found.continuation;
+    if let Some(seed) = &found.seed {
+      effects.push(self.radio_toast(seed));
     }
+    self.player.radio_continuation = found.seed.as_ref().and(found.continuation);
+    self.player.radio_seed = found.seed;
     effects.extend(self.apply_next(step, None));
     effects
   }
@@ -1499,7 +1532,12 @@ impl App {
   }
 
   /// Body of `/api/radio`: the seed itself (never the profile), the page to continue and what to avoid.
-  fn radio_body(&self, seed: &Track, continuation: Option<&str>, avoid: &Value) -> Value {
+  pub(crate) fn radio_body(
+    &self,
+    seed: &Track,
+    continuation: Option<&str>,
+    avoid: &Value,
+  ) -> Value {
     let mut body = json!({
       "artist": seed.artist.as_deref().unwrap_or(""),
       "title": seed.title.as_deref().unwrap_or(""),
@@ -1530,12 +1568,11 @@ impl App {
       let body = self.radio_body(seed, self.player.radio_continuation.as_deref(), &avoid);
       return vec![post_json(tag, "/api/radio", &body)];
     }
-    // Same body as the home: without liked tracks or profile, the engine suggests the liked tracks and their artists again.
-    let mut body = self.vibe_body();
-    let avoid = body["avoid"].take();
-    body["platform"] = json!(self.data.platform);
-    body["avoid"] = self.radio_avoid(&avoid);
-    vec![post_json(tag, "/api/vibe", &body)]
+    // "For you" asks nothing of the network: the engine picks on this computer.
+    if self.ask_next(Goal::Refill(self.player.radio_gen)) {
+      return Vec::new();
+    }
+    self.refill(Vec::new())
   }
 
   /// `generation`: the radio the request was sent for.
@@ -1618,31 +1655,15 @@ impl App {
           && keys.insert(key_of(track))
       })
       .collect();
+    // The page of a song radio is sorted here, by what was heard.
+    let fresh = if self.player.radio_seed.is_some() && self.settings.home_wave {
+      rank_page(fresh, &self.journal.log, self.clock.ms())
+    } else {
+      fresh
+    };
     let added = !fresh.is_empty();
     self.player.append_page(fresh);
-    if !self.ui.radio_waiting {
-      return Vec::new();
-    }
-    self.ui.radio_waiting = false;
-    let data = &self.data;
-    let in_jam = self.jam.is_some();
-    let mut effects = Vec::new();
-    let step = if added {
-      self
-        .player
-        .play_after_refill(&|track| !in_jam && data.is_blocked(track))
-    } else if self.player.radio_seed.is_some() {
-      // Nothing to add to the radio of a track: it ends with the queue instead of looping on it.
-      effects.push(toast_effect("Radio unavailable"));
-      self.player.stop_radio();
-      NextStep::Nothing
-    } else {
-      self
-        .player
-        .advance(&|track| !in_jam && data.is_blocked(track))
-    };
-    effects.extend(self.apply_next(step, None));
-    effects
+    self.radio_go_on(added)
   }
 
   /// End of the track cut: loop back in repeat mode, otherwise move to the next one.
@@ -2377,18 +2398,6 @@ impl App {
     self.save_settings()
   }
 
-  /// The body of `/api/vibe` for the endless "For you". The discovery mode counts only while its button, in "For
-  /// you", is shown.
-  fn vibe_body(&self) -> Value {
-    let mut body = self.data.vibe_payload(12, false, self.clock.ms());
-    if !self.home_section_shown(FOR_YOU)
-      && let Some(fields) = body.as_object_mut()
-    {
-      fields.remove("discovery");
-    }
-    body
-  }
-
   /// Release notifications are on and there is someone to check.
   pub(crate) fn release_check_wanted(&self) -> bool {
     self.settings.release_check && !self.data.favorite_artists.is_empty()
@@ -3010,7 +3019,7 @@ impl App {
       }),
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
       TrackCommand::PlayNext if self.jam.is_some() => self.jam_add(vec![track], true),
-      TrackCommand::StartRadio => self.start_track_radio(track),
+      TrackCommand::StartRadio => self.track_radio_from(track, Origin::Chosen),
       TrackCommand::PlayNext => self.queue_by_hand(vec![track], true),
       TrackCommand::AddToQueue => self.queue_by_hand(vec![track], false),
       TrackCommand::PinToSidebar => {
