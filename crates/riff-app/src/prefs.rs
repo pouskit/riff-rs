@@ -997,14 +997,13 @@ impl App {
       }
       BoolKey::Discovery => {
         self.data.discovery = value;
-        let mut effects = vec![self.data_changed()];
+        let effects = vec![self.data_changed()];
         if self.home_section_shown(FOR_YOU) {
           // A request made in the other mode would bring the wrong row.
           self.ui.home.songs_busy = false;
           self.ui.home.songs_token += 1;
-          let row = self.generate_song_mixes(true);
-          self.ui.home.radio_wanted &= !row.is_empty();
-          effects.extend(row);
+          self.generate_song_mixes(true);
+          self.ui.home.radio_wanted &= self.ui.home.songs_busy;
         }
         return effects;
       }
@@ -2360,9 +2359,8 @@ mod tests {
         ..crate::user_data::Track::default()
       }];
       app.settings.home_wave = on;
-      send(&mut app, SettingsMessage::SetBool(BoolKey::Discovery, true))
-        .iter()
-        .any(|effect| matches!(effect, Effect::GenerateSongMixes(_)))
+      send(&mut app, SettingsMessage::SetBool(BoolKey::Discovery, true));
+      app.ui.home.songs_busy
     };
     assert!(asks(true));
     assert!(!asks(false));

@@ -2173,6 +2173,10 @@ fn late_radio_and_autoplay_replies_do_not_extend_the_jam_queue() {
     &mut app,
     PlayerMessage::AutoplayReady(vec![track("z")].into()),
   );
+  // Neither does the engine.
+  let goal = crate::what_follows::Goal::ListEnd(app.player.track_gen);
+  assert!(app.ask_next(goal));
+  assert!(app.next_answered(true).is_empty());
   assert_eq!(queue_ids(&app).len(), before);
   assert!(!app.ui.radio_waiting && !app.ui.autoplay_waiting);
   assert!(app.ui.autoplay_found.is_none());

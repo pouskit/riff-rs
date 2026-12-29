@@ -1198,6 +1198,34 @@ impl PlayerState {
     }
   }
 
+  /// Takes out what follows the current track, was not added by hand and comes from where `from` says.
+  pub fn take_upcoming(&mut self, from: impl Fn(Origin) -> bool) -> Vec<(Track, Asked)> {
+    self.repair();
+    let upcoming = self.after_current()..self.queue.len();
+    let places: Vec<usize> = upcoming
+      .filter(|&at| {
+        let place = self.places.get(at);
+        place.is_some_and(|place| !place.manual && from(place.asked.origin))
+      })
+      .collect();
+    let taken = places
+      .iter()
+      .filter_map(|&at| Some((self.queue.get(at)?.clone(), self.places.get(at)?.asked)))
+      .collect();
+    self.remove_from_queue(&places);
+    taken
+  }
+
+  /// What [`PlayerState::take_upcoming`] took goes back to the end of the queue.
+  pub fn put_back(&mut self, taken: Vec<(Track, Asked)>) {
+    let start = self.queue.len();
+    let (tracks, asked): (Vec<Track>, Vec<Asked>) = taken.into_iter().unzip();
+    self.append(tracks);
+    for (place, asked) in self.places.iter_mut().skip(start).zip(asked) {
+      place.asked = asked;
+    }
+  }
+
   /// `Clear queue`.
   pub fn clear_queue(&mut self) -> SavedQueue {
     self.repair();

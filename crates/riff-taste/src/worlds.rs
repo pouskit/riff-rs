@@ -13,7 +13,7 @@ use crate::score::At;
 use crate::state::State;
 use std::collections::BTreeMap;
 
-const SUNDRY: WorldId = WorldId(0);
+pub(crate) const SUNDRY: WorldId = WorldId(0);
 /// Sum of shared neighbours under which two songs are not linked.
 const SHARED: f64 = 0.6;
 const HUB: f64 = 0.5;

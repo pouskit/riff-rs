@@ -6,7 +6,7 @@ use crate::list::{self, Caps, Gate, Ranked, Rng, Taken};
 use crate::same::{Info, Table};
 use crate::score::At;
 use crate::state::State;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Rank a neighbour is damped by, and the rank a file of the library counts as.
 const DAMPING: f64 = 8.0;
@@ -76,6 +76,13 @@ fn found(table: &Table, view: &State, at: &At, gate: &Gate) -> Vec<Found> {
       *both.entry((group.artist, folder)).or_insert(0.0) += weight;
     }
   }
+  // A like makes an artist known, heard or not.
+  let liked: BTreeSet<u32> = table
+    .groups
+    .iter()
+    .filter(|g| g.liked.is_some() && g.artist != NONE)
+    .map(|g| g.artist)
+    .collect();
   let mut out = Vec::new();
   for (group, ((card, of), &(_, source))) in view
     .cards
@@ -117,7 +124,7 @@ fn found(table: &Table, view: &State, at: &At, gate: &Gate) -> Vec<Found> {
         artist: of.artist,
       },
       source,
-      new_artist: artist.is_none_or(|a| !a.heard),
+      new_artist: !liked.contains(&of.artist) && artist.is_none_or(|a| !a.heard),
     });
   }
   out
@@ -137,8 +144,8 @@ pub(crate) fn picks(table: &Table, caps: &Caps, at: &At, now: &Now) -> Vec<Pick>
       old.push(one.ranked);
     }
   }
-  let mut new = list::draw(table, new, places, now.usage, &mut rng);
-  let mut old = list::draw(table, old, places, now.usage, &mut rng);
+  let mut new = list::draw(table, new, places, now, false, &mut rng);
+  let mut old = list::draw(table, old, places, now, false, &mut rng);
 
   let mut out: Vec<Ranked> = Vec::new();
   let mut taken = Taken::default();

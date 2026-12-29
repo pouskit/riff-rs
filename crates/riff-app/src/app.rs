@@ -127,6 +127,8 @@ pub enum Message {
   ListenLogRead(Box<listen_log::Read>),
   /// Both files of the log were cleared or restored.
   ListenLogReplaced,
+  /// The archive followed a sign-out; `true`: it or the log held something of that account.
+  ListensForgotten(bool),
   /// What a task of the recommendation engine brings back.
   Taste(Box<taste::Done>),
   /// Listens now in the archive of the log.
@@ -452,6 +454,7 @@ pub enum Effect {
   ReplaceListenLog(Box<listen_log::ReplaceJob>),
   /// The listens of a history file enter the log, off the UI thread.
   ImportListens(listen_log::ImportFrom, Box<listen_log::ImportJob>),
+  ForgetListens(Box<listen_log::ForgetJob>),
   /// Closing write of the log.
   CloseListenLog(Box<listen_log::CloseJob>),
   /// Asks YouTube Music what it lists around this video, for the title of this id.
@@ -1105,6 +1108,10 @@ impl App {
       Message::ListenLogRead(read) => self.listen_log_read(*read),
       Message::ListenLogReplaced => {
         self.taste_release();
+        Vec::new()
+      }
+      Message::ListensForgotten(gone) => {
+        self.listens_forgotten(gone);
         Vec::new()
       }
       Message::Taste(done) => self.taste_done(*done),
@@ -5339,6 +5346,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(|moved| Message::ListenLogRolled(moved.unwrap_or_default())),
     Effect::ReplaceListenLog(job) => Task::future(tokio::task::spawn_blocking(move || job.run()))
       .map(|_| Message::ListenLogReplaced),
+    Effect::ForgetListens(job) => {
+      let had = job.had;
+      Task::future(tokio::task::spawn_blocking(move || job.run()))
+        .map(move |gone| Message::ListensForgotten(had || gone.unwrap_or(false)))
+    }
     Effect::ImportListens(from, job) => {
       Task::future(tokio::task::spawn_blocking(move || job.run())).map(move |done| {
         let done = done.unwrap_or(Err(listen_log::ImportFailure::Unwritable));

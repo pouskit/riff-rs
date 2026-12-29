@@ -48,6 +48,10 @@ const MAX_HISTORY_SEEDS: usize = 100;
 const MAX_STAT_SEEDS: u64 = 50;
 /// The account data dates a listen to the minute: its start can fall just outside the period it belongs to.
 const MINUTE_MS: i64 = 60_000;
+/// A scrobble of Riff comes back dated as the listen it tells, to a few seconds.
+const RIFF_ECHO_MS: i64 = 5_000;
+/// The files and YouTube date a listen less closely than Last.fm does.
+const NAMED_ECHO_MS: i64 = 600_000;
 
 const ESTIMATED: u8 = 1;
 const MUTED: u8 = 2;
@@ -539,16 +543,17 @@ impl ListenLog {
   /// listens: the larger one stays. Apart, they add up.
   fn merge_totals(&mut self, fresh: Vec<Total>) {
     let mut places = self.total_places();
-    // A Spotify title has another id once the library holds it, or holds it no more: found again by its name.
+    // A title told by name has another id once the library holds it, or holds it no more: found again by its name.
+    let by_name = |source| matches!(source, Source::Spotify | Source::Lastfm);
     let brought: HashSet<&SongId> = fresh.iter().map(|total| &total.song).collect();
-    let mut moved: HashMap<String, usize> = self
+    let mut moved: HashMap<(Source, String), usize> = self
       .totals
       .iter()
       .enumerate()
-      .filter(|(_, total)| total.source == Source::Spotify && !brought.contains(&total.song))
+      .filter(|(_, total)| by_name(total.source) && !brought.contains(&total.song))
       .filter_map(|(at, total)| {
         let info = self.songs.get(&total.song)?;
-        Some((name_key(&info.artist, &info.title), at))
+        Some(((total.source, name_key(&info.artist, &info.title)), at))
       })
       .collect();
     for new in fresh {
@@ -557,8 +562,8 @@ impl ListenLog {
         .copied()
         .or_else(|| {
           let info = self.songs.get(&new.song)?;
-          (new.source == Source::Spotify)
-            .then(|| moved.remove(&name_key(&info.artist, &info.title)))
+          by_name(new.source)
+            .then(|| moved.remove(&(new.source, name_key(&info.artist, &info.title))))
             .flatten()
         });
       let Some(at) = at else {
@@ -602,7 +607,7 @@ impl ListenLog {
     memory: &Self,
     source: Source,
     now: Moment,
-  ) -> (Vec<(Listen, SongInfo)>, Replaced, usize) {
+  ) -> (Vec<(Listen, SongInfo)>, Replaced, usize, bool) {
     let first_archived = month(now) - (ARCHIVE_MONTHS - 1);
     let first_recent = month(now) - 1;
     // What aged here since the last write is folded first, to be compared as totals.
@@ -629,9 +634,32 @@ impl ListenLog {
       .filter(|(listen, _)| !covered(listen) && seen.insert((listen.start.ms, listen.song.clone())))
       .collect();
     rows.sort_by_key(|(listen, _)| listen.start.ms);
+    let echoes = Echoes::around(source, &[self, memory], &rows);
+    let mut added = false;
+    if source == Source::Lastfm {
+      let mut names = HashMap::new();
+      let mut held = HashSet::new();
+      for log in [&*self, memory] {
+        for listen in log.listens.iter().filter(|listen| listen.source == source) {
+          let name = name_of(&mut names, &log.songs, &listen.song).to_string();
+          held.insert((listen.start.ms, name));
+        }
+      }
+      rows.retain(|(listen, info)| {
+        let name = names
+          .entry(listen.song.clone())
+          .or_insert_with(|| name_key(&info.artist, &info.title));
+        if echoes.hold(listen.start.ms, name) {
+          return false;
+        }
+        added |= !held.contains(&(listen.start.ms, name.clone()));
+        true
+      });
+    }
     let count = rows.len();
 
-    let replaced = Replaced::new(source, &rows, full);
+    let mut replaced = Replaced::new(source, &rows, full);
+    replaced.echoes = echoes;
     replaced.apply(self);
 
     // The names already held stay: the next import tells a song by them.
@@ -671,7 +699,15 @@ impl ListenLog {
       .listens
       .extend(rows.into_iter().map(|(listen, _)| listen));
     self.order();
-    (recent, replaced, count)
+    (recent, replaced, count, added)
+  }
+
+  /// Out with every listen and total of `source`; `true` if there was one.
+  pub fn forget(&mut self, source: Source) -> bool {
+    let held = (self.listens.len(), self.totals.len());
+    self.listens.retain(|listen| listen.source != source);
+    self.totals.retain(|total| total.source != source);
+    held != (self.listens.len(), self.totals.len())
   }
 
   /// A clock that was ahead: more than a day from now, the date is a guess, that of the last sure listen.
@@ -1226,6 +1262,99 @@ fn room_cut<'a>(listens: impl Iterator<Item = &'a Listen>) -> i64 {
   }
 }
 
+/// A guess an older version made of a listen of this computer.
+fn reprise(listen: &Listen) -> bool {
+  listen.source == Source::Riff
+    && listen.origin == Origin::Import
+    && listen.device.kind == DeviceKind::Unknown
+}
+
+fn name_of<'a>(
+  names: &'a mut HashMap<SongId, String>,
+  songs: &HashMap<SongId, SongInfo>,
+  id: &SongId,
+) -> &'a str {
+  names.entry(id.clone()).or_insert_with(|| {
+    songs
+      .get(id)
+      .map(|info| name_key(&info.artist, &info.title))
+      .unwrap_or_default()
+  })
+}
+
+/// Whether one of the sorted `starts` is `span` from `ms` at most.
+fn near(starts: &[i64], ms: i64, span: i64) -> bool {
+  let at = starts.partition_point(|&start| start < ms.saturating_sub(span));
+  starts
+    .get(at)
+    .is_some_and(|&start| start <= ms.saturating_add(span))
+}
+
+/// The dated listens told by something else than Last.fm: a scrobble close to one of them is that listen.
+#[derive(Debug, Clone, Default)]
+struct Echoes {
+  riff: Vec<i64>,
+  /// Of the files and of YouTube, by name.
+  named: HashMap<String, Vec<i64>>,
+}
+
+impl Echoes {
+  /// Those of `logs` and of the `rows` of an import of `source`. Nothing to compare without a scrobble.
+  fn around(source: Source, logs: &[&ListenLog], rows: &[(Listen, SongInfo)]) -> Self {
+    let mut echoes = Self::default();
+    let scrobbled = source == Source::Lastfm
+      || logs
+        .iter()
+        .flat_map(|log| &log.listens)
+        .any(|listen| listen.source == Source::Lastfm);
+    if !scrobbled {
+      return echoes;
+    }
+    let mut names = HashMap::new();
+    for log in logs {
+      for listen in &log.listens {
+        echoes.add(listen, || {
+          name_of(&mut names, &log.songs, &listen.song).to_string()
+        });
+      }
+    }
+    for (listen, info) in rows {
+      echoes.add(listen, || {
+        let name = names.entry(listen.song.clone());
+        name
+          .or_insert_with(|| name_key(&info.artist, &info.title))
+          .clone()
+      });
+    }
+    echoes.riff.sort_unstable();
+    for starts in echoes.named.values_mut() {
+      starts.sort_unstable();
+    }
+    echoes
+  }
+
+  fn add(&mut self, listen: &Listen, name: impl FnOnce() -> String) {
+    if listen.estimated || reprise(listen) {
+      return;
+    }
+    match listen.source {
+      Source::Lastfm => {}
+      Source::Riff => self.riff.push(listen.start.ms),
+      Source::Spotify | Source::Takeout | Source::Youtube => {
+        self.named.entry(name()).or_default().push(listen.start.ms);
+      }
+    }
+  }
+
+  fn hold(&self, ms: i64, name: &str) -> bool {
+    near(&self.riff, ms, RIFF_ECHO_MS)
+      || self
+        .named
+        .get(name)
+        .is_some_and(|starts| near(starts, ms, NAMED_ECHO_MS))
+  }
+}
+
 /// The rows an import takes the place of.
 #[derive(Debug, Clone)]
 pub struct Replaced {
@@ -1238,6 +1367,8 @@ pub struct Replaced {
   titles: HashSet<String>,
   /// Period of the extended Spotify history brought now.
   full: Option<(i64, i64)>,
+  /// What the scrobbles of the log give way to.
+  echoes: Echoes,
 }
 
 impl Replaced {
@@ -1249,6 +1380,7 @@ impl Replaced {
       songs: HashSet::new(),
       titles: HashSet::new(),
       full,
+      echoes: Echoes::default(),
     };
     let mut names: HashMap<&SongId, String> = HashMap::new();
     for (listen, info) in rows {
@@ -1269,23 +1401,23 @@ impl Replaced {
     let mut names: HashMap<SongId, String> = HashMap::new();
     let songs = &log.songs;
     log.listens.retain(|listen| {
-      let reprise = listen.source == Source::Riff
-        && listen.origin == Origin::Import
-        && listen.device.kind == DeviceKind::Unknown;
+      let ms = listen.start.ms;
+      if listen.source == Source::Lastfm
+        && self
+          .echoes
+          .hold(ms, name_of(&mut names, songs, &listen.song))
+      {
+        return false;
+      }
+      let reprise = reprise(listen);
       if listen.source != self.source && !reprise {
         return true;
       }
-      let name = names.entry(listen.song.clone()).or_insert_with(|| {
-        songs
-          .get(&listen.song)
-          .map(|info| name_key(&info.artist, &info.title))
-          .unwrap_or_default()
-      });
-      let ms = listen.start.ms;
-      let same =
-        self.ids.contains(&(ms, listen.song.clone())) || self.names.contains(&(ms, name.clone()));
+      let name = name_of(&mut names, songs, &listen.song);
+      let same = self.ids.contains(&(ms, listen.song.clone()))
+        || self.names.contains(&(ms, name.to_string()));
       if reprise {
-        let known = self.songs.contains(&listen.song) || self.titles.contains(name.as_str());
+        let known = self.songs.contains(&listen.song) || self.titles.contains(name);
         return !(same || listen.estimated && known);
       }
       let covered = self.source == Source::Spotify
@@ -1322,6 +1454,7 @@ impl PartialEq for Cancel {
 pub enum ImportFrom {
   Takeout,
   Spotify,
+  Lastfm,
 }
 
 /// Nothing was written.
@@ -1352,6 +1485,8 @@ pub struct Imported {
   pub replaced: Replaced,
   /// Listens of the files, each one counted once.
   pub count: usize,
+  /// A Last.fm import brought a listen the log did not hold.
+  pub added: bool,
   /// Spotify titles for the history and the statistics.
   pub tracks: Vec<Track>,
   pub listened: Vec<Listened>,
@@ -1411,7 +1546,7 @@ impl ImportJob {
       Found::Nowhere => ListenLog::new(self.log.device),
       Found::Locked => return Err(ImportFailure::Unwritable),
     };
-    let (recent, replaced, count) = archive.import(rows, &self.log, self.past.source(), now);
+    let (recent, replaced, count, added) = archive.import(rows, &self.log, self.past.source(), now);
     let bytes = archive.encode(0);
     // A file over its size would leave rows out.
     if bytes.len() > MAX_BYTES || !put(&self.dir.join(ARCHIVE_NAME), generation(&self.dir), &bytes)
@@ -1422,10 +1557,52 @@ impl ImportJob {
       recent,
       replaced,
       count,
+      added,
       tracks,
       listened,
       cancel: self.cancel.clone(),
     })
+  }
+}
+
+/// Everything of one source out of the archive: its account was signed out. The log in memory is the application's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForgetJob {
+  pub dir: PathBuf,
+  source: Source,
+  now_ms: i64,
+  /// The log in memory held some of it.
+  pub had: bool,
+}
+
+impl ForgetJob {
+  /// The same job on another folder.
+  #[must_use]
+  pub fn in_dir(mut self, dir: PathBuf) -> Self {
+    self.dir = dir;
+    self
+  }
+
+  /// `true` if the archive held something of the source.
+  #[must_use]
+  pub fn run(&self) -> bool {
+    let _turn = turn();
+    self.forget()
+  }
+
+  fn forget(&self) -> bool {
+    let path = self.dir.join(ARCHIVE_NAME);
+    guard_newer(&path);
+    let (Found::File(mut log) | Found::Backup(mut log)) =
+      load_file(&self.dir, ARCHIVE_NAME, self.now_ms)
+    else {
+      return false;
+    };
+    let gone = log.forget(self.source);
+    if gone && !put(&path, generation(&self.dir), &log.encode(0)) {
+      tracing::warn!("the archive still holds what was to be forgotten");
+    }
+    gone
   }
 }
 
@@ -1439,6 +1616,8 @@ pub struct Unread {
   recovered: Option<OpenListen>,
   /// Private listening is on: what was left open goes unnoted.
   private: bool,
+  /// Signed out since: what the read brings of this source is gone.
+  forgotten: Option<Source>,
 }
 
 impl Unread {
@@ -1452,6 +1631,9 @@ impl Unread {
       if !self.private {
         log.push(listen, info);
       }
+    }
+    if let Some(source) = self.forgotten {
+      log.forget(source);
     }
     for (listen, info) in self.waiting {
       log.push(listen, info);
@@ -1469,6 +1651,8 @@ pub struct CloseJob {
   unread: Option<Box<(ReadJob, Unread)>>,
   /// A clear that may not have reached the disk yet.
   clearing: Option<Box<ReplaceJob>>,
+  /// The same of a sign-out.
+  forgetting: Option<Box<ForgetJob>>,
 }
 
 impl CloseJob {
@@ -1479,6 +1663,7 @@ impl CloseJob {
       log,
       unread,
       clearing: None,
+      forgetting: None,
     }
   }
 
@@ -1491,6 +1676,9 @@ impl CloseJob {
     if let Some(clearing) = &mut self.clearing {
       clearing.dir.clone_from(&dir);
     }
+    if let Some(forgetting) = &mut self.forgetting {
+      forgetting.dir.clone_from(&dir);
+    }
     self.dir = dir;
     self
   }
@@ -1500,6 +1688,9 @@ impl CloseJob {
     if let Some(clearing) = &self.clearing {
       // Skipped by the store if it was written already.
       clearing.replace();
+    }
+    if let Some(forgetting) = &self.forgetting {
+      forgetting.forget();
     }
     let mut recovered = None;
     let log = match self.unread.as_deref() {
@@ -1531,8 +1722,11 @@ pub struct Journal {
   /// Something to write at close.
   touched: bool,
   clearing: Option<ReplaceJob>,
+  forgetting: Option<ForgetJob>,
   /// Of the imports under way.
   cancel: Cancel,
+  /// Of the Last.fm one, which a sign-out stops alone.
+  lastfm: Cancel,
 }
 
 impl Default for Journal {
@@ -1542,7 +1736,9 @@ impl Default for Journal {
       unread: Some(Unread::default()),
       touched: false,
       clearing: None,
+      forgetting: None,
       cancel: Cancel::default(),
+      lastfm: Cancel::default(),
     }
   }
 }
@@ -1590,11 +1786,13 @@ impl App {
     let changed = read.dirty || !unread.waiting.is_empty() || unread.cleared;
     let (log, recovered) = unread.join(read.log);
     self.journal.log = Arc::new(log);
+    let mut effects = Vec::new();
     if changed || recovered.is_some() {
       self.journal.touched = true;
-      return vec![self.write_listen_log(recovered)];
+      effects.push(self.write_listen_log(recovered));
     }
-    Vec::new()
+    effects.extend(self.lastfm_daily());
+    effects
   }
 
   /// The archive holds these listens now.
@@ -1722,13 +1920,17 @@ impl App {
   /// The listens of a history file enter the log; `None` while it is not read yet.
   pub(crate) fn import_past(&self, from: ImportFrom, past: Past) -> Option<Effect> {
     let log = self.journal.read_log()?;
+    let cancel = match from {
+      ImportFrom::Lastfm => &self.journal.lastfm,
+      ImportFrom::Takeout | ImportFrom::Spotify => &self.journal.cancel,
+    };
     let job = ImportJob::new(
       riff_core::paths::resolve_data_dir(),
       self.clock,
       self.data.platform.clone(),
       log,
       past,
-      self.journal.cancel.clone(),
+      cancel.clone(),
     );
     Some(Effect::ImportListens(from, Box::new(job)))
   }
@@ -1742,8 +1944,50 @@ impl App {
     vec![self.write_listen_log(None)]
   }
 
+  /// What came from `source` leaves the log in memory at once, then the archive.
+  pub(crate) fn forget_listens(&mut self, source: Source) -> Vec<Effect> {
+    std::mem::take(&mut self.journal.lastfm).set();
+    let had = self
+      .journal
+      .log
+      .listens
+      .iter()
+      .any(|listen| listen.source == source);
+    if had {
+      Arc::make_mut(&mut self.journal.log).forget(source);
+    }
+    let job = ForgetJob {
+      dir: riff_core::paths::resolve_data_dir(),
+      source,
+      now_ms: self.clock.ms(),
+      had,
+    };
+    self.journal.forgetting = Some(job.clone());
+    self.taste_hold();
+    let mut effects = vec![Effect::ForgetListens(Box::new(job))];
+    // Not read yet: the log in memory is empty, and must not be written over the file.
+    match &mut self.journal.unread {
+      Some(unread) => unread.forgotten = Some(source),
+      None => {
+        self.journal.touched = true;
+        effects.push(self.write_listen_log(None));
+      }
+    }
+    effects
+  }
+
+  /// The archive followed; `gone`: there was something to forget, and it is no longer learned from.
+  pub(crate) fn listens_forgotten(&mut self, gone: bool) {
+    self.journal.forgetting = None;
+    self.taste_release();
+    if gone {
+      self.taste_replaced();
+    }
+  }
+
   pub(crate) fn clear_listen_log(&mut self) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
+    std::mem::take(&mut self.journal.lastfm).set();
     if let Some(unread) = &mut self.journal.unread {
       unread.waiting.clear();
       unread.cleared = true;
@@ -1762,6 +2006,8 @@ impl App {
   /// The log of a copy takes the place of this one.
   pub(crate) fn restore_listen_log(&mut self, log: ListenLog, archive: Option<Vec<u8>>) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
+    std::mem::take(&mut self.journal.lastfm).set();
+    self.lastfm_stop_reading();
     self.journal.log = Arc::new(log);
     self.journal.unread = None;
     self.journal.touched = true;
@@ -1793,6 +2039,7 @@ impl App {
         unread,
       );
       job.clearing = self.journal.clearing.clone().map(Box::new);
+      job.forgetting = self.journal.forgetting.clone().map(Box::new);
       Effect::CloseListenLog(Box::new(job))
     })
   }

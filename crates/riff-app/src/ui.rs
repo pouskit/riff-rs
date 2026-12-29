@@ -330,6 +330,7 @@ pub struct HomeState {
   /// Songs of "For you" being fetched; only the reply carrying `songs_token` is taken.
   pub songs_busy: bool,
   pub songs_token: u64,
+  pub songs_asked: Option<crate::song_mixes::Asked>,
   /// "Radio" was asked with an empty row: it plays when its songs arrive.
   pub radio_wanted: bool,
   /// Daily mixes of a refresh, prepared aside: they replace the shown ones at the end, if any is valid.
@@ -1223,6 +1224,7 @@ pub struct Ui {
   pub autoplay_loading: bool,
   pub radio_loading: bool,
   pub radio_waiting: bool,
+  pub next: crate::what_follows::Next,
   /// Fade to apply when autoplay or radio has found the next track.
   pub waiting_crossfade: Option<u32>,
   pub local_rescanned: bool,

@@ -15,13 +15,26 @@ use crate::widgets::toast::ToastKind;
 use crate::ytm_sync::{HISTORY_UNREAD, HISTORY_UNWRITTEN, songs};
 use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library, Played};
 use riff_core::net::system_proxy::{self, SystemProxy};
+use riff_core::services::lastfm::Scrobble;
 use riff_core::services::tools::{Tool, ToolState};
 use riff_core::util::{nested_over, now_millis, too_many_values};
+use riff_taste::Source;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// The history of the Last.fm account: what a day brings is read with the week before, as a phone that was offline
+/// sends its listens late.
+const LASTFM_DAILY_MS: i64 = 86_400_000;
+const LASTFM_OVERLAP_MS: i64 = 7 * 86_400_000;
+const LASTFM_RETRY_MS: i64 = 3_600_000;
+/// 200,000 listens.
+const LASTFM_PAGES_MAX: u64 = 1_000;
+const LASTFM_HIDDEN: &str = "Your Last.fm history is hidden. Log out and connect again.";
+const LASTFM_ENDED: &str = "Your Last.fm session ended. Log out and connect again.";
+const LASTFM_UNREACHABLE: &str = "Last.fm could not be read. Try again later.";
+const LASTFM_CUT: &str = "Last.fm stopped answering. Click again to go on from where it stopped.";
 /// Interval for reading the installation state.
 pub const TOOLS_POLL: Duration = Duration::from_millis(500);
 /// Where ffmpeg has no download (macOS).
@@ -338,6 +351,32 @@ pub struct LastfmUi {
   pub polls: u32,
   pub connected: bool,
   pub scrobble: ScrobbleState,
+  /// The read of the history under way.
+  pub read: Option<LastfmRead>,
+  /// Of the last read asked for: an answer to another one is dropped.
+  pub read_token: u64,
+  /// A read by hand that Last.fm cut short, to go on from the page it had reached.
+  pub cut: Option<LastfmRead>,
+  /// What the last read asked for by hand gave.
+  pub history: Progress,
+  /// When a daily read last failed, in ms.
+  pub failed_ms: i64,
+}
+
+/// A read of the history: a page at a time, nothing written before the last one.
+#[derive(Debug, Clone, Default)]
+pub struct LastfmRead {
+  /// Seconds UTC, `to` fixed at the start so that the pages do not slide.
+  pub from: i64,
+  pub to: i64,
+  pub page: u32,
+  /// 0: not told yet.
+  pub pages: u32,
+  pub listens: Vec<Scrobble>,
+  /// The daily one, which says nothing.
+  pub silent: bool,
+  /// Every page is here and the log is being written.
+  pub importing: bool,
 }
 
 /// YouTube playback session.
@@ -426,6 +465,8 @@ pub enum ManageReply {
   LastfmToken,
   LastfmSession,
   LastfmSent,
+  /// A page of the history, for the read of this token.
+  LastfmHistory(u64),
   ProxyCheck,
   ProxyTest,
 }
@@ -492,6 +533,8 @@ pub enum ManageMessage {
   LastfmPoll,
   LastfmLogout,
   LastfmToggle(bool),
+  LastfmReadHistory,
+  LastfmCancelRead,
   /// The vault rejected a Last.fm value.
   LastfmVaultFailed(LastfmVaultItem),
   // YouTube.
@@ -1027,6 +1070,10 @@ impl App {
       }
     };
     let mut effects = self.listens_imported(&mut imported);
+    if from == ImportFrom::Lastfm {
+      effects.extend(self.lastfm_imported(&imported));
+      return effects;
+    }
     self.taste_replaced();
     if !imported.tracks.is_empty() {
       self
@@ -1077,6 +1124,17 @@ impl App {
         let import = &mut self.ui.manage.import;
         if import.progress == Progress::Running {
           import.progress = progress;
+        }
+      }
+      ImportFrom::Lastfm => {
+        let lastfm = &mut self.ui.manage.lastfm;
+        // A cancelled one was dropped by who cancelled it: the read there now is another.
+        if !cancelled && let Some(read) = lastfm.read.take_if(|read| read.importing) {
+          if read.silent {
+            lastfm.failed_ms = self.clock.ms();
+          } else {
+            lastfm.history = progress;
+          }
         }
       }
     }
@@ -1636,7 +1694,15 @@ impl App {
         self.ui.manage.lastfm.token = None;
         self.ui.manage.lastfm.progress = Progress::Idle;
         self.settings.lastfm_user.clear();
-        vec![Effect::SaveLastfmSession(None), self.save()]
+        let mut effects = vec![Effect::SaveLastfmSession(None), self.save()];
+        effects.extend(self.lastfm_history_reset());
+        effects.extend(self.forget_listens(Source::Lastfm));
+        effects
+      }
+      ManageMessage::LastfmReadHistory => self.lastfm_read_history(),
+      ManageMessage::LastfmCancelRead => {
+        self.lastfm_stop_reading();
+        Vec::new()
       }
       ManageMessage::LastfmToggle(enabled) => {
         self.settings.lastfm_enabled = enabled;
@@ -1709,7 +1775,7 @@ impl App {
         storage.yt_dlp_auto_update = info.yt_dlp_auto_update;
         self.ytm_refresh_line();
         self.ui.manage.lastfm.connected = info.lastfm_connected;
-        Vec::new()
+        self.lastfm_daily()
       }
       ManageMessage::ClearCache => vec![Effect::ClearCache(self.offline_kept())],
       ManageMessage::ChangeFolder(kind) => vec![Effect::PickDataFolder(kind)],
@@ -1931,6 +1997,7 @@ impl App {
         ]
       }
       ManageReply::LastfmSent => Vec::new(),
+      ManageReply::LastfmHistory(token) => self.lastfm_page_read(token, result),
       ManageReply::ProxyCheck => {
         if !result.is_ok_and(|value| value["alive"].as_bool() == Some(false)) {
           return Vec::new();
@@ -1955,6 +2022,199 @@ impl App {
         Vec::new()
       }
     }
+  }
+
+  /// "Read my listening history": all of it.
+  fn lastfm_read_history(&mut self) -> Vec<Effect> {
+    let lastfm = &self.ui.manage.lastfm;
+    if !lastfm.connected || lastfm.read.is_some() {
+      return Vec::new();
+    }
+    let refused = if self.journal.read_log().is_none() {
+      Some(HISTORY_UNREAD)
+    } else {
+      self.settings.lastfm_user.is_empty().then_some(LASTFM_ENDED)
+    };
+    if let Some(refused) = refused {
+      self.ui.manage.lastfm.history = Progress::Failed(refused.to_string());
+      return Vec::new();
+    }
+    let lastfm = &mut self.ui.manage.lastfm;
+    lastfm.history = Progress::Idle;
+    if let Some(cut) = lastfm.cut.take() {
+      let from = cut.from;
+      lastfm.read_token += 1;
+      lastfm.read = Some(cut);
+      return vec![self.lastfm_page(from)];
+    }
+    vec![self.lastfm_start(0, false)]
+  }
+
+  /// What a day brought, if it is time: asked at launch and when a listen counts.
+  pub(crate) fn lastfm_daily(&mut self) -> Vec<Effect> {
+    let (now, last) = (self.clock.ms(), self.data.lastfm_read_ms);
+    // A date ahead of now is that of a clock set back: it delays nothing.
+    let under = |since: i64, delay: i64| now >= since && now - since < delay;
+    let lastfm = &self.ui.manage.lastfm;
+    let due = last > 0
+      && !under(last, LASTFM_DAILY_MS)
+      && !under(lastfm.failed_ms, LASTFM_RETRY_MS)
+      && lastfm.read.is_none()
+      && lastfm.connected
+      && !self.settings.lastfm_user.is_empty()
+      && self.settings.home_wave
+      && !self.private()
+      && !self.ui.home.offline
+      && self.journal.read_log().is_some();
+    if !due {
+      return Vec::new();
+    }
+    let from = (last.min(now) - LASTFM_OVERLAP_MS).max(0) / 1000;
+    vec![self.lastfm_start(from, true)]
+  }
+
+  fn lastfm_start(&mut self, from: i64, silent: bool) -> Effect {
+    let lastfm = &mut self.ui.manage.lastfm;
+    lastfm.read_token += 1;
+    lastfm.read = Some(LastfmRead {
+      from,
+      to: self.clock.ms() / 1000,
+      page: 1,
+      silent,
+      ..LastfmRead::default()
+    });
+    self.lastfm_page(from)
+  }
+
+  /// Asks for the page the read is at.
+  fn lastfm_page(&self, from: i64) -> Effect {
+    let lastfm = &self.ui.manage.lastfm;
+    let (to, page) = lastfm
+      .read
+      .as_ref()
+      .map_or((0, 1), |read| (read.to, read.page));
+    post(
+      ManageReply::LastfmHistory(lastfm.read_token),
+      "/api/lastfm/history",
+      &json!({ "user": self.settings.lastfm_user, "from": from, "to": to, "page": page }),
+    )
+  }
+
+  fn lastfm_page_read(&mut self, token: u64, result: Result<Value, String>) -> Vec<Effect> {
+    let lastfm = &mut self.ui.manage.lastfm;
+    let Some(read) = lastfm
+      .read
+      .as_mut()
+      .filter(|read| token == lastfm.read_token && !read.importing)
+    else {
+      return Vec::new();
+    };
+    let mut value = result.unwrap_or_default();
+    let listens = (value["success"].as_bool() == Some(true))
+      .then(|| serde_json::from_value::<Vec<Scrobble>>(value["listens"].take()).ok())
+      .flatten();
+    let Some(listens) = listens else {
+      self.lastfm_refused(value["code"].as_i64());
+      return Vec::new();
+    };
+    read.listens.extend(listens);
+    let pages = value["pages"].as_u64().unwrap_or(0).min(LASTFM_PAGES_MAX);
+    read.pages = u32::try_from(pages).unwrap_or(0);
+    if read.page < read.pages {
+      read.page += 1;
+      let from = read.from;
+      return vec![self.lastfm_page(from)];
+    }
+    self.lastfm_read_whole()
+  }
+
+  fn lastfm_refused(&mut self, code: Option<i64>) {
+    let lastfm = &mut self.ui.manage.lastfm;
+    let Some(read) = lastfm.read.take() else {
+      return;
+    };
+    if read.silent {
+      lastfm.failed_ms = self.clock.ms();
+      return;
+    }
+    let said = match code {
+      Some(17) => LASTFM_HIDDEN,
+      Some(9) => LASTFM_ENDED,
+      _ if read.page > 1 => {
+        lastfm.cut = Some(read);
+        LASTFM_CUT
+      }
+      _ => LASTFM_UNREACHABLE,
+    };
+    lastfm.history = Progress::Failed(said.to_string());
+  }
+
+  /// The last page is in: the listens go to the log.
+  fn lastfm_read_whole(&mut self) -> Vec<Effect> {
+    let Some(read) = &mut self.ui.manage.lastfm.read else {
+      return Vec::new();
+    };
+    read.importing = true;
+    let (silent, listens) = (read.silent, std::mem::take(&mut read.listens));
+    if listens.is_empty() {
+      return self.lastfm_dated(0);
+    }
+    let past = Past::Lastfm {
+      scrobbles: Arc::new(listens),
+      library: library_of(&self.data),
+    };
+    let mut effects = Vec::new();
+    if !silent {
+      effects.push(self.backup_before_import());
+    }
+    effects.extend(self.import_past(ImportFrom::Lastfm, past));
+    effects
+  }
+
+  fn lastfm_imported(&mut self, imported: &Imported) -> Vec<Effect> {
+    let silent = self.ui.manage.lastfm.read.as_ref().map(|read| read.silent);
+    match silent {
+      Some(false) => self.taste_replaced(),
+      Some(true) if imported.added => self.taste_extended(),
+      _ => {}
+    }
+    self.lastfm_dated(imported.count)
+  }
+
+  /// The read is over: its date is kept, and the next one brings what came after.
+  fn lastfm_dated(&mut self, count: usize) -> Vec<Effect> {
+    let Some(read) = self.ui.manage.lastfm.read.take() else {
+      return Vec::new();
+    };
+    self.data.lastfm_read_ms = read.to.saturating_mul(1000);
+    let mut effects = vec![self.data_changed()];
+    if !read.silent {
+      let listens = songs(
+        &self.i18n,
+        count,
+        "Imported 1 listen.",
+        "Imported {count} listens.",
+      );
+      effects.push(Effect::Toast(listens.clone(), ToastKind::Success));
+      self.ui.manage.lastfm.history = Progress::Done(listens);
+    }
+    effects
+  }
+
+  /// The answer on its way is dropped with what was read.
+  pub(crate) fn lastfm_stop_reading(&mut self) {
+    let lastfm = &mut self.ui.manage.lastfm;
+    lastfm.read = None;
+    lastfm.cut = None;
+    lastfm.read_token += 1;
+    lastfm.history = Progress::Idle;
+  }
+
+  /// No history was read: no daily read either, until one is asked for.
+  pub(crate) fn lastfm_history_reset(&mut self) -> Option<Effect> {
+    self.lastfm_stop_reading();
+    self.ui.manage.lastfm.failed_ms = 0;
+    (std::mem::take(&mut self.data.lastfm_read_ms) != 0).then(|| self.data_changed())
   }
 
   fn library_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
@@ -2121,3 +2381,7 @@ pub fn logs_dir() -> PathBuf {
 #[cfg(test)]
 #[path = "manage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "lastfm_history_tests.rs"]
+mod lastfm_history_tests;
