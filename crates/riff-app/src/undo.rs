@@ -32,6 +32,8 @@ pub enum Undo {
     id: String,
     rules: Box<Rules>,
   },
+  /// A proposed song turned away.
+  Refusal(Box<crate::reasons::Taken>),
 }
 
 impl App {
@@ -110,6 +112,7 @@ impl App {
         }
       }
       Undo::LocalFiles(removal) => self.data.restore_local_files(removal),
+      Undo::Refusal(taken) => effects = self.give_back(*taken),
       Undo::Rules { id, rules } => {
         if let Some(playlist) = self.data.playlist_mut(&id) {
           playlist.rules = Some(*rules);

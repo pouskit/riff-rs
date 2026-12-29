@@ -10,6 +10,7 @@ use super::right_panel::ellipsize;
 use super::search::filter_chip;
 use crate::app::{App, Message};
 use crate::listen_months::Period;
+use crate::refusals::{Refusal, Slot};
 use crate::share_card::window::ShareMessage;
 use crate::theme::tokens;
 use crate::theme::tokens::album_detail as detail;
@@ -18,18 +19,23 @@ use crate::theme::tokens::track_row as metrics;
 use crate::theme::{fonts, icons};
 use crate::ui::{ListId, UiMessage};
 use crate::ui_ids::named;
+use crate::user_data::Track;
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{Column, Row, button, column, container, responsive, row, space, text};
 use iced::{Background, Color, Element, Fill, FillPortion, border};
+use riff_taste::Routine;
 
 pub(crate) const PAGE_ID: &str = "view-listening";
 /// Narrower than this, the artists go under the tracks.
 const TWO_COLUMNS_MIN: f32 = 760.0;
 /// Back button, period chips and figures: only used to know whether the page overflows and shows the scrollbar.
 const TOP_HEIGHT_ESTIMATE: f32 = tokens::css(230.0);
+/// The bars of the hours, and the least one of them shows.
+const CHART_HEIGHT: f32 = tokens::css(96.0);
+const BAR_MIN: f32 = tokens::css(2.0);
 
 const PERIODS: [(&str, Period); 4] = [
   ("This month", Period::ThisMonth),
@@ -58,14 +64,14 @@ pub(crate) const fn empty_key(period: Period) -> &'static str {
   }
 }
 
-/// Asks before erasing the figures: the history stays.
+/// Asks before erasing the figures and what Riff has learned: the history stays.
 fn clear_message(app: &App) -> Message {
   Message::OpenDialog(
     Dialog {
       title: app.i18n.t("Clear your listening?"),
-      body: app
-        .i18n
-        .t("Monthly and all-time listening figures are erased. Your history stays."),
+      body: app.i18n.t(
+        "Your listening figures and journal, what Riff has learned and the songs you turned away are erased. Your history stays. Backups keep the old state for up to five weeks.",
+      ),
       cancel: app.i18n.t("Cancel"),
       confirm: Some(app.i18n.t("Clear")),
     },
@@ -283,6 +289,149 @@ fn lists<'a>(app: &'a App, roles: Roles, wide: bool) -> Element<'a, Message> {
   }
 }
 
+const fn dominant_key(slot: Slot) -> &'static str {
+  match slot {
+    Slot::Morning => "You listen most in the morning.",
+    Slot::Afternoon => "You listen most in the afternoon.",
+    Slot::Evening => "You listen most in the evening.",
+    Slot::Night => "You listen most at night.",
+  }
+}
+
+fn routine_key(routine: Routine) -> &'static str {
+  match routine {
+    Routine::Hour(hour) => match Slot::of(hour) {
+      Slot::Morning => "Often in the morning",
+      Slot::Afternoon => "Often in the afternoon",
+      Slot::Evening => "Often in the evening",
+      Slot::Night => "Often at night",
+    },
+    Routine::Weekends => "At weekends",
+    Routine::Weekdays => "On weekdays",
+    Routine::Days => "Several days a week",
+  }
+}
+
+const fn refusal_key(refusal: Refusal) -> &'static str {
+  match refusal {
+    Refusal::NotNow(Slot::Morning) => "Not in the morning",
+    Refusal::NotNow(Slot::Afternoon) => "Not in the afternoon",
+    Refusal::NotNow(Slot::Evening) => "Not in the evening",
+    Refusal::NotNow(Slot::Night) => "Not at night",
+    Refusal::Less => "Less like this",
+  }
+}
+
+fn small<'a>(label: String, color: Color) -> text::Text<'a> {
+  text(label).size(detail::META_TEXT).color(color)
+}
+
+/// One bar per hour of the day, and the part of the day that has the most.
+fn clock<'a>(app: &App, roles: Roles, hours: &[u32; 24]) -> Column<'a, Message> {
+  let most = hours.iter().copied().max().unwrap_or(0).max(1) as f32;
+  let bars = Row::with_children(hours.iter().map(|&listens| {
+    let height = (listens as f32 / most * CHART_HEIGHT).max(BAR_MIN);
+    let bar = container(space())
+      .width(Fill)
+      .height(height)
+      .style(move |_| container::Style::default().background(roles.primary));
+    container(bar)
+      .height(CHART_HEIGHT)
+      .width(Fill)
+      .align_y(Vertical::Bottom)
+      .into()
+  }))
+  .spacing(metrics::LIST_GAP);
+  let axis = Row::with_children(["00:00", "06:00", "12:00", "18:00"].map(|hour| {
+    container(small(hour.to_string(), roles.outline))
+      .width(Fill)
+      .into()
+  }));
+  let sum = |slot| {
+    let hours = (0..24_u8).zip(hours);
+    let of = hours.filter(|(hour, _)| Slot::of(*hour) == slot);
+    of.map(|(_, &listens)| u64::from(listens)).sum::<u64>()
+  };
+  let slots = [Slot::Night, Slot::Evening, Slot::Afternoon, Slot::Morning];
+  let dominant = slots.into_iter().max_by_key(|&slot| sum(slot));
+  let sentence = dominant.map(|slot| small(app.i18n.t(dominant_key(slot)), roles.variant));
+  column![bars, axis].push(sentence).spacing(detail::SIDE_GAP)
+}
+
+/// Title and artist of a song, what Riff has kept of it, and what can be done about it.
+fn learned_row<'a>(
+  app: &App,
+  roles: Roles,
+  track: &Track,
+  kept: String,
+  action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+  let artist = track.artist.as_deref().unwrap_or_default();
+  let title = app.i18n.name(track.title_text());
+  let label = if artist.is_empty() {
+    title.to_string()
+  } else {
+    format!("{title} · {}", app.i18n.name(artist))
+  };
+  let label = responsive(move |size| {
+    text(ellipsize(
+      &label,
+      metrics::TITLE_TEXT,
+      fonts::MEDIUM,
+      size.width,
+    ))
+    .size(metrics::TITLE_TEXT)
+    .font(fonts::MEDIUM)
+    .color(roles.on_surface)
+    .line_height(LineHeight::Relative(page::H2_LINE))
+    .wrapping(Wrapping::None)
+    .into()
+  })
+  .width(Fill)
+  .height(metrics::TITLE_TEXT * page::H2_LINE);
+  row![label, small(kept, roles.outline)]
+    .push(action)
+    .spacing(metrics::GAP)
+    .padding([0.0, metrics::PADDING_X])
+    .height(metrics::HEIGHT)
+    .align_y(Vertical::Center)
+    .into()
+}
+
+/// "What Riff has learned", whatever the period.
+fn learned<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
+  let learned = &app.ui.listening.learned;
+  let part = |title: &str, content: Column<'a, Message>| {
+    column![small(app.i18n.t(title), roles.variant), content].spacing(detail::SIDE_GAP)
+  };
+  let mut parts = Column::new().spacing(page::H2_MARGIN);
+  if let Some(hours) = &learned.hours {
+    parts = parts.push(part("Your hours", clock(app, roles, hours)));
+  }
+  if !learned.habits.is_empty() {
+    let rows = learned.habits.iter().map(|(track, routine)| {
+      let kept = app.i18n.t(routine_key(*routine));
+      learned_row(app, roles, track, kept, None)
+    });
+    parts = parts.push(part("Your habits", Column::with_children(rows)));
+  }
+  if !learned.set_aside.is_empty() {
+    let rows = learned.set_aside.iter().map(|aside| {
+      let said = aside.said.iter().map(|&one| app.i18n.t(refusal_key(one)));
+      let kept = said.collect::<Vec<_>>().join(", ");
+      let again = Message::Ui(UiMessage::ProposeAgain(aside.id.clone()));
+      let again = outline_button(app, roles, "Propose again", again);
+      learned_row(app, roles, &aside.track, kept, Some(again))
+    });
+    parts = parts.push(part("Set aside", Column::with_children(rows)));
+  }
+  if learned.hours.is_none() && learned.habits.is_empty() && learned.set_aside.is_empty() {
+    let nothing = app.i18n.t("Nothing yet: it takes a few days of listening.");
+    parts = parts.push(small(nothing, roles.variant));
+  }
+  section(roles, app.i18n.t("What Riff has learned"), column![parts]).into()
+}
+
 #[must_use]
 pub fn view(app: &App) -> Element<'_, Message> {
   let roles = Roles::of(app);
@@ -302,7 +451,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else {
       lists(app, roles, wide)
     });
-    let height = TOP_HEIGHT_ESTIMATE + rows as f32 * metrics::PITCH + page::MAIN_BOTTOM;
+    body = body.push(learned(app, roles));
+    let kept = &view.learned;
+    let rows = rows + kept.habits.len() + kept.set_aside.len();
+    let chart = kept.hours.map_or(0.0, |_| CHART_HEIGHT);
+    let height = TOP_HEIGHT_ESTIMATE + chart + rows as f32 * metrics::PITCH + page::MAIN_BOTTOM;
     main_page(roles, body.into(), PAGE_ID, height > size.height).into()
   })
   .width(Fill)

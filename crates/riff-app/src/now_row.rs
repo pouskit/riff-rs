@@ -44,7 +44,7 @@ pub enum Reason {
 }
 
 impl Reason {
-  const fn of(why: &Why, hour: u8, day_off: bool) -> Self {
+  pub(crate) const fn of(why: &Why, hour: u8, day_off: bool) -> Self {
     let Why::Signal(signal) = why else {
       return Self::Good;
     };
@@ -187,6 +187,16 @@ impl NowList {
     }
   }
 
+  /// The reason this song was put in the row for.
+  pub(crate) fn reason_of(&self, id: &SongId) -> Option<Reason> {
+    let song = self.songs.iter().find(|song| song.0 == *id);
+    song.map(|song| song.1)
+  }
+
+  fn ids(&self) -> Vec<SongId> {
+    self.songs.iter().map(|song| song.0.clone()).collect()
+  }
+
   /// Drops the tracks not kept: each stays in its column. `true` if any went.
   fn retain(&mut self, keep: impl Fn(&Track) -> bool) -> bool {
     let kept: Vec<bool> = self.tracks.iter().map(keep).collect();
@@ -253,6 +263,24 @@ impl NowRow {
     self.list = list;
     self.look_again();
   }
+}
+
+/// The row as it was before songs left it, and what it held just after.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NowTaken {
+  draw: u32,
+  list: Option<(NowList, Vec<SongId>)>,
+  next: Option<(NowList, Vec<SongId>)>,
+}
+
+/// `list` without what is not kept, and what gives it back.
+fn take_out(list: &mut NowList, keep: &impl Fn(&Track) -> bool) -> Option<(NowList, Vec<SongId>)> {
+  if list.tracks.iter().all(keep) {
+    return None;
+  }
+  let before = list.clone();
+  list.retain(keep);
+  Some((before, list.ids()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,6 +391,39 @@ impl App {
       row.show(list);
     } else {
       row.next = Some(list);
+    }
+  }
+
+  /// These songs leave at once, without moving the others.
+  pub(crate) fn now_without(&mut self, gone: &impl Fn(&Track) -> bool) -> NowTaken {
+    let row = &mut self.ui.home.now;
+    let keep = |track: &Track| !gone(track);
+    let taken = NowTaken {
+      draw: row.draw,
+      list: take_out(&mut row.list, &keep),
+      next: row.next.as_mut().and_then(|next| take_out(next, &keep)),
+    };
+    if taken.list.is_some() {
+      row.look_again();
+    }
+    taken
+  }
+
+  /// Undoes [`App::now_without`], unless another row took the place since.
+  pub(crate) fn now_give_back(&mut self, taken: NowTaken) {
+    let row = &mut self.ui.home.now;
+    if row.draw != taken.draw {
+      return;
+    }
+    if let Some((before, after)) = taken.list
+      && row.list.ids() == after
+    {
+      row.show(before);
+    }
+    if let (Some((before, after)), Some(next)) = (taken.next, &mut row.next)
+      && next.ids() == after
+    {
+      *next = before;
     }
   }
 

@@ -6095,3 +6095,163 @@ fn lastfm_history() {
     d.take_effects();
   }
 }
+
+/// The menu of a proposed song, why it was proposed, a refusal taken back, then what "Your listening" keeps.
+#[test]
+#[ignore]
+fn why_this_song() {
+  use riff_app::clock::Clock;
+
+  /// 2026-12-29 at 08:00 in Paris.
+  const MORNING: i64 = 1_798_527_600_000;
+  const HOUR: i64 = 3_600_000;
+  let invented = |n: usize| Track {
+    id: Some(format!("why{n:08}")),
+    title: Some(format!("Harbour light {}", n + 1)),
+    artist: Some(format!("Artist {}", n / 8 + 1)),
+    duration: Some(200.0),
+    platform: Some("ytmusic".to_string()),
+    ..Track::default()
+  };
+  // Every morning the same eight songs, every evening eight others.
+  let mut log = ListenLog::new(7);
+  log.extend((0..20_i64).flat_map(|day| {
+    (0..8_usize).map(move |turn| {
+      let (hour, first) = [(0, 0), (12, 8)][turn % 2];
+      let n = first + (turn / 2 + day as usize) % 8;
+      let listen = Listen {
+        song: SongId::new(&format!("ytmusic:why{n:08}")),
+        device: Device {
+          id: DeviceId(0),
+          kind: DeviceKind::Computer,
+        },
+        source: Source::Riff,
+        start: Moment {
+          ms: MORNING - (day + 1) * 24 * HOUR + hour * HOUR + turn as i64 * 240_000,
+          offset_minutes: 60,
+        },
+        estimated: false,
+        lasted: Some(200),
+        heard: Some(200),
+        idle_start: Some(0),
+        idle_end: Some(0),
+        muted: false,
+        end: Some(End::Ended),
+        origin: Origin::List,
+        picked: true,
+        kept: false,
+      };
+      let info = SongInfo {
+        title: format!("Harbour light {}", n + 1),
+        artist: format!("Artist {}", n / 8 + 1),
+        seconds: Some(200),
+      };
+      (listen, info)
+    })
+  }));
+
+  let mut app = drive_app();
+  app.clock = Clock::fixed(MORNING, 60);
+  app.data.favorites = (0..30).map(invented).collect();
+  app.data.history = (24..30).map(invented).collect();
+  app.data.playlists.clear();
+  app.data.song_mixes = None;
+  for n in 0..30 {
+    for _ in 0..3 {
+      app
+        .stats
+        .record_play(&invented(n), "ytmusic", MORNING - 24 * HOUR);
+    }
+  }
+  app.screen = Screen::Settings;
+  let mut d = Driver::new("why_this_song", app);
+  d.send(Message::ListenLogRead(Box::new(Read { log, dirty: false })));
+  let reserve = Reserve::load(&d.dir().join("neighbours.json"), MORNING);
+  d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+  run_engine(&mut d);
+  d.click_id("nav-home");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+
+  let song = d.app.ui.home.now.list.tracks[0].clone();
+  let title = song.title_text().to_string();
+  let small = Size::new(1280.0, 720.0);
+  let open_menu = |d: &mut Driver| {
+    let at = place(d, &title).center();
+    d.right_click_text(&title);
+    d.advance(SETTLE);
+    assert!(d.app.menu.is_some(), "a menu at {at:?}");
+  };
+  open_menu(&mut d);
+  d.snap("menu-1080");
+  d.escape();
+  d.resize(small);
+  d.advance(SETTLE);
+  open_menu(&mut d);
+  d.snap("menu-720");
+  d.click_text("Why this song?");
+  d.advance(SETTLE);
+  d.snap("why-720");
+  d.resize(SIZE);
+  d.advance(SETTLE);
+  d.snap("why-1080");
+  d.click_text("Close");
+  d.advance(SETTLE);
+
+  open_menu(&mut d);
+  d.click_text("Less like this");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  let held = |d: &Driver| d.app.ui.home.now.list.tracks.contains(&song);
+  assert!(!held(&d));
+  d.snap("refused");
+  // A frame of the picture may date the clock again: the toast has settled after this one.
+  d.advance(SETTLE);
+  d.click_id("toast-undo");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  assert!(held(&d));
+  d.snap("undone");
+  open_menu(&mut d);
+  d.click_text("Not now");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  assert!(!held(&d));
+
+  d.send(Message::Navigate(Screen::Listening));
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+  let learned = &d.app.ui.listening.learned;
+  assert!(learned.hours.is_some() && !learned.habits.is_empty());
+  assert_eq!(learned.set_aside.len(), 1);
+  d.snap("listening-1080");
+  d.wheel(Point::new(960.0, 600.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-end-1080");
+  d.resize(small);
+  d.wheel(Point::new(760.0, 400.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-end-720");
+  d.wheel(Point::new(760.0, 400.0), 4.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-middle-720");
+
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  d.advance(SETTLE);
+  d.snap("listening-fr-720");
+  d.resize(SIZE);
+  d.wheel(Point::new(960.0, 600.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-fr-1080");
+  d.wheel(Point::new(960.0, 600.0), 60.0);
+  d.advance(SETTLE);
+  d.click_text("Effacer");
+  d.advance(SETTLE);
+  d.snap("clear-fr");
+}

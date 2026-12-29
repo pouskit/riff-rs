@@ -283,6 +283,20 @@ impl Card {
     ((proof - 0.5) / 2.0).clamp(0.0, 1.0) as f32
   }
 
+  /// The hour of the clock the recent listens gather around.
+  pub fn usual_hour(&self, common: &Common) -> Option<u8> {
+    let gathered = |case: u8| {
+      let listens = self.recent().iter().filter_map(|r| {
+        let at = Habit::Hour.case(r.hour, r.flags)?;
+        Some(f64::from(r.weight) * common.near(Habit::Hour, at, case))
+      });
+      listens.sum::<f64>()
+    };
+    let hours = (0..24).map(|hour| (gathered(hour), hour));
+    let best = hours.max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (best.0 > 0.0).then_some(best.1)
+  }
+
   /// Recent listens that fall where the question is, and all of them, faded to `t`.
   pub fn around(&self, habit: Habit, case: u8, t: f64, common: &Common) -> (f64, f64) {
     let fade = (-(t - self.recent_at).max(0.0) / HABIT_HALF).exp2();

@@ -244,7 +244,7 @@ impl Engine {
     Cow::Owned(state)
   }
 
-  fn moment(&self, view: &State, at: Moment) -> At {
+  pub(crate) fn moment(&self, view: &State, at: Moment) -> At {
     let t = at.ms.saturating_sub(self.config.origin) as f64 / HOUR_MS;
     let turns_at = view.gestures.quiet(at.day(0)).turns_at;
     At::new(

@@ -35,7 +35,7 @@ pub const FROM_LIBRARY: &str = "";
 /// Radio of a picked artist: alone, it fills the row, and a refresh must find other songs in it.
 const STARTER_LIMIT: u32 = 50;
 
-fn work_of(track: &Track) -> String {
+pub(crate) fn work_of(track: &Track) -> String {
   base_track_key(
     track.artist.as_deref().unwrap_or(""),
     track.title.as_deref().unwrap_or(""),
@@ -491,6 +491,21 @@ impl App {
           .then_some((id, first))
       })
       .collect()
+  }
+
+  /// Title and first artist of this song, known as in [`App::artists_named`]. None for a blocked one.
+  pub(crate) fn song_named(&self, id: &SongId) -> Option<(String, String)> {
+    let artist = self.artists_named(&HashSet::from([id])).remove(id)?;
+    let track = self.tracks_of_songs(&[id]).pop().flatten();
+    let title = match track {
+      Some(track) if self.data.is_blocked(&track) => return None,
+      Some(track) => track.title,
+      None => None,
+    };
+    let title = title
+      .or_else(|| self.journal.log.song(id).map(|info| info.title.clone()))
+      .or_else(|| self.reserve.song(id).map(|song| song.title))?;
+    (!title.is_empty()).then_some((title, artist))
   }
 
   /// Every track of the row plays without network.

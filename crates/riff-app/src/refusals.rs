@@ -40,6 +40,14 @@ pub enum Refusal {
 }
 
 impl Refusal {
+  const ALL: [Self; 5] = [
+    Self::NotNow(Slot::Morning),
+    Self::NotNow(Slot::Afternoon),
+    Self::NotNow(Slot::Evening),
+    Self::NotNow(Slot::Night),
+    Self::Less,
+  ];
+
   const fn place(self) -> usize {
     match self {
       Self::NotNow(slot) => slot as usize,
@@ -121,6 +129,20 @@ impl Refusals {
     said.filter_map(move |(id, said)| holds(said[place], today).then_some(id))
   }
 
+  /// Each song turned away with what still holds, the last said first.
+  fn said(&self, today: i64) -> Vec<(SongId, Vec<Refusal>)> {
+    let songs = self.0.iter().filter_map(|(id, said)| {
+      let hold = |refusal: &Refusal| holds(said[refusal.place()], today);
+      let holding: Vec<_> = Refusal::ALL.into_iter().filter(hold).collect();
+      let latest = said.iter().flatten().max().copied()?;
+      (!holding.is_empty()).then_some((latest, id, holding))
+    });
+    let mut songs: Vec<_> = songs.collect();
+    songs.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    let each = songs.into_iter();
+    each.map(|(_, id, said)| (id.clone(), said)).collect()
+  }
+
   /// What was said before the file was read goes over what it holds.
   pub(crate) fn join(&mut self, later: Self) {
     for (id, said) in later.0 {
@@ -179,6 +201,20 @@ impl App {
     }
     self.taste.refused.take_back(id, refusal);
     self.taste_decided()
+  }
+
+  /// Every refusal of this song is taken back.
+  pub(crate) fn taste_forget_refusals(&mut self, id: &SongId) -> Option<Effect> {
+    if !self.settings.home_wave {
+      return None;
+    }
+    self.taste.refused.0.remove(id);
+    self.taste_decided()
+  }
+
+  /// The songs turned away, the last said first.
+  pub(crate) fn taste_refusals(&self) -> Vec<(SongId, Vec<Refusal>)> {
+    self.taste.refused.said(self.taste_today())
   }
 
   /// The part of the day it is.
