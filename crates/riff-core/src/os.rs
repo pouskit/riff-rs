@@ -6,11 +6,25 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// `explorer` on this path, always quoted: it splits an unquoted one at its commas. A Windows path holds no quote.
+/// Made absolute: `explorer` takes a `/` for the start of an option.
+#[cfg(windows)]
+fn explorer(path: &Path) -> Command {
+  use std::os::windows::process::CommandExt;
+  let short = without_verbatim_prefix(path);
+  let mut quoted = std::ffi::OsString::from("\"");
+  quoted.push(std::path::absolute(short).as_deref().unwrap_or(short));
+  quoted.push("\"");
+  let mut command = Command::new("explorer");
+  command.raw_arg(quoted);
+  command
+}
+
 pub fn open_folder(path: &Path) {
   let _ = fs::create_dir_all(path);
   #[cfg(target_os = "windows")]
   {
-    let _ = Command::new("explorer").arg(path).spawn();
+    let _ = explorer(path).spawn();
   }
   #[cfg(target_os = "macos")]
   {
@@ -48,14 +62,7 @@ pub fn open_text_file(path: &Path) -> bool {
     return false;
   }
   #[cfg(target_os = "windows")]
-  let spawned = {
-    use std::os::windows::process::CommandExt;
-    // Always quoted: `explorer` splits an unquoted path at its commas. A Windows path holds no quote.
-    let mut quoted = std::ffi::OsString::from("\"");
-    quoted.push(without_verbatim_prefix(path));
-    quoted.push("\"");
-    Command::new("explorer").raw_arg(quoted).spawn()
-  };
+  let spawned = explorer(path).spawn();
   #[cfg(target_os = "macos")]
   let spawned = Command::new("open").arg("-t").arg(path).spawn();
   #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
@@ -209,6 +216,22 @@ mod text_file_tests {
         Path::new(expected),
         "{path}"
       );
+    }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn explorer_gets_one_quoted_path_with_backslashes() {
+    for (path, expected) in [
+      (r"D:\Rock,Pop", r#""D:\Rock,Pop""#),
+      (r"D:\Live, 2024", r#""D:\Live, 2024""#),
+      ("D:/Music/Riff", r#""D:\Music\Riff""#),
+      (r"\\?\C:\Users\a\bin", r#""C:\Users\a\bin""#),
+      (r"\\nas\music", r#""\\nas\music""#),
+      (r"D:\", r#""D:\""#),
+    ] {
+      let command = explorer(Path::new(path));
+      assert!(command.get_args().eq([expected]), "{command:?}");
     }
   }
 

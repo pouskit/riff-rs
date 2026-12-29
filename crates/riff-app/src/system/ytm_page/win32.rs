@@ -8,6 +8,7 @@
 
 use super::{CLOSED, FromPage, OPENING, Place, SCRIPT, Shared};
 use crate::account_worker::PageError;
+use crate::system::platform::windows::work_area;
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroIsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -23,11 +24,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
   GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_8, ICoreWebView2_19,
 };
 use webview2_com::{PermissionRequestedEventHandler, ProcessFailedEventHandler, take_pwstr};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-  COLOR_WINDOW, GetMonitorInfoW, GetSysColorBrush, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
-  MonitorFromPoint, MonitorFromWindow,
-};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, GetSysColorBrush};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -231,41 +229,19 @@ fn register_class(instance: HINSTANCE) -> Result<(), PageError> {
   registered.map_err(PageError::Window)
 }
 
-/// Work area `[left, top, right, bottom]` of the monitor of `near`, else of the primary monitor.
-fn work_area(near: Option<isize>) -> [i32; 4] {
-  // SAFETY: both calls only read their arguments; an invalid `near` falls back on the primary monitor.
-  let monitor = unsafe {
-    match near {
-      Some(hwnd) if hwnd != 0 => MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTOPRIMARY),
-      _ => MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
-    }
-  };
-  let mut info = MONITORINFO {
-    cbSize: size_of::<MONITORINFO>() as u32,
-    ..Default::default()
-  };
-  // SAFETY: `info` is a valid `MONITORINFO` with `cbSize` set.
-  if unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
-    let r = info.rcWork;
-    [r.left, r.top, r.right, r.bottom]
-  } else {
-    [0, 0, 1280, 720]
-  }
-}
-
 /// Hidden top-level window without owner (an owner on another thread would couple both input queues), sized
 /// for the DPI of the monitor of `near`.
-fn create_window(place: Place, instance: HINSTANCE) -> Result<HWND, PageError> {
+fn create_window(place: Place, title: &str, instance: HINSTANCE) -> Result<HWND, PageError> {
   let work = work_area(match place {
     Place::Visible { near } => near,
     Place::Hidden => None,
   });
-  // SAFETY: the class and title are static, no parent, menu or parameter.
+  // SAFETY: the class is static, the title is copied by the call, no parent, menu or parameter.
   let hwnd = unsafe {
     CreateWindowExW(
       WINDOW_EX_STYLE::default(),
       CLASS_NAME,
-      w!("Sign in to YouTube Music"),
+      &HSTRING::from(title),
       WS_OVERLAPPEDWINDOW,
       work[0],
       work[1],
@@ -345,6 +321,7 @@ impl Drop for Com {
 /// released last.
 pub(super) fn run(
   place: Place,
+  title: &str,
   data_dir: PathBuf,
   shared: &Shared,
   requests: &Receiver<String>,
@@ -353,7 +330,7 @@ pub(super) fn run(
   let mut com = Com::init();
   let instance = instance()?;
   register_class(instance)?;
-  let hwnd = create_window(place, instance)?;
+  let hwnd = create_window(place, title, instance)?;
   let published =
     shared
       .window

@@ -80,6 +80,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Windows without the Visual C++ runtime:** Riff starts. It asked for `VCRUNTIME140.dll`, which a fresh Windows does not have; the runtime is now part of the executable.
+- **Unplugged screen (Windows):** a window, or the mini lyrics, left on a screen that is no longer there opens on the main one, instead of out of reach.
+- **Launch with a sleeping network drive:** the window opens at once when the last track played is on a network share that does not answer. It could take some 20 seconds.
+- **Saving on Windows:** a file read at that moment by an antivirus or a backup is written a little later, instead of not at all.
+- **Open folder (Windows):** a folder whose name holds a comma opens, instead of another one.
+- **Download window:** the cover of the track always shows. It stayed empty when nothing else on the page used it.
+- **Storage settings:** a long folder path goes on to the next line, instead of running under the buttons.
 - **Play button:** pressing Play on a track that is no longer loaded (YouTube refused it, a blind test in a Jam just ended) plays it with the bar in the right state. Until then the sound started while Riff said "paused", so it could not be paused and the guests of a Jam stayed silent. After a blind test in a Jam, the track also resumes where it was.
 - **Downloads:** the file carries the title and the artist shown by Riff. A remix had the name of its YouTube channel as artist.
 - **Next at the end of the queue:** when no radio follows, the sound stops with the bar, instead of playing on while Riff said "paused".

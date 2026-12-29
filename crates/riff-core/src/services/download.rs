@@ -237,14 +237,14 @@ fn present_files(dir: &Path, format: &str, tracks: &[Value]) -> Vec<Option<Strin
     .collect()
 }
 
-/// Reads a folder apart from the async threads; empty if it takes longer than `limit` (network, OneDrive).
-async fn read_within(
+/// Reads a folder apart from the async threads; nothing if it takes longer than `limit` (network, OneDrive).
+pub(super) async fn read_within<T: Default + Send + 'static>(
   limit: Duration,
-  read: impl FnOnce() -> Vec<Option<String>> + Send + 'static,
-) -> Vec<Option<String>> {
+  read: impl FnOnce() -> T + Send + 'static,
+) -> T {
   match tokio::time::timeout(limit, tokio::task::spawn_blocking(read)).await {
-    Ok(Ok(files)) => files,
-    _ => Vec::new(),
+    Ok(Ok(found)) => found,
+    _ => T::default(),
   }
 }
 
@@ -819,7 +819,7 @@ async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
       &with_cover,
     );
     if run_ffmpeg(Some(core), &ffmpeg, &args).await.is_ok() {
-      let _ = fs::rename(&with_cover, &produced);
+      let _ = crate::persist::rename_retry(&with_cover, &produced);
     }
   }
   match finish(made) {

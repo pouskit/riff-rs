@@ -1,8 +1,13 @@
-//! Windows calls of the local channel: user identifier and pipe security descriptor.
+//! Windows calls of the local channel (user identifier and pipe security descriptor), country and screens.
 
+use crate::window::WindowBounds;
 use std::io;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree, POINT, RECT};
 use windows::Win32::Globalization::GetUserDefaultGeoName;
+use windows::Win32::Graphics::Gdi::{
+  GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+  MonitorFromRect, MonitorFromWindow,
+};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -15,6 +20,41 @@ pub fn geo_name() -> Option<String> {
   // The count includes the final zero; 0 is a failure.
   let length = usize::try_from(written).ok()?.checked_sub(1)?;
   String::from_utf16(name.get(..length)?).ok()
+}
+
+/// Work area `[left, top, right, bottom]` of the monitor of `near`, else of the primary monitor.
+pub fn work_area(near: Option<isize>) -> [i32; 4] {
+  // SAFETY: both calls only read their arguments; an invalid `near` falls back on the primary monitor.
+  let monitor = unsafe {
+    match near {
+      Some(hwnd) if hwnd != 0 => MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTOPRIMARY),
+      _ => MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY),
+    }
+  };
+  let mut info = MONITORINFO {
+    cbSize: size_of::<MONITORINFO>() as u32,
+    ..Default::default()
+  };
+  // SAFETY: `info` is a valid `MONITORINFO` with `cbSize` set.
+  if unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+    let r = info.rcWork;
+    [r.left, r.top, r.right, r.bottom]
+  } else {
+    [0, 0, 1280, 720]
+  }
+}
+
+/// Whether the window can be taken by its title bar: enough of it is on a screen.
+pub fn title_bar_on_screen(bounds: WindowBounds) -> bool {
+  let [left, top, right, bottom] = bounds.title_bar();
+  let bar = RECT {
+    left,
+    top,
+    right,
+    bottom,
+  };
+  // SAFETY: the call only reads its argument.
+  !unsafe { MonitorFromRect(&raw const bar, MONITOR_DEFAULTTONULL) }.is_invalid()
 }
 
 /// SID of the process user, in the `S-1-5-21-...` format.
@@ -348,6 +388,31 @@ pub fn dacl_of_pipe(name: &str) -> io::Result<PipeDacl> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_window_far_from_every_screen_is_not_reachable() {
+    let [left, top, right, bottom] = work_area(None);
+    let inside = WindowBounds {
+      x: left,
+      y: top,
+      width: (right - left).unsigned_abs(),
+      height: (bottom - top).unsigned_abs(),
+    };
+    assert!(title_bar_on_screen(inside));
+    for (x, y) in [(90_000, 0), (0, 90_000), (-90_000, 0), (0, -90_000)] {
+      assert!(
+        !title_bar_on_screen(WindowBounds { x, y, ..inside }),
+        "{x} {y}"
+      );
+    }
+  }
+
+  /// A fresh Windows has no Visual C++ runtime, and the installer brings none.
+  #[cfg(target_env = "msvc")]
+  const _: () = assert!(
+    cfg!(target_feature = "crt-static"),
+    ".cargo/config.toml was not applied: the executable would need VCRUNTIME140.dll"
+  );
 
   #[test]
   fn user_id_is_a_sid() {

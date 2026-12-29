@@ -869,6 +869,7 @@ mod tests {
   #[tokio::test]
   #[ignore = "network"]
   async fn the_n0_rendezvous_resolves_a_real_short_code() {
+    use tokio::io::AsyncWriteExt;
     let config = IrohConfig::new(None, None);
     let room = Room([6; ROOM_LEN]);
     let mut listener = IrohListener::bind(&config, room).await.expect("listen");
@@ -876,7 +877,9 @@ mod tests {
     let dialer = IrohDialer::bind(&config).await.expect("dialer");
     let (found_room, addr) = dialer.resolve(&code).await.expect("resolve");
     assert_eq!(found_room, room);
-    let _guest = dialer.connect(&addr).await.expect("connect");
+    let mut guest = dialer.connect(&addr).await.expect("connect");
+    // The host only sees a stream once something is written on it.
+    guest.writer.write_all(b"hi").await.expect("write");
     let accepted = tokio::time::timeout(Duration::from_secs(10), listener.accept())
       .await
       .expect("accept in time");

@@ -1,6 +1,5 @@
 //! Data and configuration folders, binary lookup.
 
-use serde_json::Value;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -254,10 +253,7 @@ fn read_data_dir_setting() -> Option<String> {
   let path = config_path();
   for attempt in 1..=CONFIG_READ_TRIES {
     match fs::read(&path) {
-      Ok(bytes) => {
-        let config = serde_json::from_slice::<Value>(&bytes).ok()?;
-        return normalized(config.get("dataDir")?.as_str());
-      }
+      Ok(bytes) => return data_dir_setting(&bytes),
       Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
       Err(err) if attempt == CONFIG_READ_TRIES => {
         tracing::warn!(path = %path.display(), error = %err, "config.json unreadable, default data folder for this session");
@@ -274,6 +270,15 @@ pub(crate) fn remember_data_dir(configured: Option<&str>) {
   *CONFIGURED_DATA_DIR
     .lock()
     .unwrap_or_else(PoisonError::into_inner) = Some(normalized(configured));
+}
+
+/// `dataDir` of the content of `config.json`.
+fn data_dir_setting(config: &[u8]) -> Option<String> {
+  normalized(
+    crate::persist::parse_object(config)?
+      .get("dataDir")?
+      .as_str(),
+  )
 }
 
 fn normalized(configured: Option<&str>) -> Option<String> {
@@ -569,6 +574,20 @@ pub fn resolve_binary(name: &str) -> Option<PathBuf> {
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
+
+  /// Notepad and PowerShell can write a BOM: the library must not seem lost for it.
+  #[test]
+  fn the_data_folder_is_read_with_or_without_a_bom() {
+    for config in [
+      &br#"{"dataDir":" D:/Riff "}"#[..],
+      b"\xEF\xBB\xBF{\"dataDir\":\"D:/Riff\"}",
+    ] {
+      assert_eq!(data_dir_setting(config).as_deref(), Some("D:/Riff"));
+    }
+    for config in [&b"{}"[..], b"[]", b"not json", br#"{"dataDir":""}"#] {
+      assert_eq!(data_dir_setting(config), None);
+    }
+  }
 
   fn roots() -> Roots {
     Roots {

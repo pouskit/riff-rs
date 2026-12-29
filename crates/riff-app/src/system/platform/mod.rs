@@ -1,5 +1,7 @@
 //! One implementation per platform. Only Windows is compiled and tested on the development machine.
 
+use crate::window::WindowBounds;
+
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
@@ -46,6 +48,30 @@ pub fn prefers_reduced_motion() -> bool {
   #[cfg(not(windows))]
   {
     false
+  }
+}
+
+/// Work area of the main screen for a window that can no longer be reached: its title bar is on no screen (monitor
+/// unplugged since). `None`: nothing to do. In physical pixels, once the event loop exists (DPI awareness).
+#[must_use]
+pub fn rescue_area(bounds: WindowBounds) -> Option<WindowBounds> {
+  #[cfg(windows)]
+  {
+    if windows::title_bar_on_screen(bounds) {
+      return None;
+    }
+    let [left, top, right, bottom] = windows::work_area(None);
+    Some(WindowBounds {
+      x: left,
+      y: top,
+      width: right.abs_diff(left),
+      height: bottom.abs_diff(top),
+    })
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = bounds;
+    None
   }
 }
 

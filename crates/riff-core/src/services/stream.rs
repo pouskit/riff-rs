@@ -293,6 +293,10 @@ fn find_cached_file_by_meta(core: &Core, title: &str, artist: &str) -> Option<Pa
   None
 }
 
+/// Longest wait for the downloads folder: a network drive that does not answer holds a reading for some 20 s on
+/// Windows, and the track is then played online.
+const DOWNLOADS_WAIT: Duration = Duration::from_secs(1);
+
 static DOWNLOADS_INDEX: Mutex<(u64, Option<HashMap<String, String>>)> = Mutex::new((0, None));
 
 // A download or an encoding just added a file: the index is rebuilt at the next search.
@@ -1012,10 +1016,12 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
       &json!({ "success": true, "isLocal": true, "streamUrl": local_track_url(base, &id) }),
     );
   }
-  let downloaded_name = if title.is_empty() && artist.is_empty() {
-    None
-  } else {
-    find_downloaded_file(&title, &artist)
+  let downloaded_name = {
+    let (title, artist) = (title.clone(), artist.clone());
+    super::download::read_within(DOWNLOADS_WAIT, move || {
+      find_downloaded_file(&title, &artist)
+    })
+    .await
   };
 
   if !for_share && let Some(file) = cached_file.take() {

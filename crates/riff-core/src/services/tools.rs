@@ -634,7 +634,7 @@ async fn install_yt_dlp(core: &Core, client: &Http) -> Result<(), InstallError> 
     return Err((BAD_CHECKSUM, "yt-dlp checksum mismatch".into()));
   }
   make_executable(&tmp);
-  fs::rename(&tmp, &target).map_err(|e| (WRITE_FAILED, e.to_string()))?;
+  persist::rename_retry(&tmp, &target).map_err(|e| (WRITE_FAILED, e.to_string()))?;
   write_mark(&bin, Tool::YtDlp, &[file_name]);
   Ok(())
 }
@@ -644,7 +644,7 @@ fn copy_in_place(source: &Path, dest: &Path) -> Result<(), String> {
   let part = PathBuf::from(format!("{}.part", dest.display()));
   let done = fs::copy(source, &part).and_then(|_| {
     make_executable(&part);
-    fs::rename(&part, dest)
+    persist::rename_retry(&part, dest)
   });
   done.map_err(|e| {
     let _ = fs::remove_file(&part);

@@ -22,7 +22,7 @@ pub const CURRENT_VERSION: u64 = 2;
 /// Largest JSON file loaded in memory.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Pauses before each new rename attempt after `PermissionDenied`.
+/// Pauses before each new attempt to rename a file held by another program.
 const RENAME_RETRY_MS: [u64; 3] = [20, 50, 100];
 /// Pauses before each new read attempt (3 attempts in total).
 const READ_RETRY_MS: [u64; 2] = [20, 50];
@@ -44,6 +44,13 @@ fn sibling_name(path: &Path, suffix: &str) -> io::Result<PathBuf> {
   Ok(path.with_file_name(full))
 }
 
+/// Whether another program holds the file. Windows answers "access denied" for the target, but a sharing (32) or
+/// lock (33) violation for the source, and `io::ErrorKind` names neither.
+fn is_held(err: &io::Error) -> bool {
+  err.kind() == io::ErrorKind::PermissionDenied
+    || (cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33)))
+}
+
 /// Renames, waiting a moment for a file held by another program (antivirus on Windows).
 ///
 /// # Errors
@@ -52,7 +59,7 @@ pub fn rename_retry(from: &Path, to: &Path) -> io::Result<()> {
   let mut delays = RENAME_RETRY_MS.iter();
   loop {
     match fs::rename(from, to) {
-      Err(err) if err.kind() == io::ErrorKind::PermissionDenied => match delays.next() {
+      Err(err) if is_held(&err) => match delays.next() {
         Some(ms) => std::thread::sleep(Duration::from_millis(*ms)),
         None => return Err(err),
       },
@@ -689,6 +696,32 @@ mod tests {
     reader.join().unwrap();
     assert!(tmp_files(&tmp).is_empty());
     assert!(parse_object(&fs::read(&*path).unwrap()).is_some());
+  }
+
+  /// An antivirus or a backup reads the file without sharing its removal: held at the source, Windows answers 32,
+  /// which is not `PermissionDenied`.
+  #[cfg(windows)]
+  #[test]
+  fn a_file_held_for_a_moment_is_renamed_once_released() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = dir("held");
+    let (from, to) = (tmp.join("new.tmp"), tmp.join("data.json"));
+    for held in [&from, &to] {
+      fs::write(&from, b"new").unwrap();
+      fs::write(&to, b"old").unwrap();
+      let guard = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(held)
+        .unwrap();
+      let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(60));
+        drop(guard);
+      });
+      rename_retry(&from, &to).unwrap();
+      release.join().unwrap();
+      assert_eq!(fs::read(&to).unwrap(), b"new");
+    }
   }
 
   #[test]

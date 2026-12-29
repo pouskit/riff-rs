@@ -216,7 +216,10 @@ fn name<'a>(p: Palette, label: String) -> Element<'a, Message> {
 
 /// Description : `.setting-hint` (78 %, interligne 1,35) ou texte en ligne de 12 px en `outline` plein.
 fn hint<'a>(p: Palette, hinted: bool, label: String) -> Element<'a, Message> {
-  let line = text(label).size(tokens::settings::HINT_TEXT);
+  // A Windows path has nowhere to wrap: it breaks anywhere instead of running under the buttons.
+  let line = text(label)
+    .size(tokens::settings::HINT_TEXT)
+    .wrapping(text::Wrapping::WordOrGlyph);
   if hinted {
     line
       .line_height(tokens::settings::HINT_LINE)

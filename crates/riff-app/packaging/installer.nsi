@@ -4,6 +4,7 @@
 ;   $LOCALAPPDATA\Riff (natif) is the app data folder (riff-core, paths.rs: NATIVE_DIR_NAME);
 ; - running app: only the installed copy counts, and a silent run first gives it 5 seconds to close;
 ; - with `/R`, the app restarts after a failed installation too;
+; - the link schemes are named after the product (upstream writes an undefined constant as is);
 ; - uninstall: the link schemes are removed (upstream `!if` never matched), the "Start with Windows" entry too;
 ; - uninstall: "Delete my YouTube session" replaces the choice to delete the app data.
 ; Set the compression algorithm.
@@ -520,7 +521,7 @@ Section Install
   ; Register deep links
   {{#each deep_link_protocols as |protocol| ~}}
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "URL Protocol" ""
-    WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "" "URL:${BUNDLEID} protocol"
+    WriteRegStr SHCTX "Software\Classes\\{{protocol}}" "" "URL:${PRODUCTNAME}"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
     WriteRegStr SHCTX "Software\Classes\\{{protocol}}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
   {{/each}}

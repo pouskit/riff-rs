@@ -60,7 +60,8 @@ use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
 use crate::window::{
-  self as chrome, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState, WindowTracker,
+  self as chrome, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState, WindowBounds,
+  WindowTracker,
 };
 use crate::ytm_sync::TakeoutSongs;
 use iced::advanced::widget::operation::{self, focusable};
@@ -1822,6 +1823,11 @@ impl App {
         images::SIZE_HERO,
       );
     }
+    if let (Some(crate::ui::Modal::Download), Some(track)) =
+      (&self.ui.modal, &self.ui.download.track)
+    {
+      add(track.thumb_url(), images::SIZE_CARD);
+    }
     if let Some(crate::ui::Modal::TrackArt(track)) = &self.ui.modal {
       add(self.cover_of(track), images::SIZE_ROW);
       add(self.banner_preview(track), images::SIZE_ROW);
@@ -2613,7 +2619,14 @@ impl Program {
   /// # Panics
   /// The audio engine control thread did not start.
   pub fn boot(args: &StartArgs, mut main_settings: window::Settings) -> (Self, Task<Message>) {
-    let saved_window = PersistedWindowState::read(&paths::window_state_path());
+    let mut saved_window = PersistedWindowState::read(&paths::window_state_path());
+    if let Some(saved) = &mut saved_window
+      && let Some(area) = crate::system::platform::rescue_area(saved.bounds)
+    {
+      tracing::info!(?saved.bounds, "window left on a missing screen, moved to the main one");
+      saved.bounds = saved.bounds.moved_into(area);
+      main_settings = saved.settings();
+    }
     let storage = LegacyStorage::open(&riff_core::adopt::import_storage_path());
     // First launch: the import offer is decided BEFORE any `load_or_import`, which would write the files.
     let data_files = [settings::settings_path(), user_data::user_data_path()];
@@ -3277,7 +3290,8 @@ impl Program {
   fn start_sign_in(&mut self) -> Task<Message> {
     let ended = |result| Message::Manage(ManageMessage::YtmSignInEnded(result));
     self.account = None;
-    match crate::system::ytm_page::sign_in(self.system.hwnd()) {
+    let title = self.app.i18n.t("Sign in to YouTube");
+    match crate::system::ytm_page::sign_in(self.system.hwnd(), title) {
       Ok((cancel, login)) => {
         self.login_cancel = Some(cancel);
         Task::future(async move { ended(login.await.map(|_| ())) })
@@ -3716,11 +3730,19 @@ const fn mini_level(on_top: bool) -> window::Level {
   }
 }
 
-/// Mini lyrics window (decision 6): borderless, position and size restored.
+/// Mini lyrics window (decision 6): borderless, position and size restored, unless its screen is gone.
 fn mini_settings(saved: MiniWindow) -> window::Settings {
+  let size = Size::new(saved.width, saved.height);
+  let position = Point::new(saved.x, saved.y);
+  // Its scale is only known once it is open: taken as 1, which brings the bounds closer to the main screen.
+  let bounds = WindowBounds::from_logical(position, size, 1.0, Size::ZERO);
+  let position = crate::system::platform::rescue_area(bounds).map_or(position, |area| {
+    let moved = bounds.moved_into(area);
+    Point::new(moved.x as f32, moved.y as f32)
+  });
   window::Settings {
-    size: Size::new(saved.width, saved.height),
-    position: window::Position::Specific(Point::new(saved.x, saved.y)),
+    size,
+    position: window::Position::Specific(position),
     min_size: Some(Size::new(240.0, 120.0)),
     decorations: false,
     exit_on_close_request: false,
@@ -4768,7 +4790,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         let name = riff_core::local_media::account_export_name(&payload);
         let Some(file) = dialog
           .set_file_name(name)
-          .add_filter("Riff account", &["rfacc"])
+          .add_filter("Riff", &["rfacc"])
           .save_file()
           .await
         else {
@@ -4791,7 +4813,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::PickAccount => pick_dialog().then(|dialog| {
       Task::future(async move {
         let Some(file) = dialog
-          .add_filter("Riff account", &["rfacc", "json"])
+          .add_filter("Riff", &["rfacc", "json"])
           .pick_file()
           .await
         else {

@@ -134,8 +134,8 @@ struct Open {
   events: UnboundedReceiver<FromPage>,
 }
 
-/// Starts the thread of a page. Checks the PC first: no window on any error.
-fn open(place: Place) -> Result<Open, PageError> {
+/// Starts the thread of a page. Checks the PC first: no window on any error. `title` is only seen on a visible one.
+fn open(place: Place, title: String) -> Result<Open, PageError> {
   if let Some(variable) = blocking_variable(|name| std::env::var_os(name)) {
     tracing::warn!(variable, "account page refused: WebView2 variable set");
     return Err(PageError::Environment(variable));
@@ -154,7 +154,14 @@ fn open(place: Place) -> Result<Open, PageError> {
     .name(super::YTM_PAGE_THREAD.into())
     .spawn(move || {
       let result = catch_unwind(AssertUnwindSafe(|| {
-        win32::run(place, profile_dir(), &thread_shared, &inbox, &sender)
+        win32::run(
+          place,
+          &title,
+          profile_dir(),
+          &thread_shared,
+          &inbox,
+          &sender,
+        )
       }))
       .unwrap_or_else(|_| Err(PageError::WebView("panic".into())));
       thread_shared.window.store(CLOSED, Ordering::SeqCst);
@@ -175,6 +182,7 @@ fn open(place: Place) -> Result<Open, PageError> {
 /// Any [`PageError`] that prevents the window from opening.
 pub fn sign_in(
   near: Option<isize>,
+  title: String,
 ) -> Result<
   (
     SignInCancel,
@@ -182,7 +190,7 @@ pub fn sign_in(
   ),
   PageError,
 > {
-  let page = open(Place::Visible { near })?;
+  let page = open(Place::Visible { near }, title)?;
   let cancel = SignInCancel(Arc::clone(&page.window.0));
   Ok((cancel, async move {
     let Open {
@@ -237,7 +245,7 @@ impl Opener for HiddenPages {
 
   async fn open(&self) -> Result<HiddenPage, PageError> {
     // The runtime version is read from the registry and the disk.
-    let page = tokio::task::spawn_blocking(|| open(Place::Hidden))
+    let page = tokio::task::spawn_blocking(|| open(Place::Hidden, String::new()))
       .await
       .map_err(|_| PageError::WebView("open".into()))??;
     let mut events = page.events;
