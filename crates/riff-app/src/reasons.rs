@@ -2,17 +2,18 @@
 //! "Your listening" tells of what Riff keeps of it all.
 
 use crate::app::{App, Effect};
+use crate::daily_mixes::mix_without;
 use crate::now_row::{NowTaken, Reason};
 use crate::player::Asked;
 use crate::refusals::Refusal;
 use crate::screens::Screen;
 use crate::song_mixes::{FROM_LIBRARY, work_of};
-use crate::taste::{FOR_YOU, HABITS, NEXT, NOW, Row, Songs, Wanted, song_id};
+use crate::taste::{FOR_YOU, HABITS, MIXES, NEXT, NOW, Row, Songs, Wanted, song_id};
 use crate::ui::ListId;
 use crate::undo::Undo;
 use crate::user_data::{DailyMixes, SongMixes, Track};
 use crate::widgets::dialog::Dialog;
-use riff_taste::{Origin, Routine, SongId, Usage, Why};
+use riff_taste::{Origin, Routine, Signal, SongId, Usage, Why};
 
 /// Listens under which the hours say nothing.
 const HOURS_MIN: u32 = 30;
@@ -73,7 +74,8 @@ const fn proposed(origin: Origin) -> Option<Row> {
   match origin {
     Origin::Now => Some(NOW),
     Origin::ForYou => Some(FOR_YOU),
-    Origin::Autoplay | Origin::Mix => Some(NEXT),
+    Origin::Mix => Some(MIXES),
+    Origin::Autoplay => Some(NEXT),
     _ => None,
   }
 }
@@ -100,6 +102,7 @@ const fn sentence(reason: Reason) -> &'static str {
   }
 }
 
+const SAME_KIND: &str = "It goes with the other songs of this mix, which you listen to together.";
 const GENERAL: &str = "Riff proposed it from what it knows of your taste.";
 
 impl App {
@@ -112,7 +115,7 @@ impl App {
     match list {
       Some((ListId::Now, _)) => Some(NOW),
       Some((ListId::SongMixes, _)) => Some(FOR_YOU),
-      Some((ListId::Album, _)) => self.ui.album.is_mix().then_some(NEXT),
+      Some((ListId::Album, _)) => self.ui.album.is_mix().then_some(MIXES),
       Some((ListId::Queue, at)) => {
         let mut place = self.player.asked_places(at, at.saturating_add(1));
         proposed(place.next()?.origin)
@@ -160,6 +163,12 @@ impl App {
     // What the figures or the likes contradict is not said.
     let by_reason = |reason| {
       let recent = |last: i64| self.clock.ms().saturating_sub(last) < LAST_DAYS_MS;
+      // "Rediscover" also holds likes hardly played.
+      let liked = row == MIXES
+        && reason == Reason::LeftAside
+        && self.data.is_favorite(track)
+        && stat.is_none_or(|stat| stat.plays < 5);
+      let reason = if liked { Reason::Liked } else { reason };
       let held = match reason {
         Reason::Recent => stat.is_none_or(|stat| recent(stat.last)),
         Reason::Liked => self.data.is_favorite(track),
@@ -177,6 +186,7 @@ impl App {
       return by_reason(reason);
     }
     match self.taste_why(row, &id) {
+      Some((Why::Signal(Signal::WorldDevice), _)) if row == MIXES => self.i18n.t(SAME_KIND),
       Some((why @ Why::Signal(_), at)) => {
         by_reason(Reason::of(&why, at.hour(), self.day_off_at(at)))
       }
@@ -239,11 +249,14 @@ impl App {
       .map(|all| {
         let before = all.clone();
         for mix in &mut all.mixes {
-          mix.tracks.retain(|track| !gone(track));
+          mix_without(mix, &gone);
         }
         all.mixes.retain(|mix| !mix.tracks.is_empty());
         (before, mix_ids(all, &platform))
       });
+    // Those that wait for the next visit were drawn before the refusal.
+    let waiting = self.every_mixes().flat_map(|all| &mut all.mixes);
+    waiting.for_each(|mix| mix_without(mix, &gone));
     let album = &mut self.ui.album;
     let album = (album.is_mix() && album.tracks.iter().any(&gone)).then(|| {
       let before = album.tracks.clone();

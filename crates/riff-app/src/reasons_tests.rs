@@ -200,6 +200,15 @@ fn every_reason_of_the_engine_has_its_sentence() {
     let body = why(&app, 20, FOR_YOU);
     assert!(body.contains(sentence), "{signal:?}: {body}");
   }
+  // In a mix, the world is told, and a like hardly played is not said to have been played a lot.
+  for (signal, sentence) in [
+    (Signal::WorldDevice, "the other songs of this mix"),
+    (Signal::Plays180, "You liked it."),
+  ] {
+    app.taste_give(MIXES, vec![proposal(20, Why::Signal(signal))]);
+    let body = why(&app, 20, MIXES);
+    assert!(body.contains(sentence), "{signal:?}: {body}");
+  }
   // Nothing that the likes deny.
   app.taste_give(FOR_YOU, vec![proposal(21, Why::Signal(Signal::Liked))]);
   assert_eq!(why(&app, 21, FOR_YOU), GENERAL);

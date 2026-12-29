@@ -2,7 +2,7 @@
 
 mod support;
 
-use riff_taste::{End, Engine, Listen, Now, Usage, Weights};
+use riff_taste::{End, Engine, Listen, Now, Page, Usage, Weights};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use support::{World, at, home, id, listen};
@@ -133,4 +133,47 @@ fn choices_are_learned_without_being_waited_for() {
     "replayed in {replayed:?}"
   );
   assert!(learned < Duration::from_millis(1), "learned in {learned:?}");
+}
+
+#[test]
+fn the_mixes_of_twenty_thousand_songs_are_not_waited_for() {
+  let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+  let mut world = World::default();
+  for n in 0..20_000 {
+    world.add(&format!("s{n}"));
+    world.songs[n].artists = vec![format!("Artist {}", n % 3000)];
+  }
+  // A full reserve: songs never heard listed around some of the known ones.
+  for n in 0..5_000 {
+    let near = (0..25).map(|i| id(&format!("new{}", (n * 4 + i) % 20_000)));
+    let same = (1..25).map(|i| id(&format!("s{}", (n + i) % 20_000)));
+    world
+      .pages
+      .extend(Page::new(id(&format!("s{n}")), 0, near.chain(same)));
+  }
+  for n in 0..20_000 {
+    let mut new = support::song(&format!("new{n}"), &format!("New {n}"), "Someone", 200);
+    new.artists = vec![format!("Artist {}", n % 3000)];
+    world.songs.push(new);
+  }
+  for n in 0..60_000_u64 {
+    let start = at(
+      400 - (n / 150) as i64,
+      8.0 + (n % 150 / 10) as f64 + (n % 10) as f64 * 0.06,
+    );
+    world.play(&format!("s{}", n * 7 % 20_000), start);
+  }
+  let noon = at(0, 12.0);
+  let engine = world.engine(noon);
+  let took = (0..10)
+    .map(|_| {
+      let clock = Instant::now();
+      let mixes = engine.mixes(&home(noon), 20);
+      assert!(!mixes.worlds.is_empty());
+      clock.elapsed()
+    })
+    .min()
+    .unwrap();
+  println!("mixes {took:?}");
+  assert!(took < Duration::from_millis(60), "mixes in {took:?}");
 }

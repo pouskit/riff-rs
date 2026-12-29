@@ -13,19 +13,19 @@ const DAMPING: f64 = 8.0;
 const FILE_RANK: f64 = 25.0;
 const PER_SOURCE: usize = 8;
 
-struct Found {
+pub(crate) struct Found {
   /// Best first, its score the logarithm of the formula.
-  ranked: Ranked,
+  pub ranked: Ranked,
   /// The known song that weighs the most, `NONE` for a file found by its artist or folder alone.
-  source: u32,
-  new_artist: bool,
+  pub source: u32,
+  pub new_artist: bool,
 }
 
 fn fits(info: &Info) -> bool {
   !info.upload || info.seconds.is_some_and(|s| (60..=900).contains(&s))
 }
 
-fn found(table: &Table, view: &State, at: &At, gate: &Gate) -> Vec<Found> {
+pub(crate) fn found(table: &Table, view: &State, at: &At, gate: &Gate) -> Vec<Found> {
   let songs = table.groups.len();
   let mut sum = vec![0.0; songs];
   let mut best = vec![(0.0, NONE); songs];

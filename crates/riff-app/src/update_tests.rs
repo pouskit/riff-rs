@@ -18,6 +18,7 @@ use crate::settings::NativeSettings;
 use crate::stream::{Playable, ResolveError};
 use crate::system::idle::Gestures;
 use crate::system::idle::tests::Fake;
+use crate::taste::MIXES;
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
@@ -1551,50 +1552,6 @@ fn the_radio_does_not_start_when_every_card_is_blocked() {
 }
 
 #[test]
-fn a_failed_refresh_keeps_the_daily_mixes_and_a_good_one_replaces_them() {
-  let mut app = app_with(UserData {
-    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
-    ..UserData::default()
-  });
-  let old = DailyMixes {
-    day: Some("2026-11-17".to_string()),
-    mixes: vec![DailyMix {
-      id: Some("old".to_string()),
-      tracks: tracks(&["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"]),
-      ..DailyMix::default()
-    }],
-  };
-  app.data.daily_mixes = Some(old.clone());
-  let day = |effects: &[Effect]| {
-    effects.iter().find_map(|effect| match effect {
-      Effect::GenerateMixes { day, .. } => Some(day.clone()),
-      _ => None,
-    })
-  };
-  let ready = |day: &str, tracks: Vec<Track>| UiMessage::MixReady {
-    day: day.to_string(),
-    id: "new".to_string(),
-    title: "Daily Mix 1".to_string(),
-    artists: Vec::new(),
-    tracks,
-  };
-  let today = day(&ui(&mut app, UiMessage::HomeRefresh)).expect("mixes asked");
-  ui(&mut app, ready(&today, Vec::new()));
-  ui(&mut app, UiMessage::MixesDone);
-  assert_eq!(app.data.daily_mixes, Some(old.clone()));
-  assert!(!app.ui.home.mixes_busy && app.ui.home.mixes_next.is_none());
-
-  ui(&mut app, UiMessage::HomeRefresh);
-  let eight = tracks(&["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]);
-  ui(&mut app, ready(&today, eight));
-  assert_eq!(app.data.daily_mixes, Some(old), "shown until the end");
-  ui(&mut app, UiMessage::MixesDone);
-  let mixes = app.data.daily_mixes.as_ref().unwrap();
-  assert_eq!(mixes.mixes.len(), 1);
-  assert_eq!(mixes.mixes[0].id.as_deref(), Some("new"));
-}
-
-#[test]
 fn the_home_spinners_ask_for_frames_only_while_one_is_shown() {
   let mut app = launched_on(Screen::Home);
   app.home_spinner.enabled = true;
@@ -1619,55 +1576,6 @@ fn the_home_spinners_ask_for_frames_only_while_one_is_shown() {
   assert_eq!(app.trending_spinner.start, None);
   app.now += Duration::from_secs(5);
   assert!(!app.animation_needed());
-}
-
-#[test]
-fn each_home_spinner_restarts_when_riff_recreates_its_node() {
-  let pause = || std::thread::sleep(Duration::from_millis(3));
-  let mut app = launched_on(Screen::Home);
-  app.home_spinner.enabled = true;
-  app.trending_spinner.enabled = true;
-  app.ui.home.trending.clear();
-  app.ui.home.trending_loading = true;
-  app.ui.home.mixes_busy = true;
-  app.ui.home.mixes_planned = 3;
-  app.data.daily_mixes = Some(DailyMixes::default());
-  // `renderSpotifyHome` inserts both families in the same render: common start.
-  app.update(Message::Navigate(Screen::Home));
-  let first = app.home_spinner.start.expect("reserved cards");
-  assert_eq!(app.trending_spinner.start, Some(first));
-  // A mix received restarts `renderMadeForYou`: the cards restart, the trends keep their node.
-  pause();
-  let ready = UiMessage::MixReady {
-    day: "2026-11-03".into(),
-    id: "daily-mix-1".into(),
-    title: "Daily Mix 1".into(),
-    artists: vec!["A".into()],
-    tracks: tracks(&["1", "2", "3", "4", "5", "6", "7", "8"]),
-  };
-  ui(&mut app, ready);
-  let second = app.home_spinner.start.expect("reserved cards");
-  assert!(second > first, "recreated");
-  assert_eq!(app.trending_spinner.start, Some(first), "kept");
-  // An event without card render touches no start.
-  pause();
-  app.update(Message::Navigate(Screen::Home));
-  assert_eq!(app.home_spinner.start, Some(second));
-  assert_eq!(app.trending_spinner.start, Some(first));
-  // The end of the generation renders the cards one last time: "For you" waiting for its songs restarts.
-  app.ui.home.songs_busy = true;
-  pause();
-  ui(&mut app, UiMessage::MixesDone);
-  let third = app.home_spinner.start.expect("\"For you\" row");
-  assert!(third > second);
-  assert_eq!(app.trending_spinner.start, Some(first));
-  // Leaving the home then returning recreates everything (`display: none`), at the same instant.
-  app.update(Message::Navigate(Screen::Library));
-  pause();
-  app.update(Message::Navigate(Screen::Home));
-  let back = app.home_spinner.start.expect("retour");
-  assert!(back > third);
-  assert_eq!(app.trending_spinner.start, Some(back));
 }
 
 #[test]
@@ -2401,59 +2309,22 @@ fn skipping_early_in_my_wave_is_remembered() {
 }
 
 #[test]
-fn mixes_are_kept_for_the_day_only_with_enough_tracks() {
+fn a_mix_opens_as_a_list_that_is_rated() {
   let mut app = app();
-  let ready = |tracks: Vec<Track>| UiMessage::MixReady {
-    day: "2026-11-03".into(),
-    id: "daily-mix-1".into(),
-    title: "Daily Mix 1".into(),
-    artists: vec!["A".into()],
-    tracks,
-  };
-  assert_eq!(ui(&mut app, ready(tracks(&["a"]))), Vec::new());
-  assert!(app.data.daily_mixes.is_none());
-  ui(
-    &mut app,
-    ready(tracks(&["1", "2", "3", "4", "5", "6", "7", "8"])),
-  );
-  assert_eq!(app.data.daily_mixes.as_ref().unwrap().mixes.len(), 1);
+  app.data.daily_mixes = Some(DailyMixes {
+    day: Some("2026-11-03".into()),
+    mixes: vec![DailyMix {
+      id: Some("daily-mix-1".into()),
+      tracks: tracks(&["1", "2", "3", "4", "5", "6", "7", "8"]),
+      ..DailyMix::default()
+    }],
+  });
   ui(&mut app, UiMessage::OpenMix(0));
   assert_eq!(app.screen, Screen::Album);
   assert!(app.ui.album.is_mix());
   assert_eq!(app.ui.album.tracks.len(), 8);
   ui(&mut app, UiMessage::RateMix(false));
   assert_eq!(app.data.mix_rating("daily-mix-1"), Some("dislike"));
-}
-
-#[test]
-fn a_daily_mix_drops_the_blocked_tracks_before_it_is_kept() {
-  let mut app = app();
-  app.data.toggle_block_track(&track("b1"));
-  app.data.toggle_block_artist("Artiste b2");
-  let ready = |tracks: Vec<Track>| UiMessage::MixReady {
-    day: "2026-11-03".into(),
-    id: "daily-mix-1".into(),
-    title: "Daily Mix 1".into(),
-    artists: vec!["A".into()],
-    tracks,
-  };
-  ui(
-    &mut app,
-    ready(tracks(&[
-      "1", "2", "3", "4", "5", "6", "7", "8", "b1", "b2",
-    ])),
-  );
-  let mixes = app.data.daily_mixes.as_ref().unwrap();
-  assert_eq!(mixes.mixes[0].tracks.len(), 8);
-  ui(
-    &mut app,
-    ready(tracks(&["1", "2", "3", "4", "5", "6", "7", "b1"])),
-  );
-  assert_eq!(
-    app.data.daily_mixes.as_ref().unwrap().mixes.len(),
-    1,
-    "seven healthy tracks are not enough"
-  );
 }
 
 #[test]
@@ -6394,21 +6265,6 @@ fn a_blocked_song_takes_its_reason_with_it() {
 }
 
 #[test]
-fn the_daily_mixes_are_asked_without_vibe() {
-  let mut app = app_with(UserData {
-    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
-    ..UserData::default()
-  });
-  let effects = ui(&mut app, UiMessage::HomeRefresh);
-  assert!(
-    effects
-      .iter()
-      .any(|effect| matches!(effect, Effect::GenerateMixes { .. }))
-  );
-  assert!(!asks(&effects, "/api/vibe"));
-}
-
-#[test]
 fn a_hidden_section_asks_for_nothing() {
   let six = || {
     app_with(UserData {
@@ -6422,19 +6278,14 @@ fn a_hidden_section_asks_for_nothing() {
       ..UserData::default()
     })
   };
-  let mixes = |effects: &[Effect]| {
-    effects
-      .iter()
-      .any(|effect| matches!(effect, Effect::GenerateMixes { .. }))
-  };
   let mut app = six();
   app.settings.home_hidden = vec!["sp-made-sec".to_string()];
-  let effects = ui(&mut app, UiMessage::HomeRefresh);
-  assert!(songs_asked(&app).is_none() && mixes(&effects));
+  ui(&mut app, UiMessage::HomeRefresh);
+  assert!(songs_asked(&app).is_none() && app.taste_waits(MIXES));
   let mut app = six();
   app.settings.home_hidden = vec!["sp-songs-sec".to_string()];
-  let effects = ui(&mut app, UiMessage::HomeRefresh);
-  assert!(songs_asked(&app).is_some() && !mixes(&effects));
+  ui(&mut app, UiMessage::HomeRefresh);
+  assert!(songs_asked(&app).is_some() && !app.taste_waits(MIXES));
 }
 
 #[test]
@@ -6607,38 +6458,6 @@ fn asks(effects: &[Effect], wanted: &str) -> bool {
 }
 
 #[test]
-fn daily_mixes_of_replaced_data_are_dropped_and_asked_again() {
-  let mut app = app_with(UserData {
-    favorites: tracks(&["1", "2", "3", "4", "5", "6"]),
-    ..UserData::default()
-  });
-  let generated = |effects: &[Effect]| {
-    effects.iter().find_map(|effect| match effect {
-      Effect::GenerateMixes { day, .. } => Some(day.clone()),
-      _ => None,
-    })
-  };
-  let day = generated(&ui(&mut app, UiMessage::HomeRefresh)).expect("mixes asked");
-  app.data.daily_mixes = None;
-  app.drop_pending_mixes();
-  ui(
-    &mut app,
-    UiMessage::MixReady {
-      day,
-      id: "old".to_string(),
-      title: "Daily Mix 1".to_string(),
-      artists: Vec::new(),
-      tracks: tracks(&["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]),
-    },
-  );
-  assert!(
-    app.data.daily_mixes.is_none(),
-    "a mix of the previous library"
-  );
-  assert!(generated(&ui(&mut app, UiMessage::MixesDone)).is_some());
-}
-
-#[test]
 fn a_block_that_empties_the_song_row_lets_it_be_asked_again() {
   let mut app = song_library();
   ui(&mut app, UiMessage::HomeRefresh);
@@ -6668,12 +6487,10 @@ fn a_network_return_during_a_failing_request_asks_once_more() {
   };
   let effects = ui(&mut app, reply(1));
   assert!(effects.is_empty(), "songs are still being asked");
-  let mut effects = ui(&mut app, UiMessage::MixesDone);
-  effects.extend(ui(&mut app, song_reply(token, &day, 0)));
+  let effects = ui(&mut app, song_reply(token, &day, 0));
   let (token, day) = songs_asked(&app).expect("asked again");
   assert!(asks(&effects, "/api/ytm/charts"));
   ui(&mut app, reply(2));
-  ui(&mut app, UiMessage::MixesDone);
   let effects = ui(&mut app, song_reply(token, &day, 0));
   assert!(effects.is_empty(), "only once per return");
   assert!(songs_asked(&app).is_none());

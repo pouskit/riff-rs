@@ -18,7 +18,7 @@ use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
 use crate::ui::{AlbumView, ListId, ListRef, UiMessage};
 use crate::ui_ids::named;
-use crate::user_data::SavedAlbum;
+use crate::user_data::{AlbumKind, SavedAlbum};
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
@@ -35,7 +35,11 @@ const UNKNOWN_ARTIST: &str = "unknown artist";
 /// Details line `#album-detail-count`: type, year, track count.
 fn meta_line(i18n: &I18n, album: &SavedAlbum, count: usize) -> String {
   [
-    Some(i18n.t(album.kind.as_deref().unwrap_or("Album"))),
+    Some(i18n.t(match album.list_kind() {
+      // Of the day or of the moment.
+      AlbumKind::Mix => "Mix",
+      _ => album.kind.as_deref().unwrap_or("Album"),
+    })),
     album.year.clone().filter(|year| !year.is_empty()),
     (count > 0).then(|| i18n.count(count, "1 track", "{count} tracks")),
   ]
