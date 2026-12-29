@@ -982,3 +982,49 @@ fn what_was_cleared_while_recommendations_were_off_is_not_read_again() {
   settle(&mut app, effects, &dir);
   assert_eq!(app.taste.saved(), Some(Saved::default()));
 }
+
+/// The answer of a daily read of Last.fm that brought `listens`.
+fn daily(app: &mut App, dir: &Path, at: i64) -> Vec<Effect> {
+  let past = Past::Lastfm {
+    scrobbles: Arc::new(vec![riff_core::services::lastfm::Scrobble {
+      artist: "Painter 1".into(),
+      title: "Invented 1".into(),
+      at,
+    }]),
+    library: Vec::new(),
+  };
+  app.ui.manage.lastfm.read = Some(crate::manage::LastfmRead {
+    silent: true,
+    importing: true,
+    ..Default::default()
+  });
+  let Some(Effect::ImportListens(from, mut import)) = app.import_past(ImportFrom::Lastfm, past)
+  else {
+    panic!("no import");
+  };
+  import.dir = dir.to_path_buf();
+  let imported = import.run().map(Box::new);
+  assert!(imported.is_ok());
+  app.update(Message::ListenLogImported(from, imported))
+}
+
+#[test]
+fn a_daily_read_keeps_what_was_learned_and_rebuilds_only_for_a_new_listen() {
+  let dir = TempDir::new("taste-daily");
+  let mut app = app(&dir);
+  let effects = import(&mut app, &dir);
+  settle(&mut app, effects, &dir);
+  let before = learned(&app).clone();
+  assert_ne!(before, Weights::default());
+  let at = app.clock.ms() / 1000 - 60;
+  let rebuilt = job(daily(&mut app, &dir, at), &dir).expect("a new listen");
+  assert!(matches!(
+    &rebuilt.orders[..],
+    [Order::Rebuild(input)] if input.weights == Some(before.clone())
+  ));
+  done(&mut app, rebuilt);
+  assert!(
+    job(daily(&mut app, &dir, at), &dir).is_none(),
+    "nothing new"
+  );
+}

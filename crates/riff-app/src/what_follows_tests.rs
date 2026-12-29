@@ -768,6 +768,105 @@ fn leaving_a_world_proposes_none_of_it() {
 }
 
 #[test]
+fn leaving_a_song_of_no_world_leaves_its_artist() {
+  // Forty songs of ten bands, no page and no session in common: no world.
+  let song = |n: usize| Song {
+    id: SongId::new(&format!("loose{n:02}")),
+    title: format!("Loose {n}"),
+    artist: format!("Band {}", n % 10),
+    artists: vec![format!("Band {}", n % 10)],
+    album: None,
+    seconds: Some(200),
+    year: None,
+    video: None,
+    lyrics: None,
+  };
+  let songs: Vec<Song> = (0..40).map(song).collect();
+  let heard = songs.iter().enumerate();
+  let listens: Vec<Listen> = heard
+    .map(|(n, song)| listen(song.id.clone(), NOW_MS - (n as i64 + 1) * DAY / 4))
+    .collect();
+  let facts = Facts {
+    now: moment(),
+    device: DeviceId(0),
+    listens: &listens,
+    totals: &[],
+    songs: &songs,
+    pages: &[],
+    liked: &[],
+    library: &[],
+    gone: &[],
+    refused: &[],
+    refused_artists: &[],
+    covers: &[],
+    rest_days: [5, 6],
+  };
+  let engine = Engine::rebuild(&facts, riff_taste::Weights::default());
+  let question = Now {
+    at: moment(),
+    session: &[],
+    usage: Usage::Next,
+    playable: None,
+    hidden: &[],
+    refreshes: 1,
+    discover: false,
+  };
+  let skipped = [songs[3].id.clone()];
+  let artist = engine.artist_of(&skipped[0]);
+  assert!(artist.is_some());
+  let of_band = |list: &[Pick]| {
+    let same = list
+      .iter()
+      .filter(|pick| engine.artist_of(&pick.song) == artist);
+    same.count()
+  };
+  assert!(of_band(&both(&engine, &question, PLACES, &[])) > 0);
+  let list = both(&engine, &question, PLACES, &skipped);
+  assert!(!list.is_empty());
+  assert_eq!(of_band(&list), 0);
+}
+
+#[test]
+fn a_click_on_a_file_or_a_soundcloud_track_tells_youtube_nothing() {
+  let dir = TempDir::new("follows-click");
+  let soundcloud = Track {
+    platform: Some("soundcloud".to_string()),
+    ..track(31)
+  };
+  for clicked in [local(30), soundcloud] {
+    let mut app = app(&dir);
+    let started = app.start_track_radio(clicked.clone());
+    assert!(app.player.asked.picked);
+    let mut effects = run(&mut app, started, &dir);
+    // Any message: the question starts after it.
+    effects.extend(send(&mut app, Message::CloseMenu, &dir));
+    assert!(requests(&effects).is_empty(), "{:?}", requests(&effects));
+    assert!(app.player.radio && app.player.radio_seed.is_none());
+    assert!(
+      app.player.queue.len() > ENOUGH,
+      "the engine chose what follows"
+    );
+    // Asked for by name, the radio is still that of the track.
+    let command = UiMessage::Track(Box::new(clicked), crate::ui::TrackCommand::StartRadio);
+    let effects = ui(&mut app, command, &dir);
+    assert_eq!(requests(&effects), ["/api/radio"]);
+  }
+}
+
+#[test]
+fn a_song_read_from_the_disk_asks_for_no_radio() {
+  let dir = TempDir::new("follows-cached");
+  let mut app = app(&dir);
+  app.player.current = Some(track(1));
+  assert!(app.streamed_by_youtube().is_some());
+  app.player.current = Some(Track {
+    is_cached: true,
+    ..track(1)
+  });
+  assert!(app.streamed_by_youtube().is_none());
+}
+
+#[test]
 fn the_new_songs_are_spread_over_the_list() {
   assert_eq!(spread(vec![1, 2, 3, 4], vec![8, 9]), [1, 2, 8, 3, 4, 9]);
   assert_eq!(spread(vec![1], vec![8, 9]), [1, 8, 9]);

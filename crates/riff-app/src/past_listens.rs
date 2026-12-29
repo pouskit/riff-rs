@@ -1,11 +1,12 @@
-//! Listens of before Riff, from a Google Takeout or a Spotify history: turned into rows of the listening log, off
-//! the UI thread. No request: a Spotify title is looked up in the library only.
+//! Listens of before Riff, from a Google Takeout, a Spotify history or a Last.fm account: turned into rows of the
+//! listening log, off the UI thread. No request: a title is looked up in the library only.
 
 use crate::clock::Clock;
 use crate::listen_log::{ListenLog, MAX_KEY, MAX_TEXT, SongInfo, cut};
 use crate::user_data::{Track, UserData};
 use riff_core::discovery::base_track_key;
 use riff_core::import_files::{Played, PlayedEnd, PlayedOn};
+use riff_core::services::lastfm::Scrobble;
 use riff_core::services::takeout::Listened;
 use riff_taste::{Device, DeviceId, DeviceKind, End, Listen, Origin, SongId, Source};
 use std::collections::{HashMap, HashSet};
@@ -52,6 +53,10 @@ pub enum Past {
     mostly: Mostly,
     library: Vec<Track>,
   },
+  Lastfm {
+    scrobbles: Arc<Vec<Scrobble>>,
+    library: Vec<Track>,
+  },
 }
 
 impl Past {
@@ -60,6 +65,7 @@ impl Past {
     match self {
       Self::Takeout { .. } => Source::Takeout,
       Self::Spotify { .. } => Source::Spotify,
+      Self::Lastfm { .. } => Source::Lastfm,
     }
   }
 }
@@ -216,6 +222,48 @@ pub fn translate(
       mostly,
       library,
     } => spotify(&maker, played, *mostly, library, platform),
+    Past::Lastfm { scrobbles, library } => lastfm(&maker, scrobbles, library, platform),
+  }
+}
+
+/// A scrobble says when a song started, and nothing of how it was heard. The statistics do not take them.
+fn lastfm(maker: &Maker, scrobbles: &[Scrobble], library: &[Track], platform: &str) -> Translated {
+  let library = Library::new(library);
+  // Each title is looked up once.
+  let mut known: HashMap<String, (SongId, SongInfo)> = HashMap::new();
+  let rows = scrobbles
+    .iter()
+    .map(|scrobble| {
+      let (id, info) = known
+        .entry(exact_key(&scrobble.artist, &scrobble.title))
+        .or_insert_with(|| {
+          let found = library.find(&scrobble.artist, &scrobble.title);
+          let track = found.map_or_else(
+            || Track {
+              title: Some(scrobble.title.clone()),
+              artist: Some(scrobble.artist.clone()),
+              ..Track::default()
+            },
+            Clone::clone,
+          );
+          let id = song_id(&track, platform);
+          let info = maker.info(&id, &track, None);
+          (id, info)
+        });
+      let of = Past1 {
+        kind: DeviceKind::Unknown,
+        start_ms: scrobble.at.saturating_mul(1000),
+        heard: None,
+        lasted: None,
+        end: None,
+        picked: false,
+      };
+      (maker.listen(id.clone(), &of), info.clone())
+    })
+    .collect();
+  Translated {
+    rows,
+    ..Translated::default()
   }
 }
 

@@ -487,10 +487,9 @@ impl App {
       .collect();
     if tracks.len() < SONG_MIX_MIN {
       self.ui.home.songs_busy = false;
-      let local = self.generate_song_mixes(true);
-      // No seed: nothing will come for a "Radio" still waiting.
-      self.ui.home.radio_wanted &= !local.is_empty();
-      effects.extend(local);
+      self.generate_song_mixes(true);
+      // No engine: nothing will come for a "Radio" still waiting.
+      self.ui.home.radio_wanted &= self.ui.home.songs_busy;
       return effects;
     }
     let refresh = self

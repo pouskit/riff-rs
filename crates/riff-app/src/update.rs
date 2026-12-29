@@ -14,8 +14,9 @@ use crate::daily_mixes::{self, MIX_MIN_TRACKS};
 use crate::prefs::{Category, DAILY_MIXES, FOR_YOU};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
-use crate::song_mixes::{self, SONG_MIX_MIN};
+use crate::song_mixes::{self, NOTHING_YET, SONG_MIX_MIN};
 use crate::stream::{self, Playable, ResolveError, ResolveOptions};
+use crate::taste;
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
@@ -24,8 +25,8 @@ use crate::ui::{
 };
 use crate::undo::Undo;
 use crate::user_data::{
-  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
-  UserData, is_youtube_id,
+  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum,
+  SongMixes, SortMode, Track, UserData, is_youtube_id,
 };
 use crate::what_follows::{Goal, rank_page};
 use crate::widgets::list_focus::RowKey;
@@ -37,7 +38,7 @@ use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
-use riff_taste::{End, Origin};
+use riff_taste::{End, Origin, Usage};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -440,7 +441,7 @@ impl App {
     let chart = list == ListId::Trending && self.screen == Screen::Explore;
     if starts_radio(list) && !chart {
       return if list == ListId::SongMixes {
-        self.track_radio_from(track, Origin::ForYou)
+        self.clicked_radio(track, Origin::ForYou)
       } else {
         self.start_track_radio(track)
       };
@@ -498,17 +499,32 @@ impl App {
     self.start_current(None)
   }
 
-  /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
+  /// A track clicked alone: it plays, then its radio.
   pub(crate) fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
-    self.track_radio_from(track, Origin::Chosen)
+    self.clicked_radio(track, Origin::Chosen)
   }
 
-  /// [`App::start_track_radio`] of a track asked from `origin`; from `Radio`, nobody named the track.
+  /// [`App::start_track_radio`] of a track clicked in the row `origin`. YouTube is told nothing of a local file nor of
+  /// a SoundCloud track: the engine chooses what follows them, unless "Start radio" asks for more.
+  fn clicked_radio(&mut self, track: Track, origin: Origin) -> Vec<Effect> {
+    let platform = track.platform.as_deref().filter(|name| !name.is_empty());
+    let platform = platform.unwrap_or(&self.data.platform);
+    let seeded = !track.is_local() && platform != "soundcloud";
+    self.play_radio(track, origin, seeded)
+  }
+
+  /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself. From
+  /// `Radio`, nobody named the track.
   pub(crate) fn track_radio_from(&mut self, track: Track, origin: Origin) -> Vec<Effect> {
+    self.play_radio(track, origin, true)
+  }
+
+  /// `seeded`: what follows comes from the radio of the track, else from the engine.
+  fn play_radio(&mut self, track: Track, origin: Origin, seeded: bool) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;
     }
-    let toast = self.radio_toast(&track);
+    let toast = seeded.then(|| self.radio_toast(&track));
     // The radio list of an artist stays with the seed, out of the queue.
     let mut queued = track.clone();
     queued.extra.remove(RADIO_ID);
@@ -520,15 +536,19 @@ impl App {
     } else {
       Asked::picked(origin)
     });
-    self.player.radio_origin = Origin::Radio;
+    self.player.radio_origin = if seeded {
+      Origin::Radio
+    } else {
+      Origin::Autoplay
+    };
     self.player.radio = true;
     self.player.my_wave = false;
-    self.player.radio_seed = Some(track);
+    self.player.radio_seed = seeded.then_some(track);
     self.player.radio_continuation = None;
     self.player.radio_gen = self.player.radio_gen.wrapping_add(1);
     self.ui.radio_loading = false;
     let mut effects = self.start_current(None);
-    effects.push(toast);
+    effects.extend(toast);
     effects
   }
 
@@ -1016,7 +1036,7 @@ impl App {
   }
 
   /// Totals and month figures, and what the listen being heard would still add to them.
-  fn clear_listening(&mut self) -> Vec<Effect> {
+  pub(crate) fn clear_listening(&mut self) -> Vec<Effect> {
     self.stats = ListenStats::default();
     self.months = ListenMonths::default();
     // What sounded of the current song is forgotten: the rest of it is another listen.
@@ -1033,6 +1053,7 @@ impl App {
     ];
     effects.extend(self.neighbours_clear());
     effects.push(self.taste_clear());
+    effects.extend(self.lastfm_history_reset());
     effects
   }
 
@@ -1219,7 +1240,9 @@ impl App {
       .told
       .push(Told::Counted(track.id.clone().unwrap_or_default()));
     self.ui.next.forget_skips();
-    self.neighbours_counted(track)
+    let mut effects = self.neighbours_counted(track);
+    effects.extend(self.lastfm_daily());
+    effects
   }
 
   /// Hook: a playback that sounded is over, counted or not. Never the masked track of a blind test.
@@ -2309,12 +2332,13 @@ impl App {
       self.ui.home.radio_wanted = true;
       return Vec::new();
     }
-    let effects = self.generate_song_mixes(true);
-    self.ui.home.radio_wanted = !effects.is_empty();
-    if effects.is_empty() && !self.ui.home.offline && self.home_section_shown(FOR_YOU) {
-      return vec![toast_effect("Save at least 5 tracks to tune For you")];
+    self.generate_song_mixes(true);
+    self.ui.home.radio_wanted = self.ui.home.songs_busy;
+    // The section is there, so the engine failed.
+    if !self.ui.home.songs_busy && self.home_section_shown(FOR_YOU) {
+      return vec![toast_effect("Couldn't load recommendations")];
     }
-    effects
+    Vec::new()
   }
 
   /// After the first screen: home, without network before.
@@ -2336,6 +2360,7 @@ impl App {
       .collect();
     effects.push(Effect::CheckNetwork);
     effects.extend(self.home_loads());
+    effects.extend(self.lastfm_daily());
     if self.screen == Screen::Explore {
       self.explore_opened();
       effects.extend(self.explore_loads());
@@ -2359,7 +2384,7 @@ impl App {
   pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
     let mut effects = self.trending_loads();
     effects.extend(self.generate_mixes(false));
-    effects.extend(self.generate_song_mixes(false));
+    self.generate_song_mixes(false);
     effects
   }
 
@@ -2994,7 +3019,7 @@ impl App {
       }),
       TrackCommand::AddToQueue if self.jam.is_some() => self.jam_add(vec![track], false),
       TrackCommand::PlayNext if self.jam.is_some() => self.jam_add(vec![track], true),
-      TrackCommand::StartRadio => self.start_track_radio(track),
+      TrackCommand::StartRadio => self.track_radio_from(track, Origin::Chosen),
       TrackCommand::PlayNext => self.queue_by_hand(vec![track], true),
       TrackCommand::AddToQueue => self.queue_by_hand(vec![track], false),
       TrackCommand::PinToSidebar => {
@@ -3210,42 +3235,45 @@ impl App {
       .is_some_and(|current| blocked(&self.data, current))
   }
 
-  /// The "For you" row, once a day and on refresh: background radios of six known songs.
-  pub(crate) fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
-    if !self.home_section_shown(FOR_YOU) || self.ui.home.songs_busy || self.ui.home.offline {
-      return Vec::new();
+  /// The "For you" row, once a day, on refresh and while it is empty: asked of the engine, on this computer.
+  pub(crate) fn generate_song_mixes(&mut self, refresh: bool) {
+    if !self.home_section_shown(FOR_YOU) || self.ui.home.songs_busy {
+      return;
     }
     let today = self.today();
     let current = self.data.song_mixes.as_ref().filter(|mixes| {
       mixes.day.as_deref() == Some(today.as_str()) && mixes.tracks.len() >= SONG_MIX_MIN
     });
     if current.is_some() && !refresh {
-      return Vec::new();
+      return;
     }
     let count = current.map_or(0, |mixes| mixes.refresh.saturating_add(1));
-    let now = self.clock.ms();
-    let avoid = self.data.wave_avoid(now);
-    let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
-    let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
-    // Nothing to ask for the picked artists (blocked since): their card comes back.
-    self.ui.home.starter.failed = seeds.is_empty() && !self.data.starter_artists.is_empty();
-    if seeds.is_empty() {
-      return Vec::new();
+    let wanted = taste::Wanted {
+      places: SONG_MIX_MAX,
+      usage: Usage::Home,
+      songs: taste::Songs::New,
+      hidden: Vec::new(),
+      discover: self.data.discovery,
+      draw: u32::try_from(count).unwrap_or_default(),
+    };
+    let asked = self.ask_taste(taste::FOR_YOU, wanted);
+    // No engine: the card of the picked artists comes back.
+    self.ui.home.starter.failed = !asked && !self.data.starter_artists.is_empty();
+    if !asked {
+      return;
     }
     self.ui.home.songs_busy = true;
     self.ui.home.songs_token += 1;
-    vec![Effect::GenerateSongMixes(Box::new(song_mixes::Job {
+    self.ui.home.songs_asked = Some(song_mixes::Asked {
       token: self.ui.home.songs_token,
       day: today,
       refresh: count,
-      seeds,
-      avoid,
-      rules,
-    }))]
+      quiet: false,
+    });
   }
 
   /// A reply for an older request, another day, or too few songs changes nothing.
-  fn song_mixes_ready(&mut self, token: u64, mut mixes: SongMixes) -> Vec<Effect> {
+  pub(crate) fn song_mixes_ready(&mut self, token: u64, mut mixes: SongMixes) -> Vec<Effect> {
     if token != self.ui.home.songs_token {
       return Vec::new();
     }
@@ -3256,7 +3284,11 @@ impl App {
     if mixes.day.as_deref() != Some(self.today().as_str()) || mixes.tracks.len() < SONG_MIX_MIN {
       let picked = !self.data.starter_artists.is_empty();
       self.ui.home.starter.failed = picked;
-      if (wanted && self.song_tracks().is_empty()) || (picked && self.starter_card_shown()) {
+      let nothing = wanted && self.song_tracks().is_empty();
+      if nothing && mixes.source.as_deref() == Some(SOURCE_TASTE) {
+        return vec![toast_effect(NOTHING_YET)];
+      }
+      if nothing || (picked && self.starter_card_shown()) {
         return vec![toast_effect("Couldn't load recommendations")];
       }
       return Vec::new();
@@ -3280,7 +3312,7 @@ impl App {
   }
 
   /// End of a home request. After a network return, the last one asks again for what is still missing.
-  fn home_settled(&mut self) -> Vec<Effect> {
+  pub(crate) fn home_settled(&mut self) -> Vec<Effect> {
     let home = &mut self.ui.home;
     if !home.reload || home.trending_loading || home.mixes_busy || home.songs_busy {
       return Vec::new();
@@ -3693,7 +3725,10 @@ impl App {
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
     match screen {
-      Screen::Home if self.ui.home.started => vec![Effect::CheckNetwork],
+      Screen::Home if self.ui.home.started => {
+        self.retry_for_you();
+        vec![Effect::CheckNetwork]
+      }
       Screen::Explore => {
         self.explore_opened();
         let mut effects = vec![Effect::CheckNetwork];
@@ -4250,13 +4285,13 @@ Platform: {}
       // `#btn-regen-mixes`: new mixes, then a new "For you" row, if none is running.
       UiMessage::HomeRefresh => {
         let mut effects = vec![Effect::CheckNetwork];
-        if self.ui.home.offline {
-          return effects;
+        // "For you" is drawn here: it needs no network.
+        if !self.ui.home.offline {
+          effects.extend(self.generate_mixes(true));
         }
-        effects.extend(self.generate_mixes(true));
         match self.ytm_song_mixes() {
           Some(effect) => effects.push(effect),
-          None => effects.extend(self.generate_song_mixes(true)),
+          None => self.generate_song_mixes(true),
         }
         effects
       }

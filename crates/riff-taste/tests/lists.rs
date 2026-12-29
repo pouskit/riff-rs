@@ -186,6 +186,22 @@ fn a_song_heard_liked_covered_or_too_long_is_not_new() {
 }
 
 #[test]
+fn an_artist_with_a_liked_song_is_not_new() {
+  let mut world = pages();
+  world.songs.push(song("liked-one", "Liked", "New 0 0", 200));
+  world.liked.push(id("liked-one"));
+  let noon = at(0, 12.0);
+  let discover = Now {
+    discover: true,
+    ..home(noon)
+  };
+  let found = world.engine(noon).fresh(&discover, 200);
+  let found = names(&found);
+  assert!(!found.contains(&"f000"), "{found:?}");
+  assert!(found.contains(&"f001"), "{found:?}");
+}
+
+#[test]
 fn one_source_gives_eight_songs_at_most() {
   let mut world = heard(1);
   let found: Vec<_> = (0..20).map(|i| id(&format!("n{i}"))).collect();

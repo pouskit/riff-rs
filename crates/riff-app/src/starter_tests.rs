@@ -46,6 +46,11 @@ fn job(effects: &[Effect]) -> Option<crate::song_mixes::Job> {
   })
 }
 
+/// The engine knows nothing of this listener: what it leaves to ask.
+fn radios(app: &mut App) -> Option<crate::song_mixes::Job> {
+  job(&app.for_you_answered(true))
+}
+
 fn toasts(effects: &[Effect]) -> Vec<&str> {
   effects
     .iter()
@@ -262,7 +267,7 @@ fn the_chosen_artists_are_saved_and_the_row_asked() {
   let effects = ui(&mut app, UiMessage::StarterCreate);
   assert!(effects.iter().any(|e| matches!(e, Effect::ScheduleSave(_))));
   assert_eq!(app.data.starter_artists[0].ytm_id, id(1));
-  let job = job(&effects).expect("the row is asked");
+  let job = radios(&mut app).expect("the row is asked");
   assert_eq!(job.seeds.len(), 1);
   assert!(app.ui.home.songs_busy && !app.starter_card_shown());
   assert!(toasts(&row(&mut app, &job, 8)).is_empty());
@@ -274,12 +279,14 @@ fn the_chosen_artists_are_saved_and_the_row_asked() {
 fn a_row_that_does_not_come_brings_the_card_back_with_its_artists() {
   let mut app = newcomer();
   pick(&mut app, 1);
-  let first = job(&ui(&mut app, UiMessage::StarterCreate)).expect("asked");
+  ui(&mut app, UiMessage::StarterCreate);
+  let first = radios(&mut app).expect("asked");
   let effects = row(&mut app, &first, 7);
   assert_eq!(toasts(&effects), ["Couldn't load recommendations"]);
   assert!(app.starter_card_shown());
   assert_eq!(app.starter_picked()[0].ytm_id, id(1));
-  let again = job(&ui(&mut app, UiMessage::StarterCreate)).expect("asked again");
+  ui(&mut app, UiMessage::StarterCreate);
+  let again = radios(&mut app).expect("asked again");
   assert!(again.token > first.token && !app.starter_card_shown());
 }
 
@@ -294,42 +301,33 @@ fn the_row_of_a_later_launch_that_fails_brings_the_card_back() {
     ..UserData::default()
   };
   let mut app = app_with(data);
-  let effects = app.start_home();
+  app.start_home();
   assert!(!app.starter_card_shown());
-  let job = job(&effects).expect("asked at launch");
+  let job = radios(&mut app).expect("asked at launch");
   assert_eq!(toasts(&row(&mut app, &job, 0)).len(), 1);
   assert!(app.starter_card_shown());
   assert_eq!(app.starter_picked().len(), 1);
   app.data.blocked_artists = vec!["artist 1".to_string()];
   app.ui.home.starter.failed = false;
-  assert!(app.generate_song_mixes(false).is_empty(), "nothing to ask");
+  app.generate_song_mixes(false);
+  assert!(radios(&mut app).is_none(), "nothing to ask");
   assert!(app.starter_card_shown(), "and the home is not left empty");
 }
 
 #[test]
-fn a_row_of_other_seeds_in_flight_gives_way_to_the_chosen_artists() {
-  let data = UserData {
-    history: vec![Track {
-      id: Some("heardheard1".to_string()),
-      title: Some("Heard".to_string()),
-      artist: Some("Someone".to_string()),
-      platform: Some("youtube".to_string()),
-      ..Track::default()
-    }],
-    ..UserData::default()
-  };
-  let mut app = app_with(data);
-  let old = job(&app.start_home()).expect("the history is a seed");
-  assert!(app.starter_card_shown());
-  let mut silent = app_with(app.data.clone());
-  let lost = job(&silent.start_home()).expect("asked");
-  assert!(
-    toasts(&row(&mut silent, &lost, 0)).is_empty(),
-    "nothing chosen"
-  );
+fn a_question_in_flight_gives_way_to_the_chosen_artists() {
+  let mut app = newcomer();
+  let first = app.ui.home.songs_token;
+  assert!(app.ui.home.songs_busy && app.starter_card_shown());
   pick(&mut app, 1);
-  let new = job(&ui(&mut app, UiMessage::StarterCreate)).expect("asked anew");
-  assert_eq!(new.seeds[0].artist.as_deref(), Some("Artist 1"));
+  ui(&mut app, UiMessage::StarterCreate);
+  assert!(app.ui.home.songs_token > first);
+  let new = radios(&mut app).expect("asked anew");
+  assert_eq!(new.seeds[0].name, "Artist 1");
+  let old = crate::song_mixes::Job {
+    token: first,
+    ..new
+  };
   assert!(row(&mut app, &old, 8).is_empty());
   assert!(app.song_tracks().is_empty() && app.ui.home.songs_busy);
 }

@@ -173,6 +173,7 @@ impl App {
     current
       .filter(|_| !self.ui.home.offline)
       .filter(|track| track.canonical_id(platform).starts_with("ytmusic:"))
+      .filter(|track| !track.is_cached && !self.offline_has(track))
       .cloned()
   }
 
@@ -274,33 +275,45 @@ impl App {
   }
 }
 
-/// Known and new songs for `places` places, out of the worlds of the songs of `leave` if something else remains.
+/// The worlds and the artists a list does without.
+#[derive(Default)]
+struct Without {
+  worlds: BTreeSet<WorldId>,
+  artists: BTreeSet<u32>,
+}
+
+/// Known and new songs for `places` places, without the worlds nor the artists of the songs of `leave` if something
+/// else remains.
 pub(crate) fn both(engine: &Engine, now: &Now, places: usize, leave: &[SongId]) -> Vec<Pick> {
-  // The sundry world is no genre: it is never left.
-  let worlds: BTreeSet<WorldId> = leave
-    .iter()
-    .map(|song| engine.world_of(song))
-    .filter(|&world| world != WorldId(0))
-    .collect();
-  if !worlds.is_empty() {
+  if !leave.is_empty() {
+    let without = Without {
+      // The sundry world is no genre: only the artists skipped there are left.
+      worlds: leave
+        .iter()
+        .map(|song| engine.world_of(song))
+        .filter(|&world| world != WorldId(0))
+        .collect(),
+      artists: leave
+        .iter()
+        .filter_map(|song| engine.artist_of(song))
+        .collect(),
+    };
     // Three times as many asked, so that enough stays.
-    let list = mixed(engine, now, places, places.saturating_mul(3), &worlds);
+    let list = mixed(engine, now, places, places.saturating_mul(3), &without);
     if !list.is_empty() {
       return list;
     }
   }
-  mixed(engine, now, places, places, &BTreeSet::new())
+  mixed(engine, now, places, places, &Without::default())
 }
 
 /// The share of new songs of the listener, one side making up for what the other misses.
-fn mixed(
-  engine: &Engine,
-  now: &Now,
-  places: usize,
-  asked: usize,
-  left: &BTreeSet<WorldId>,
-) -> Vec<Pick> {
-  let stays = |pick: &Pick| !left.contains(&pick.world);
+fn mixed(engine: &Engine, now: &Now, places: usize, asked: usize, without: &Without) -> Vec<Pick> {
+  let stays = |pick: &Pick| {
+    let artist = engine.artist_of(&pick.song);
+    !without.worlds.contains(&pick.world)
+      && artist.is_none_or(|artist| !without.artists.contains(&artist))
+  };
   let mut known = engine.known(now, asked);
   known.retain(stays);
   known.truncate(places);

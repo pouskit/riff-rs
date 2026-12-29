@@ -355,7 +355,7 @@ impl Engine {
     let count = candidates.len().max(1) as f64;
     let means = sums.map(|s| s / count);
     let mut rng = Rng::new(now);
-    let pool = list::draw(&self.table, candidates, places, now.usage, &mut rng);
+    let pool = list::draw(&self.table, candidates, places, now, true, &mut rng);
     // After a song, an artist comes twice in a row as often as in the listener's own lists.
     let twice = (now.usage == Usage::Next && asked.current.is_some()).then(|| {
       let common = &view.common;
@@ -423,6 +423,13 @@ impl Engine {
   pub fn world_of(&self, id: &SongId) -> WorldId {
     let group = self.table.group_of(id);
     group.map_or(SUNDRY, |group| self.worlds.of(group))
+  }
+
+  /// The first artist of a song, as a number of this engine.
+  #[must_use]
+  pub fn artist_of(&self, id: &SongId) -> Option<u32> {
+    let group = self.table.groups.get(self.table.group_of(id)? as usize)?;
+    Some(group.artist).filter(|&artist| artist != NONE)
   }
 
   /// Share of new songs in what follows a list.
