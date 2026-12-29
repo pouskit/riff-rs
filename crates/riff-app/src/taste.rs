@@ -844,6 +844,7 @@ impl App {
         self.refresh_learned();
         Vec::new()
       }
+      SHUFFLE => self.shuffle_answered(answered),
       _ => Vec::new(),
     }
   }

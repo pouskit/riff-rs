@@ -167,7 +167,9 @@ fn each_signal_is_said_in_words() {
   assert_eq!(of(signal(Signal::Week)), Reason::Weekdays);
   assert_eq!(Reason::of(&signal(Signal::Week), 8, true), Reason::Weekend);
   assert_eq!(of(signal(Signal::ArtistBurst)), Reason::Repeat);
-  assert_eq!(of(signal(Signal::Heard12)), Reason::Recent);
+  // Its weight is negative: it lifts the songs not heard for long.
+  assert_eq!(of(signal(Signal::Heard12)), Reason::Good);
+  assert_eq!(of(signal(Signal::Heard3)), Reason::Recent);
   assert_eq!(of(signal(Signal::Plays180)), Reason::LeftAside);
   assert_eq!(of(signal(Signal::Plays30)), Reason::Good);
   assert_eq!(of(Why::Library), Reason::Good);

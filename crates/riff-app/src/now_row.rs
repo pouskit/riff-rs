@@ -65,7 +65,7 @@ impl Reason {
       Signal::Week => Self::Weekdays,
       Signal::Burst3 | Signal::ArtistBurst => Self::Repeat,
       Signal::Regular => Self::Daily,
-      Signal::JustHeard | Signal::Heard3 | Signal::Heard12 => Self::Recent,
+      Signal::JustHeard | Signal::Heard3 => Self::Recent,
       Signal::Plays180 => Self::LeftAside,
       Signal::Due => Self::Due,
       Signal::Liked => Self::Liked,
