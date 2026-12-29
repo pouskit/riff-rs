@@ -3,6 +3,7 @@
 use crate::card::NONE;
 use crate::facts::{Facts, Now, Pick, Usage, Why};
 use crate::fresh;
+use crate::learn::{Sessions, teaches};
 use crate::list::{self, Gate, Ranked, Rng};
 use crate::listen::{Listen, Moment};
 use crate::same::Table;
@@ -16,10 +17,15 @@ use std::collections::BTreeSet;
 const HOUR_MS: f64 = 3_600_000.0;
 const DAY_MS: i64 = 86_400_000;
 /// How far past the origin a listen is still taken: further, the forward sums would overflow one day.
-const HEARD_AHEAD: i64 = 366 * DAY_MS;
+pub(crate) const HEARD_AHEAD: i64 = 366 * DAY_MS;
+/// How far before the origin a question can be asked: the oldest choice a replay learns from. Further, the sums
+/// brought back to that moment would overflow in the same way.
+const ASKED_BACK: i64 = 5 * 366 * DAY_MS;
+/// Choices learned again by a replay: what came before them is forgotten by then.
+const REPLAYED: usize = 3000;
 
 /// What a question is answered from.
-struct Asked<'a> {
+pub(crate) struct Asked<'a> {
   at: At,
   gate: Gate<'a>,
   links: Links,
@@ -31,17 +37,27 @@ struct Asked<'a> {
 }
 
 pub struct Engine {
-  table: Table,
-  state: State,
+  pub(crate) table: Table,
+  pub(crate) state: State,
   worlds: Worlds,
-  weights: Weights,
-  config: Config,
+  pub(crate) weights: Weights,
+  pub(crate) config: Config,
+  pub(crate) sessions: Sessions,
+  /// What the draws of the choices know each entry of the table by.
+  pub(crate) keys: Vec<u64>,
 }
 
 impl Engine {
   /// Everything from zero: an empty engine, then each listen in order as [`Engine::hear`] takes them.
   #[must_use]
   pub fn rebuild(facts: &Facts, weights: Weights) -> Self {
+    Self::replay(facts, weights, i64::MAX)
+  }
+
+  /// [`Engine::rebuild`], and the choices made after `since_ms` are learned again on the way, the last ones if there
+  /// are too many: the weights end as if the engine had been told of each when it was made.
+  #[must_use]
+  pub fn replay(facts: &Facts, weights: Weights, since_ms: i64) -> Self {
     let config = Config {
       origin: facts.now.ms,
       here: facts.device,
@@ -86,6 +102,12 @@ impl Engine {
       .collect();
     listens
       .sort_by(|a, b| (a.start.ms, a.device.id, &a.song).cmp(&(b.start.ms, b.device.id, &b.song)));
+    listens
+      .dedup_by(|a, b| (a.start.ms, a.device.id, &a.song) == (b.start.ms, b.device.id, &b.song));
+    let oldest = config.origin.saturating_sub(ASKED_BACK);
+    let to_learn = |l: &Listen| l.start.ms > since_ms && l.start.ms >= oldest && teaches(l, &[]);
+    let choices = listens.iter().rev().filter(|l| to_learn(l));
+    let first = choices.take(REPLAYED).last().map(|l| l.start.ms);
     for listen in &listens {
       table.intern(&listen.song);
     }
@@ -106,26 +128,39 @@ impl Engine {
 
     let mut state = State::default();
     state.grow(&table);
-    let mut summed = summed.into_iter().peekable();
-    for listen in listens {
-      while let Some(share) = summed.next_if(|s| s.0 <= listen.start.ms) {
-        state.sum(share);
-        state.settle(&table, config, None);
-      }
-      state.push(&table, listen);
-      state.settle(&table, config, None);
-    }
-    for share in summed {
-      state.sum(share);
-      state.settle(&table, config, None);
-    }
-    Self {
+    let mut engine = Self {
       worlds: Worlds::new(&table, &state),
       table,
       state,
       weights,
       config,
+      sessions: Sessions::default(),
+      keys: Vec::new(),
+    };
+    let mut summed = summed.into_iter().peekable();
+    for listen in listens {
+      while let Some(share) = summed.next_if(|s| s.0 <= listen.start.ms) {
+        engine.state.sum(share);
+        engine.state.settle(&engine.table, config, None);
+      }
+      if first.is_some_and(|first| listen.start.ms >= first) {
+        engine.lesson(listen, &[]);
+      }
+      engine.take(listen);
     }
+    for share in summed {
+      engine.state.sum(share);
+      engine.state.settle(&engine.table, config, None);
+    }
+    engine.worlds = Worlds::new(&engine.table, &engine.state);
+    engine
+  }
+
+  /// A listen of a song already in the table.
+  fn take(&mut self, listen: &Listen) {
+    self.sessions.hear(listen);
+    self.state.push(&self.table, listen);
+    self.state.settle(&self.table, self.config, None);
   }
 
   /// A closed listen. One starting a year after the engine was built is ignored.
@@ -135,8 +170,7 @@ impl Engine {
     }
     self.table.intern(&listen.song);
     self.state.grow(&self.table);
-    self.state.push(&self.table, listen);
-    self.state.settle(&self.table, self.config, None);
+    self.take(listen);
   }
 
   /// A song described after the fact.
@@ -186,7 +220,7 @@ impl Engine {
   }
 
   /// The state once everything that waits is settled with `at` as the next gesture.
-  fn view(&self, at: Moment) -> Cow<'_, State> {
+  pub(crate) fn view(&self, at: Moment) -> Cow<'_, State> {
     if self.state.queue.is_empty() {
       return Cow::Borrowed(&self.state);
     }
@@ -199,7 +233,7 @@ impl Engine {
     let t = at.ms.saturating_sub(self.config.origin) as f64 / HOUR_MS;
     let turns_at = view.gestures.quiet(at.day(0)).turns_at;
     At::new(
-      t.max(-(HEARD_AHEAD as f64) / HOUR_MS),
+      t.max(-(ASKED_BACK as f64) / HOUR_MS),
       at.day(turns_at),
       at.hour(),
       self.config.rest_days.contains(&at.weekday(turns_at)),
@@ -207,7 +241,7 @@ impl Engine {
     )
   }
 
-  fn asked<'a>(&'a self, view: &'a State, now: &'a Now<'a>) -> Asked<'a> {
+  pub(crate) fn asked<'a>(&'a self, view: &'a State, now: &'a Now<'a>) -> Asked<'a> {
     let artist_of = |group: u32| {
       self
         .table
@@ -240,7 +274,7 @@ impl Engine {
     }
   }
 
-  fn signals(&self, view: &State, asked: &Asked, group: u32) -> Option<[f64; 22]> {
+  pub(crate) fn signals(&self, view: &State, asked: &Asked, group: u32) -> Option<[f64; 22]> {
     let card = view.cards.get(group as usize)?;
     let of = self.table.groups.get(group as usize)?;
     let session = asked.current.map(|_| {
@@ -353,10 +387,6 @@ impl Engine {
     };
     fresh::picks(&self.table, &caps, &at, now)
   }
-
-  /// What the listener chose, `shown` being the row it was chosen in, empty outside a row. The engine learns
-  /// nothing from it yet: its weights stay those it was given.
-  pub fn learn(&mut self, _chosen: &SongId, _shown: &[SongId], _now: &Now) {}
 
   /// Every known song that may be proposed, best first, without cap nor draw.
   #[must_use]

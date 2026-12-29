@@ -2,7 +2,8 @@
 
 mod support;
 
-use riff_taste::{End, Engine, Listen, Moment, Now, Page, Source, Total, Usage, Weights};
+use riff_taste::{End, Engine, Listen, Moment, Now, Page, Signal, Source, Total, Usage, Weights};
+use serde_json::{from_str, from_value, json, to_value};
 use support::{World, at, home, id, listen, song};
 
 /// Every list, both usages: finite notes, no panic.
@@ -151,4 +152,59 @@ fn five_thousand_likes_and_no_listen() {
   assert_eq!(notes[0].0, id("l0000"));
   assert_eq!(notes[4999].0, id("l4999"));
   assert_eq!(engine.known(&home(noon), 24).len(), 24);
+}
+
+#[test]
+fn a_damaged_file_of_learned_weights_loses_only_what_is_damaged() {
+  let start = Weights::default();
+  let get = |w: &Weights, signal| w.get(signal, Usage::Home);
+  // As written before there were two models: both take the weights.
+  let old: Weights = from_str(r#"{"home": {"due": 2.5}}"#).unwrap();
+  assert_eq!(get(&old, Signal::Due), 2.5);
+  let mut file = to_value(&old).unwrap();
+  assert_eq!(file["quick"]["home"]["weights"]["due"], json!(2.5));
+  assert_eq!(from_value::<Weights>(file.clone()).unwrap(), old);
+  // The quick model errs less: it serves, but for its damaged values.
+  file["steady"]["home"]["loss"] = json!(8.0);
+  file["quick"]["home"]["loss"] = json!(3.0);
+  file["quick"]["home"]["weights"] =
+    json!({ "due": -1.5, "regular": "NaN", "hour": null, "liked": 40, "new": 2 });
+  let quick: Weights = from_value(file.clone()).unwrap();
+  for (signal, expected) in [
+    (Signal::Due, -1.5),
+    (Signal::Regular, get(&start, Signal::Regular)),
+    (Signal::Hour, get(&start, Signal::Hour)),
+    (Signal::Liked, 5.0),
+  ] {
+    assert_eq!(get(&quick, signal), expected, "{signal:?}");
+  }
+  // A loss that is no loss counts for nothing, and the steady one then serves again.
+  for damaged in [json!(-1), json!(1e300), json!("8"), json!(null), json!({})] {
+    file["quick"]["home"]["loss"] = damaged.clone();
+    file["steady"]["home"]["loss"] = damaged;
+    let read: Weights = from_value(file.clone()).unwrap();
+    assert_eq!(get(&read, Signal::Due), 2.5);
+  }
+  // Each block of a wrong type, and each spread nothing could learn with.
+  for wrong in [json!(7), json!([1]), json!(null), json!("x")] {
+    for block in ["home", "next", "steady", "quick", "learned"] {
+      let mut file = to_value(&start).unwrap();
+      file[block] = if block == "learned" && wrong == json!(7) {
+        json!(-7)
+      } else {
+        wrong.clone()
+      };
+      assert_eq!(
+        from_value::<Weights>(file).unwrap(),
+        start,
+        "{block} {wrong}"
+      );
+    }
+  }
+  for spread in [json!(0), json!(-3), json!(1e300), json!(null)] {
+    let mut file = to_value(&start).unwrap();
+    file["steady"]["home"]["spread"]["due"] = spread.clone();
+    file["quick"]["next"]["spread"] = json!({ "due": spread });
+    assert_eq!(from_value::<Weights>(file).unwrap(), start);
+  }
 }

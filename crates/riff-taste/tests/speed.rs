@@ -2,12 +2,17 @@
 
 mod support;
 
-use riff_taste::{End, Engine, Listen, Now, Usage};
+use riff_taste::{End, Engine, Listen, Now, Usage, Weights};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use support::{World, at, home, id, listen};
 
+/// One measure at a time.
+static TURN: Mutex<()> = Mutex::new(());
+
 #[test]
 fn twenty_thousand_songs_and_two_hundred_thousand_listens() {
+  let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
   let mut world = World::default();
   for n in 0..20_000 {
     world.add(&format!("s{n}"));
@@ -72,4 +77,58 @@ fn twenty_thousand_songs_and_two_hundred_thousand_listens() {
   for took in settled.into_iter().chain(waiting) {
     assert!(took < Duration::from_millis(5), "known in {took:?}");
   }
+}
+
+#[test]
+fn choices_are_learned_without_being_waited_for() {
+  let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+  let mut world = World::default();
+  for n in 0..20_000 {
+    world.add(&format!("s{n}"));
+    world.songs[n].artists = vec![format!("Artist {}", n % 3000)];
+  }
+  let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+  let mut below = |n: u64| {
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    seed % n
+  };
+  for n in 0..60_000_u64 {
+    let key = if n < 20_000 {
+      n
+    } else {
+      let top = below(20_000) + 1;
+      below(top)
+    };
+    let start = at(
+      1000 - (n / 60) as i64,
+      8.0 + (n % 60 / 10) as f64 * 2.0 + (n % 10) as f64 * 0.06,
+    );
+    world.play(&format!("s{key}"), start);
+  }
+  let noon = at(0, 12.0);
+  let clock = Instant::now();
+  let mut engine = Engine::replay(&world.facts(noon), Weights::default(), 0);
+  let replayed = clock.elapsed();
+  let learned = (0..50)
+    .map(|n| {
+      let session = [id("s1")];
+      let now = Now {
+        usage: Usage::Next,
+        session: &session,
+        ..home(at(0, 12.0 + f64::from(n) / 60.0))
+      };
+      let clock = Instant::now();
+      engine.learn(&id("s2"), &[], &now);
+      clock.elapsed()
+    })
+    .min()
+    .unwrap();
+  println!("replay {replayed:?}, one choice {learned:?}");
+  assert!(
+    replayed < Duration::from_secs(3),
+    "replayed in {replayed:?}"
+  );
+  assert!(learned < Duration::from_millis(1), "learned in {learned:?}");
 }
