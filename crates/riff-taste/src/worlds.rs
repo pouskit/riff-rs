@@ -32,8 +32,6 @@ struct Share {
   /// Part of all listens.
   all: f64,
   here: f64,
-  /// On this device these last days.
-  lately: f64,
   /// Heard on this device, or on one that may be it.
   met: bool,
   /// Listens near each hour of the day.
@@ -48,7 +46,6 @@ pub(crate) struct Worlds {
   /// By world; empty before the first listen.
   shares: Vec<Share>,
   here: f64,
-  lately: f64,
   near: [f64; 24],
   /// Day of the listener they were made on: its own listens are left to the next one.
   day: i64,
@@ -488,7 +485,6 @@ impl Worlds {
       .map(|_| Share {
         all: 0.0,
         here: 0.0,
-        lately: 0.0,
         met: false,
         near: [0.0; 24],
       })
@@ -506,7 +502,6 @@ impl Worlds {
       share.all += weight;
       if e.is(flag::HERE) && e.is(flag::KNOWN_KIND) {
         share.here += weight;
-        share.lately += weight * (e.t / HALF[0] - e.t / HALF[1]).exp2();
       }
       if e.is(flag::HERE) || !e.is(flag::KNOWN_KIND) {
         share.met = true;
@@ -529,7 +524,6 @@ impl Worlds {
       share.all /= total.max(f64::MIN_POSITIVE);
     }
     let here = shares.iter().map(|s| s.here).sum();
-    let lately = shares.iter().map(|s| s.lately).sum();
     // Without a listen there is nothing to share out.
     if total <= 0.0 {
       shares.clear();
@@ -539,7 +533,6 @@ impl Worlds {
       artists,
       shares,
       here,
-      lately,
       near,
       day,
     }
@@ -586,31 +579,20 @@ impl Worlds {
     }
   }
 
-  /// Places a world may take in a list: half as much again as its share, at this hour or these last days, and one.
-  /// What belongs to none has no cap: it is no genre, and holds the songs discovered these last days, which are often
-  /// played again.
+  /// Places a world may take in a list: half as much again as its share at this hour, and one. What belongs to none
+  /// has no cap: it is no genre, and holds the songs discovered these last days, which are often played again.
   pub fn cap(&self, world: WorldId, places: usize, current: Option<u32>, at: &At) -> usize {
     if world == SUNDRY || current.is_some_and(|c| self.of(c) == world) {
       return usize::MAX;
     }
-    let Some(([_, device, now], share)) =
-      self.parts(world, at).zip(self.shares.get(world.0 as usize))
+    let Some(([_, _, now], share)) = self.parts(world, at).zip(self.shares.get(world.0 as usize))
     else {
       return usize::MAX;
     };
     // What is lent by other devices does not count for a world never heard here, once this one has said more than
     // is lent to it.
     let unmet = !share.met && self.here * at.decay[1] >= BORROWED;
-    // A passion of these last days, twice its share of the month at least: less is only the luck of three days.
-    let decay = at.decay[0];
-    let lately = (share.lately * decay + BORROWED * device) / (self.lately * decay + BORROWED);
-    let now = if unmet {
-      0.0
-    } else if lately >= 2.0 * device {
-      now.max(lately)
-    } else {
-      now
-    };
+    let now = if unmet { 0.0 } else { now };
     ((1.5 * now * places as f64).ceil() as usize).saturating_add(1)
   }
 }

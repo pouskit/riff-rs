@@ -370,19 +370,6 @@ fn songs_discovered_these_last_days_are_not_capped() {
 }
 
 #[test]
-fn a_passion_of_these_last_days_is_not_held_to_its_share_of_the_month() {
-  let mut world = two_devices();
-  // Funk, 5 % of the month here, fills the evenings of the last three days.
-  for day in 1..4 {
-    let funk: Vec<String> = (0..12).map(|n| format!("funk{n:03}")).collect();
-    session(&mut world, &funk, day, 22.5);
-  }
-  let engine = engine_on(&world, HERE);
-  let funk = count(&engine.known(&home(noon()), PLACES), "funk");
-  assert!(funk >= 5, "{funk}");
-}
-
-#[test]
 fn a_song_told_during_the_day_takes_the_world_of_its_artist() {
   let world = two_devices();
   let mut engine = world.engine(noon());
