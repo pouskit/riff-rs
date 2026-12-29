@@ -834,11 +834,16 @@ pub(crate) async fn keep_covers(core: Arc<Core>, urls: Vec<String>) {
 }
 
 impl App {
+  /// Whether anything may enter the reserve.
+  fn harvests(&self) -> bool {
+    self.settings.home_wave
+  }
+
   /// Whether something may be asked of YouTube for the reserve at all.
   fn neighbours_allowed(&self) -> bool {
-    self.jam.is_none()
+    self.harvests()
+      && self.jam.is_none()
       && !self.ui.home.offline
-      && self.settings.home_wave
       && !self.reserve.refused_recently(self.clock.ms())
       && !self.reserve.paused(self.clock.moment())
       && !self.blind_active()
@@ -868,7 +873,7 @@ impl App {
 
   /// The listen of `track` just counted.
   pub(crate) fn neighbours_counted(&mut self, track: &Track) -> Vec<Effect> {
-    if !self.settings.home_wave {
+    if !self.harvests() {
       return Vec::new();
     }
     let Some(id) = title_key(track, &self.data.platform) else {
@@ -878,17 +883,17 @@ impl App {
     self.reserve.describe(std::slice::from_ref(track), now);
     self.reserve.played(&id);
     let mut effects = Vec::new();
-    // The video YouTube streams: the chosen one, if any.
-    let video = track
-      .chosen_video()
-      .or(track.id.as_deref())
-      .filter(|_| self.may_ask_neighbours(track) && self.reserve.page_due(&id, now));
-    if let Some(video) = video {
-      self.reserve.asked(&id);
-      effects.push(Effect::AskNeighbours(id, video.to_string()));
-    } else if self.neighbours_allowed() {
-      // Wherever the sound comes from: the page is already known.
-      effects.extend(self.covers_effect(&id));
+    // Neither the page nor its covers when the sound does not come from YouTube: they would tell what is playing.
+    if self.may_ask_neighbours(track) {
+      // The video YouTube streams: the chosen one, if any.
+      let video = track.chosen_video().or(track.id.as_deref());
+      match video.filter(|_| self.reserve.page_due(&id, now)) {
+        Some(video) => {
+          self.reserve.asked(&id);
+          effects.push(Effect::AskNeighbours(id, video.to_string()));
+        }
+        None => effects.extend(self.covers_effect(&id)),
+      }
     }
     effects.extend(self.reserve_write());
     effects
@@ -896,7 +901,7 @@ impl App {
 
   /// A first page of radio received from YouTube Music: its covers wait for a counted listen.
   pub(crate) fn neighbours_page(&mut self, panel: &Panel) -> Vec<Effect> {
-    if !self.settings.home_wave {
+    if !self.harvests() {
       return Vec::new();
     }
     self.reserve.receive(panel, self.clock.moment());
@@ -908,7 +913,7 @@ impl App {
     match reply {
       Reply::Loaded(file) => self.reserve.adopt(*file),
       Reply::Page(id, result) => {
-        if !self.reserve.answered(&id) || !self.settings.home_wave {
+        if !self.reserve.answered(&id) || !self.harvests() {
           return effects;
         }
         let now = self.clock.moment();
@@ -950,7 +955,7 @@ impl App {
     let value = result
       .as_ref()
       .ok()
-      .filter(|_| listing && self.settings.home_wave)?;
+      .filter(|_| listing && self.harvests())?;
     let tracks: Vec<Track> = [
       &value["tracks"],
       &value["items"],
@@ -969,7 +974,7 @@ impl App {
 
   /// YouTube says the video of `track` is gone.
   pub(crate) fn neighbours_lost(&mut self, track: &Track) {
-    if self.settings.home_wave
+    if self.harvests()
       && let Some(id) = title_key(track, &self.data.platform)
     {
       self.reserve.lost(&id, self.clock.moment());

@@ -646,16 +646,18 @@ fn each_condition_alone_stops_the_request() {
 }
 
 #[test]
-fn a_saved_title_with_a_page_asks_for_covers_only() {
+fn a_saved_title_with_a_page_asks_for_nothing() {
   let mut app = app();
   app.reserve.receive(&panel(1, 2..4), day(0));
-  app.clock = Clock::fixed(START + 91 * DAY, 60);
+  app.clock = Clock::fixed(START + DAY, 60);
   let saved = Track {
     is_cached: true,
     ..track(1)
   };
   let effects = app.neighbours_counted(&saved);
-  assert!(asked(&effects).is_empty());
+  assert!(asked(&effects).is_empty() && covers(&effects).is_none());
+  // Streamed again, YouTube knows it: the covers of the page may come.
+  let effects = app.neighbours_counted(&track(1));
   assert_eq!(covers(&effects).map(<[String]>::len), Some(2));
 }
 
