@@ -6,9 +6,10 @@
 //! celle de l'utilisateur.
 
 use crate::app::{App, Effect, Message};
-use crate::player::{NextStep, PlayerState};
+use crate::player::{Asked, NextStep, PlayerState};
 use crate::user_data::Track;
 use riff_audio::Event as AudioEvent;
+use riff_taste::Origin;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -91,6 +92,42 @@ pub struct ResumeState {
   /// [`PlayerState::radio_seed`]. The continuation is not saved: it expires.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub radio_seed: Option<Track>,
+  /// What the places of `queue` were asked for, as runs of (origin, picked, count). Empty: a list, nothing picked.
+  #[serde(
+    default,
+    skip_serializing_if = "Vec::is_empty",
+    deserialize_with = "or_default"
+  )]
+  pub asked: Vec<(Origin, bool, usize)>,
+  /// [`PlayerState::asked`], origin and picked.
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    deserialize_with = "or_default"
+  )]
+  pub current_asked: Option<(Origin, bool)>,
+  /// [`PlayerState::radio_origin`].
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    deserialize_with = "or_default"
+  )]
+  pub radio_origin: Option<Origin>,
+}
+
+/// The places `start..end` as runs, nothing for the default one alone.
+fn asked_runs(player: &PlayerState, start: usize, end: usize) -> Vec<(Origin, bool, usize)> {
+  let mut runs: Vec<(Origin, bool, usize)> = Vec::new();
+  for Asked { origin, picked } in player.asked_places(start, end) {
+    match runs.last_mut() {
+      Some(run) if run.0 == origin && run.1 == picked => run.2 += 1,
+      _ => runs.push((origin, picked, 1)),
+    }
+  }
+  match runs.as_slice() {
+    [(Origin::List, false, _)] => Vec::new(),
+    _ => runs,
+  }
 }
 
 /// A value that does not fit its field costs only that field, not the whole file.
@@ -189,6 +226,11 @@ pub fn capture(player: &PlayerState) -> ResumeState {
       .radio
       .then(|| player.radio_seed.as_ref().map(slim))
       .flatten(),
+    asked: asked_runs(player, start, end),
+    current_asked: (player.asked != Asked::default())
+      .then_some((player.asked.origin, player.asked.picked)),
+    radio_origin: (player.radio && player.radio_origin != Origin::Radio)
+      .then_some(player.radio_origin),
   }
 }
 
@@ -232,6 +274,11 @@ fn signature(player: &PlayerState) -> u64 {
     }
   }
   player.pending_manual().hash(&mut hasher);
+  for asked in player.asked_places(start, end) {
+    asked.hash(&mut hasher);
+  }
+  player.asked.hash(&mut hasher);
+  player.radio_origin.hash(&mut hasher);
   hasher.finish()
 }
 
@@ -524,6 +571,22 @@ impl App {
     self.player.radio = state.radio;
     self.player.my_wave = state.my_wave;
     self.player.radio_seed = state.radio_seed.filter(|_| state.radio);
+    self.player.radio_origin = state.radio_origin.unwrap_or(Origin::Radio);
+    // A count that does not cover the queue would give places the origin of others.
+    let counted = state
+      .asked
+      .iter()
+      .try_fold(0_usize, |sum, run| sum.checked_add(run.2));
+    if counted == Some(self.player.queue.len()) {
+      self.player.restore_asked(
+        state.asked.iter().flat_map(|&(origin, picked, count)| {
+          std::iter::repeat_n(Asked { origin, picked }, count)
+        }),
+      );
+    }
+    self.player.asked = state
+      .current_asked
+      .map_or_else(Asked::default, |(origin, picked)| Asked { origin, picked });
     self.player.radio_continuation = None;
     // Mixed again: to be written, or the next launch would mix it differently.
     self.resume.saved = (!mixed).then(|| signature(&self.player));
@@ -706,12 +769,14 @@ impl App {
 mod tests {
   use super::*;
   use crate::i18n::I18n;
+  use crate::player::Asked;
   use crate::settings::NativeSettings;
   use crate::test_temp::TempDir;
   use crate::ui::PlayerMessage;
   use crate::user_data::UserData;
   use crate::window::PersistedWindowState;
   use riff_audio::Source;
+  use riff_taste::Origin;
   use serde_json::json;
 
   fn track(id: &str) -> Track {
@@ -756,6 +821,9 @@ mod tests {
       radio: false,
       my_wave: false,
       radio_seed: None,
+      asked: Vec::new(),
+      current_asked: None,
+      radio_origin: None,
     }
   }
 
@@ -1571,5 +1639,92 @@ mod tests {
     assert!(ended.light && !ended.tick);
     let next = Watch::of(&Message::Player(PlayerMessage::Next));
     assert!(!next.light && !next.tick);
+  }
+
+  fn saved_then_restored(before: &App) -> App {
+    let json = serde_json::to_vec(&capture(&before.player)).unwrap();
+    let mut after = app();
+    after.restore_playback(
+      Restore {
+        state: serde_json::from_slice(&json).unwrap(),
+        position: Duration::ZERO,
+        missing: false,
+      },
+      false,
+    );
+    after
+  }
+
+  #[test]
+  fn what_each_place_was_asked_for_comes_back_after_a_restart() {
+    let mut before = app();
+    let list = tracks(&["a", "b", "c"]);
+    before.player.play_list(list[0].clone(), list, 0, "ytmusic");
+    before.player.radio = true;
+    before.player.asked = Asked::picked(Origin::Chosen);
+    before.player.radio_origin = Origin::Autoplay;
+    before.player.append_page(tracks(&["d"]));
+    let at = before.player.enqueue(tracks(&["q"]));
+    before.player.pick_place(at);
+
+    let mut after = saved_then_restored(&before);
+    assert_eq!(after.player.asked, Asked::picked(Origin::Chosen));
+    assert_eq!(after.player.radio_origin, Origin::Autoplay);
+    after.player.play_at(at);
+    assert_eq!(after.player.asked, Asked::picked(Origin::List));
+    after.player.play_at(4);
+    assert_eq!(after.player.asked, Asked::of(Origin::Autoplay));
+  }
+
+  #[test]
+  fn a_state_file_from_before_the_origins_loses_nothing() {
+    let old = json!({
+      "version": 1,
+      "queue": [{ "id": "a" }, { "id": "b" }],
+      "index": 1,
+      "current": { "id": "b" },
+      "scope": "favorites",
+    });
+    let mut app = app();
+    app.restore_playback(
+      Restore {
+        state: serde_json::from_value(old).unwrap(),
+        position: Duration::ZERO,
+        missing: false,
+      },
+      false,
+    );
+    assert_eq!(app.player.queue.len(), 2);
+    assert_eq!(app.player.index, Some(1));
+    assert_eq!(app.player.scope.as_deref(), Some("favorites"));
+    assert_eq!(app.player.asked, Asked::default());
+  }
+
+  #[test]
+  fn an_unknown_origin_or_a_wrong_count_costs_only_the_origins() {
+    for bad in [json!([["later", false, 2]]), json!([["radio", false, 7]])] {
+      let state = json!({
+        "version": 1,
+        "queue": [{ "id": "a" }, { "id": "b" }],
+        "index": 0,
+        "current": { "id": "a" },
+        "asked": bad,
+        "currentAsked": ["later", true],
+        "radioOrigin": 5,
+      });
+      let mut app = app();
+      app.restore_playback(
+        Restore {
+          state: serde_json::from_value(state).unwrap(),
+          position: Duration::ZERO,
+          missing: false,
+        },
+        false,
+      );
+      assert_eq!(app.player.queue.len(), 2, "{bad}");
+      assert_eq!(app.player.asked, Asked::default(), "{bad}");
+      app.player.play_at(1);
+      assert_eq!(app.player.asked, Asked::default(), "{bad}");
+    }
   }
 }

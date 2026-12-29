@@ -8,7 +8,7 @@ use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_months::{self, ListenMonths, Period};
 use crate::listen_stats::{self, Heard, Listen, ListenStats};
 use crate::loudness;
-use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
+use crate::player::{Asked, EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes::{self, MIX_MIN_TRACKS};
 use crate::prefs::{Category, DAILY_MIXES, FOR_YOU};
@@ -36,7 +36,7 @@ use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
-use riff_taste::End;
+use riff_taste::{End, Origin};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -379,7 +379,15 @@ impl App {
     self.player.stop_radio();
     self.player.my_wave = false;
     let first = list[start].clone();
+    let origin = if scope.starts_with("mix:") {
+      Origin::Mix
+    } else if shuffle {
+      Origin::Shuffle
+    } else {
+      Origin::List
+    };
     self.replace_queue_shuffled(first, list, start, Some(scope), shuffle);
+    self.player.came_from(origin);
     self.start_current(None)
   }
 
@@ -422,13 +430,18 @@ impl App {
     if list == ListId::Queue {
       // A jump: the queue keeps its order and origin, context, radio and shuffle stay the current ones.
       self.player.play_at(index);
+      self.player.asked.picked = true;
       return self.start_current(None);
     }
     self.player.my_wave = false;
     // On the Explore page, the chart plays on from the song clicked.
     let chart = list == ListId::Trending && self.screen == Screen::Explore;
     if starts_radio(list) && !chart {
-      return self.start_track_radio(track);
+      return if list == ListId::SongMixes {
+        self.track_radio_from(track, Origin::ForYou)
+      } else {
+        self.start_track_radio(track)
+      };
     }
     self.player.stop_radio();
     let platform = self.platform();
@@ -439,6 +452,10 @@ impl App {
       .unwrap_or(index);
     let scope = self.list_scope(list);
     self.replace_queue(track, queue, start, scope);
+    if list == ListId::Album && self.ui.album.is_mix() {
+      self.player.came_from(Origin::Mix);
+    }
+    self.player.asked.picked = true;
     self.start_current(None)
   }
 
@@ -475,11 +492,17 @@ impl App {
     self.player.stop_radio();
     self.player.my_wave = false;
     self.replace_queue(track.clone(), vec![track], 0, None);
+    self.player.start_asked(Asked::picked(Origin::Chosen));
     self.start_current(None)
   }
 
   /// The track alone in the queue, then its radio: the core finds the similar tracks from the track itself.
   pub(crate) fn start_track_radio(&mut self, track: Track) -> Vec<Effect> {
+    self.track_radio_from(track, Origin::Chosen)
+  }
+
+  /// [`App::start_track_radio`] of a track asked from `origin`.
+  fn track_radio_from(&mut self, track: Track, origin: Origin) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;
     }
@@ -488,6 +511,15 @@ impl App {
     let mut queued = track.clone();
     queued.extra.remove(RADIO_ID);
     self.replace_queue(queued.clone(), vec![queued], 0, None);
+    // The radio of an artist starts on a song nobody named.
+    self
+      .player
+      .start_asked(if track.extra.contains_key(RADIO_ID) {
+        Asked::of(Origin::Radio)
+      } else {
+        Asked::picked(origin)
+      });
+    self.player.radio_origin = Origin::Radio;
     self.player.radio = true;
     self.player.my_wave = false;
     self.player.radio_seed = Some(track);
@@ -531,16 +563,21 @@ impl App {
         .replace("{count}", &count.to_string()),
     };
     let done = toast_effect_kind(&done, ToastKind::Success);
+    let one = tracks.len() == 1;
     if self.player.current.is_none() || self.player.queue.is_empty() {
       self.replace_queue(first, tracks, 0, None);
+      self.player.asked.picked = one;
       let mut effects = self.start_current(None);
       effects.push(done);
       return effects;
     }
-    if next {
-      self.player.insert_next(tracks);
+    let at = if next {
+      self.player.insert_next(tracks)
     } else {
-      self.player.enqueue(tracks);
+      self.player.enqueue(tracks)
+    };
+    if one {
+      self.player.pick_place(at);
     }
     vec![done]
   }
@@ -2145,6 +2182,8 @@ impl App {
       return blocked;
     }
     self.replace_queue(first, queue, 0, None);
+    self.player.came_from(Origin::ForYou);
+    self.player.radio_origin = Origin::ForYou;
     self.player.radio = true;
     self.player.my_wave = my_wave;
     self.player.radio_seed = None;

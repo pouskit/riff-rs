@@ -1,6 +1,7 @@
 //! Bridge between the Rhai plugins (`riff-plugins`) and the player: events, shuffle, replies to requests.
 
 use crate::app::{App, Effect};
+use crate::player::Asked;
 use crate::user_data::Track;
 use crate::widgets::toast::ToastKind;
 use iced::futures::stream::{self, BoxStream, StreamExt};
@@ -10,6 +11,7 @@ use riff_plugins::{
   Consent, ConsentChange, ConsentState, HostRequest, HostResponse, Lifecycle, NotifyKind, Outgoing,
   PickResult, PluginEntry, PluginEvent, PluginKind, PluginSource, Scan, track as plugin_track,
 };
+use riff_taste::Origin;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -216,7 +218,11 @@ impl App {
         })
       });
     let step = match index {
-      Some(index) => self.player.play_picked(index),
+      Some(index) => {
+        let step = self.player.play_picked(index);
+        self.player.asked = Asked::of(Origin::Autoplay);
+        step
+      }
       None => {
         let data = &self.data;
         self
@@ -255,7 +261,7 @@ impl App {
         continue;
       }
       added.push(self.plugin_track(&track));
-      self.player.append(vec![track]);
+      self.player.append_from(vec![track], Origin::Autoplay);
     }
     Value::Array(added)
   }
