@@ -283,7 +283,11 @@ impl App {
     {
       return None;
     }
-    if self.ready.as_ref().is_some_and(|ready| ready.pending) {
+    // What is there was compared with what follows after each message that may change it ([`App::check_ready`]).
+    let blind = self.blind_active();
+    if self.ready.as_ref().is_some_and(|ready| {
+      ready.pending || !blind && ready.playable.is_some() && ready.is_fresh()
+    }) {
       return None;
     }
     let (track, start, options) = self.wanted()?;

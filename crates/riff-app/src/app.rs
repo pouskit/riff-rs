@@ -893,7 +893,9 @@ impl App {
   pub fn update(&mut self, message: Message) -> Vec<Effect> {
     self.forget_gone_controls();
     let resume_watch = Self::may_change_queue(&message).then(|| crate::resume::Watch::of(&message));
-    let resume_watch_taken = resume_watch.is_some();
+    // A position, four times a second, moves nothing of what follows.
+    let next_may_change =
+      resume_watch.is_some() && !matches!(message, Message::Audio(AudioEvent::Position(_)));
     let track_before = self.player.track_gen;
     let data_before = self.data_generation;
     let mut effects = self.dispatch(message);
@@ -928,7 +930,7 @@ impl App {
     if self.player.track_gen != track_before {
       self.await_first_sound(&effects);
     }
-    if resume_watch_taken {
+    if next_may_change {
       self.check_ready();
     }
     self.track_play_wait();
