@@ -878,6 +878,24 @@ fn youtube_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'
     ));
   }
   if connected {
+    let daily = app.settings.ytm_daily;
+    let toggle = switch(p, daily, manage(ManageMessage::YtmDaily(!daily)));
+    texts = texts.push(
+      container(
+        row![
+          column![
+            name(p, app.i18n.t(crate::ytm_sync::DAILY)),
+            hint(p, true, app.i18n.t(crate::ytm_sync::DAILY_HINT)),
+          ]
+          .spacing(tokens::css(2.0))
+          .width(Fill),
+          named("ytm-daily-switch", toggle),
+        ]
+        .spacing(tokens::settings::ROW_TOP_GAP)
+        .align_y(Vertical::Center),
+      )
+      .padding(gap),
+    );
     if youtube.pending > 0 {
       texts = texts.push(
         container(

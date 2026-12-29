@@ -1031,8 +1031,9 @@ const fn folder_open() -> bool {
   true
 }
 
-/// Persistent state of the YouTube Music liked songs sync. riff-rs-specific key, omitted while default.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Persistent state of the YouTube Music account: likes sync and what the home reads. riff-rs-specific key, omitted
+/// while default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct YtmSync {
   /// Last sync that read the whole list, in ms. 0: never.
@@ -1056,6 +1057,68 @@ pub struct YtmSync {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub recent: Vec<RecentRating>,
+  /// What the reads of the home keep.
+  #[serde(deserialize_with = "de_home", skip_serializing_if = "is_default_home")]
+  pub home: YtmHome,
+}
+
+/// History, proposals and opening by itself of the YouTube Music account. Every key may be absent or damaged.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct YtmHome {
+  /// First videos of the history as last read, most recent first: what is above them next time is new.
+  #[serde(
+    deserialize_with = "de_vec_lenient",
+    skip_serializing_if = "Vec::is_empty"
+  )]
+  pub seen: Vec<String>,
+  /// When they were read, in ms.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub seen_ms: i64,
+  /// Last opening of the page for the home, succeeded or not, in ms: one a day by itself.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub visit_ms: i64,
+  /// Last one that asked for the history.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub history_ms: i64,
+  /// Signs of Google that stopped an opening by itself, and when the last one did.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub stops: i64,
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub stop_ms: i64,
+  /// Songs of the account row and listens of them: those YouTube proposed, then the others.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub guests_shown: i64,
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub guests_heard: i64,
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub others_shown: i64,
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub others_heard: i64,
+  /// Neighbours of liked songs asked, on the day of `likes_ms`.
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub likes_ms: i64,
+  #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
+  pub likes_asked: i64,
+  /// Row read by an opening by itself: it takes the place of the other at the next opening of the home.
+  #[serde(deserialize_with = "de_mixes", skip_serializing_if = "Option::is_none")]
+  pub next_row: Option<SongMixes>,
+}
+
+fn de_mixes<'de, D: Deserializer<'de>>(de: D) -> Result<Option<SongMixes>, D::Error> {
+  let mut mixes: Option<SongMixes> = serde_json::from_value(Value::deserialize(de)?).ok();
+  if let Some(mixes) = &mut mixes {
+    mixes.trim();
+  }
+  Ok(mixes)
+}
+
+fn de_home<'de, D: Deserializer<'de>>(de: D) -> Result<YtmHome, D::Error> {
+  Ok(serde_json::from_value(Value::deserialize(de)?).unwrap_or_default())
+}
+
+fn is_default_home(value: &YtmHome) -> bool {
+  *value == YtmHome::default()
 }
 
 /// Contenu de `user-data.json`.
@@ -2672,6 +2735,7 @@ mod tests {
         liked: true,
         at: 5,
       }],
+      home: YtmHome::default(),
     };
     data.save(&path).unwrap();
     let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();

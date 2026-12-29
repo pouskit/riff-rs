@@ -52,6 +52,9 @@ const MINUTE_MS: i64 = 60_000;
 const RIFF_ECHO_MS: i64 = 5_000;
 /// The files and YouTube date a listen less closely than Last.fm does.
 const NAMED_ECHO_MS: i64 = 600_000;
+/// The history of YouTube gives no time at all: a dated listen of the title this close to one of its lines is that
+/// line.
+const YOUTUBE_ECHO_MS: i64 = DAY_MS;
 
 const ESTIMATED: u8 = 1;
 const MUTED: u8 = 2;
@@ -636,6 +639,17 @@ impl ListenLog {
     rows.sort_by_key(|(listen, _)| listen.start.ms);
     let echoes = Echoes::around(source, &[self, memory], &rows);
     let mut added = false;
+    if source == Source::Youtube {
+      let near = Near::of_logs(&[self, memory]);
+      let mut names = HashMap::new();
+      rows.retain(|(listen, info)| {
+        let name = names
+          .entry(listen.song.clone())
+          .or_insert_with(|| name_key(&info.artist, &info.title));
+        !near.hold(name, &listen.song, listen.start.ms)
+      });
+      added = !rows.is_empty();
+    }
     if source == Source::Lastfm {
       let mut names = HashMap::new();
       let mut held = HashSet::new();
@@ -1355,6 +1369,53 @@ impl Echoes {
   }
 }
 
+/// Starts of the dated listens told by something else than YouTube, by title and by id.
+#[derive(Debug, Clone, Default)]
+struct Near(HashMap<String, Vec<i64>>);
+
+impl Near {
+  fn dated(listen: &Listen) -> bool {
+    listen.source != Source::Youtube && !listen.estimated && !reprise(listen)
+  }
+
+  fn add(&mut self, name: &str, song: &SongId, ms: i64) {
+    for key in [name, song.as_str()] {
+      match self.0.get_mut(key) {
+        Some(starts) => starts.push(ms),
+        None => drop(self.0.insert(key.to_string(), vec![ms])),
+      }
+    }
+  }
+
+  fn sorted(mut self) -> Self {
+    for starts in self.0.values_mut() {
+      starts.sort_unstable();
+    }
+    self
+  }
+
+  fn of_logs(logs: &[&ListenLog]) -> Self {
+    let mut near = Self::default();
+    let mut names = HashMap::new();
+    for log in logs {
+      for listen in log.listens.iter().filter(|listen| Self::dated(listen)) {
+        let name = name_of(&mut names, &log.songs, &listen.song);
+        near.add(name, &listen.song, listen.start.ms);
+      }
+    }
+    near.sorted()
+  }
+
+  fn hold(&self, name: &str, song: &SongId, ms: i64) -> bool {
+    [name, song.as_str()].iter().any(|key| {
+      self
+        .0
+        .get(*key)
+        .is_some_and(|starts| near(starts, ms, YOUTUBE_ECHO_MS))
+    })
+  }
+}
+
 /// The rows an import takes the place of.
 #[derive(Debug, Clone)]
 pub struct Replaced {
@@ -1369,6 +1430,8 @@ pub struct Replaced {
   full: Option<(i64, i64)>,
   /// What the scrobbles of the log give way to.
   echoes: Echoes,
+  /// What the lines of the YouTube history give way to.
+  youtube: Near,
 }
 
 impl Replaced {
@@ -1381,6 +1444,7 @@ impl Replaced {
       titles: HashSet::new(),
       full,
       echoes: Echoes::default(),
+      youtube: Near::default(),
     };
     let mut names: HashMap<&SongId, String> = HashMap::new();
     for (listen, info) in rows {
@@ -1391,7 +1455,11 @@ impl Replaced {
       replaced.names.insert((listen.start.ms, name.clone()));
       replaced.songs.insert(listen.song.clone());
       replaced.titles.insert(name.clone());
+      if Near::dated(listen) {
+        replaced.youtube.add(name, &listen.song, listen.start.ms);
+      }
     }
+    replaced.youtube = std::mem::take(&mut replaced.youtube).sorted();
     replaced
   }
 
@@ -1409,7 +1477,15 @@ impl Replaced {
       {
         return false;
       }
-      let reprise = reprise(listen);
+      if listen.source == Source::Youtube
+        && self
+          .youtube
+          .hold(name_of(&mut names, songs, &listen.song), &listen.song, ms)
+      {
+        return false;
+      }
+      // A line of the YouTube history, dated by guess, takes nothing else out.
+      let reprise = reprise(listen) && self.source != Source::Youtube;
       if listen.source != self.source && !reprise {
         return true;
       }
@@ -1455,6 +1531,7 @@ pub enum ImportFrom {
   Takeout,
   Spotify,
   Lastfm,
+  Youtube,
 }
 
 /// Nothing was written.
@@ -1565,11 +1642,13 @@ impl ImportJob {
   }
 }
 
-/// Everything of one source out of the archive: its account was signed out. The log in memory is the application's.
+/// Everything of some sources out of the archive: their accounts were signed out. The log in memory is the
+/// application's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForgetJob {
   pub dir: PathBuf,
-  source: Source,
+  /// Those still to be forgotten: a second sign-out before the first is written keeps both.
+  sources: Vec<Source>,
   now_ms: i64,
   /// The log in memory held some of it.
   pub had: bool,
@@ -1598,7 +1677,10 @@ impl ForgetJob {
     else {
       return false;
     };
-    let gone = log.forget(self.source);
+    let mut gone = false;
+    for &source in &self.sources {
+      gone |= log.forget(source);
+    }
     if gone && !put(&path, generation(&self.dir), &log.encode(0)) {
       tracing::warn!("the archive still holds what was to be forgotten");
     }
@@ -1616,8 +1698,8 @@ pub struct Unread {
   recovered: Option<OpenListen>,
   /// Private listening is on: what was left open goes unnoted.
   private: bool,
-  /// Signed out since: what the read brings of this source is gone.
-  forgotten: Option<Source>,
+  /// Signed out since: what the read brings of these sources is gone.
+  forgotten: Vec<Source>,
 }
 
 impl Unread {
@@ -1632,7 +1714,7 @@ impl Unread {
         log.push(listen, info);
       }
     }
-    if let Some(source) = self.forgotten {
+    for source in self.forgotten {
       log.forget(source);
     }
     for (listen, info) in self.waiting {
@@ -1723,10 +1805,13 @@ pub struct Journal {
   touched: bool,
   clearing: Option<ReplaceJob>,
   forgetting: Option<ForgetJob>,
+  /// Jobs of `forgetting` that have not answered.
+  forgets: u32,
   /// Of the imports under way.
   cancel: Cancel,
-  /// Of the Last.fm one, which a sign-out stops alone.
+  /// Of those of an account, which its sign-out stops alone.
   lastfm: Cancel,
+  youtube: Cancel,
 }
 
 impl Default for Journal {
@@ -1737,8 +1822,10 @@ impl Default for Journal {
       touched: false,
       clearing: None,
       forgetting: None,
+      forgets: 0,
       cancel: Cancel::default(),
       lastfm: Cancel::default(),
+      youtube: Cancel::default(),
     }
   }
 }
@@ -1824,6 +1911,14 @@ impl App {
       return Vec::new();
     }
     self.settings.private_listening = on;
+    // What the account is being asked for is dropped, whatever the switch does next.
+    if on {
+      let reads = &mut self.ui.manage.youtube.reads;
+      if let Some(opening) = &mut reads.opening {
+        opening.private = true;
+      }
+      reads.proposed.take_if(|proposed| proposed.token.is_none());
+    }
     self.taste_private();
     let over = self
       .listen
@@ -1922,6 +2017,7 @@ impl App {
     let log = self.journal.read_log()?;
     let cancel = match from {
       ImportFrom::Lastfm => &self.journal.lastfm,
+      ImportFrom::Youtube => &self.journal.youtube,
       ImportFrom::Takeout | ImportFrom::Spotify => &self.journal.cancel,
     };
     let job = ImportJob::new(
@@ -1946,7 +2042,11 @@ impl App {
 
   /// What came from `source` leaves the log in memory at once, then the archive.
   pub(crate) fn forget_listens(&mut self, source: Source) -> Vec<Effect> {
-    std::mem::take(&mut self.journal.lastfm).set();
+    match source {
+      Source::Lastfm => std::mem::take(&mut self.journal.lastfm).set(),
+      Source::Youtube => std::mem::take(&mut self.journal.youtube).set(),
+      Source::Riff | Source::Spotify | Source::Takeout => {}
+    }
     let had = self
       .journal
       .log
@@ -1956,18 +2056,24 @@ impl App {
     if had {
       Arc::make_mut(&mut self.journal.log).forget(source);
     }
+    let pending = self.journal.forgetting.take();
+    let mut sources = vec![source];
+    if let Some(pending) = &pending {
+      sources.extend(pending.sources.iter().filter(|&&other| other != source));
+    }
     let job = ForgetJob {
       dir: riff_core::paths::resolve_data_dir(),
-      source,
+      sources,
       now_ms: self.clock.ms(),
-      had,
+      had: had || pending.is_some_and(|pending| pending.had),
     };
     self.journal.forgetting = Some(job.clone());
+    self.journal.forgets += 1;
     self.taste_hold();
     let mut effects = vec![Effect::ForgetListens(Box::new(job))];
     // Not read yet: the log in memory is empty, and must not be written over the file.
     match &mut self.journal.unread {
-      Some(unread) => unread.forgotten = Some(source),
+      Some(unread) => unread.forgotten.push(source),
       None => {
         self.journal.touched = true;
         effects.push(self.write_listen_log(None));
@@ -1978,7 +2084,10 @@ impl App {
 
   /// The archive followed; `gone`: there was something to forget, and it is no longer learned from.
   pub(crate) fn listens_forgotten(&mut self, gone: bool) {
-    self.journal.forgetting = None;
+    self.journal.forgets = self.journal.forgets.saturating_sub(1);
+    if self.journal.forgets == 0 {
+      self.journal.forgetting = None;
+    }
     self.taste_release();
     if gone {
       self.taste_replaced();
@@ -1988,6 +2097,7 @@ impl App {
   pub(crate) fn clear_listen_log(&mut self) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
     std::mem::take(&mut self.journal.lastfm).set();
+    std::mem::take(&mut self.journal.youtube).set();
     if let Some(unread) = &mut self.journal.unread {
       unread.waiting.clear();
       unread.cleared = true;
@@ -2007,6 +2117,9 @@ impl App {
   pub(crate) fn restore_listen_log(&mut self, log: ListenLog, archive: Option<Vec<u8>>) -> Effect {
     std::mem::take(&mut self.journal.cancel).set();
     std::mem::take(&mut self.journal.lastfm).set();
+    std::mem::take(&mut self.journal.youtube).set();
+    // The history being imported is not in the copy: the next read brings it again.
+    self.ui.manage.youtube.reads.marker = None;
     self.lastfm_stop_reading();
     self.journal.log = Arc::new(log);
     self.journal.unread = None;

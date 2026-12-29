@@ -7,7 +7,7 @@ use crate::jam::Role;
 use crate::jam::state::JamState;
 use crate::listen_log::{ListenLog, SongInfo};
 use crate::settings::NativeSettings;
-use crate::taste::{Proposal, Songs};
+use crate::taste::{FOR_YOU_ACCOUNT, Proposal, Songs};
 use crate::ui::{ListRef, TrackCommand, UiMessage};
 use crate::user_data::{DailyMix, Playlist, SavedAlbum, UserData};
 use crate::window::PersistedWindowState;
@@ -247,9 +247,13 @@ fn a_song_of_the_library_and_a_lost_answer() {
   let because = &mut mixes.because;
   because.insert("video000050".to_string(), "Lantern".to_string());
   because.insert("video000051".to_string(), FROM_LIBRARY.to_string());
+  because.insert("video000053".to_string(), FROM_ACCOUNT.to_string());
   assert_eq!(why(&app, 50, FOR_YOU), "It is close to Lantern.");
   assert!(why(&app, 51, FOR_YOU).contains("never played it"));
   assert_eq!(why(&app, 52, FOR_YOU), GENERAL);
+  assert_eq!(why(&app, 53, FOR_YOU), ACCOUNT);
+  app.taste_give(FOR_YOU_ACCOUNT, vec![proposal(54, Why::Guest)]);
+  assert_eq!(why(&app, 54, FOR_YOU), ACCOUNT);
 }
 
 #[test]

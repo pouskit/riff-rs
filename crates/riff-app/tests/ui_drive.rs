@@ -21,7 +21,7 @@
 use iced::keyboard::{self, key};
 use iced::{Point, Rectangle, Size};
 #[cfg(windows)]
-use riff_app::account_worker::{AccountLikes, PageError, Verb};
+use riff_app::account_worker::{AccountLikes, PageError, Verb, Visit};
 use riff_app::app::{Effect, Message};
 use riff_app::audio_prefs::{AudioMessage, AudioTab, EqCurve, SoundField};
 use riff_app::blind_test::BlindMessage;
@@ -33,7 +33,7 @@ use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
-use riff_app::listen_log::{ListenLog, Read, SongInfo};
+use riff_app::listen_log::{ImportFrom, ListenLog, Read, SongInfo};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::listen_stats::Stat;
 use riff_app::lyrics::tvk::TvkMessage;
@@ -732,20 +732,39 @@ fn nowhere() -> std::path::PathBuf {
 
 /// Runs the task the engine was given and hands its answer back.
 fn engine_answers(d: &mut Driver) {
-  let effects = d.take_effects().into_iter();
-  let mut job = effects
-    .filter_map(|effect| match effect {
-      Effect::Taste(job) => Some(*job),
-      _ => None,
-    })
-    .last()
-    .expect("the engine is asked");
+  let effects = d.take_effects();
+  assert!(engine_does(d, effects), "the engine is asked");
+}
+
+/// Runs the tasks among `effects`, then those that follow, until the engine has nothing left to do.
+fn engine_settles(d: &mut Driver, effects: Vec<Effect>) {
+  let mut effects = effects;
+  while engine_does(d, effects) {
+    effects = d.take_effects();
+  }
+}
+
+fn engine_rests(d: &mut Driver) {
+  let effects = d.take_effects();
+  engine_settles(d, effects);
+}
+
+/// Runs the last task among `effects`, if any.
+fn engine_does(d: &mut Driver, effects: Vec<Effect>) -> bool {
+  let tasks = effects.into_iter().filter_map(|effect| match effect {
+    Effect::Taste(job) => Some(*job),
+    _ => None,
+  });
+  let Some(mut job) = tasks.last() else {
+    return false;
+  };
   for order in &mut job.orders {
     if let Order::Rebuild(input) = order {
       input.dir = nowhere();
     }
   }
   d.send(Message::Taste(Box::new(job.run())));
+  true
 }
 
 /// Answers the question of "For you" under way with `mixes`.
@@ -1117,7 +1136,7 @@ fn account_effects(d: &mut Driver) -> Vec<Effect> {
         | Effect::YtmForget
         | Effect::YtmRate(..)
         | Effect::YtmLikes
-        | Effect::YtmSongMixes(_)
+        | Effect::YtmVisit(..)
     )
   });
   effects
@@ -1127,6 +1146,166 @@ fn shows(d: &mut Driver, wanted: &str) -> bool {
   d.visible_texts()
     .iter()
     .any(|(text, _)| text.contains(wanted))
+}
+
+/// A song the simulated account answers with.
+#[cfg(windows)]
+fn account_song(n: usize) -> serde_json::Value {
+  let names = [
+    "Proposed Night",
+    "Proposed Road",
+    "A very long proposed title that cannot fit its column",
+  ];
+  serde_json::json!({
+    "id": format!("prop{n:07}"), "title": format!("{} {n}", names[n % names.len()]),
+    "artist": format!("Guest Artist {}", n % 11), "duration": 200, "platform": "ytmusic",
+    "thumbnail": format!("https://covers.invalid/{}.jpg", n % 8)
+  })
+}
+
+/// "For you" read from the account, the setting that opens it once a day and the warning.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn youtube_daily() {
+  let mut app = drive_app();
+  app.data.song_mixes = None;
+  app.settings.ytm_account = true;
+  app.settings.ytm_daily = true;
+  let mut d = Driver::new("youtube_daily", app);
+  engine_reads(&mut d);
+  engine_rests(&mut d);
+  d.send(Message::Ui(UiMessage::HomeRefresh));
+  let effects = d.take_effects();
+  let (serial, history) = effects
+    .iter()
+    .find_map(|effect| match effect {
+      Effect::YtmVisit(serial, history) => Some((*serial, *history)),
+      _ => None,
+    })
+    .expect("the page is opened");
+  assert!(history);
+  // The mixes are drawn again too.
+  engine_settles(&mut d, effects);
+  let visit = Visit {
+    mixes: (0..30).map(account_song).collect(),
+    history: Some(Ok(vec![(100..103).map(account_song).collect()])),
+  };
+  d.send(Message::Manage(ManageMessage::YtmVisited(
+    serial,
+    Ok(Box::new(visit)),
+  )));
+  let dir = std::env::temp_dir().join(format!("riff-drive-youtube-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).expect("a folder");
+  let mut job = d
+    .take_effects()
+    .into_iter()
+    .find_map(|effect| match effect {
+      Effect::ImportListens(_, job) => Some(*job),
+      _ => None,
+    })
+    .expect("the history is imported");
+  job.dir.clone_from(&dir);
+  let done = job.run().map(Box::new);
+  d.send(Message::ListenLogImported(ImportFrom::Youtube, done));
+  engine_rests(&mut d);
+  let _ = std::fs::remove_dir_all(&dir);
+  assert!(shows(&mut d, "From YouTube Music"));
+  assert_eq!(d.app.data.ytm_sync.home.guests_shown, 16);
+  both_sizes(&mut d, "for-you");
+
+  for (lang, prefix) in [("en", ""), ("fr", "fr-")] {
+    d.app.i18n = std::sync::Arc::new(I18n::load(lang, Path::new("absent")));
+    let label = |key: &str| I18n::load(lang, Path::new("absent")).t(key);
+    d.send(Message::CloseMenu);
+    if lang == "fr" {
+      assert!(shows(&mut d, "Proposés par YouTube Music"));
+      d.snap("fr-for-you-1080");
+    }
+    open_settings(&mut d);
+    let search = SettingsMessage::Search("YouTube Account".to_string());
+    d.send(Message::Settings(search));
+    d.advance(SETTLE);
+    assert!(shows(&mut d, &label("Read my account once a day")));
+    both_sizes(&mut d, &format!("{prefix}setting"));
+    d.take_effects();
+    d.click_id("ytm-daily-switch");
+    assert!(!d.app.settings.ytm_daily);
+    d.click_id("ytm-daily-switch");
+    assert!(d.app.settings.ytm_daily);
+    assert_eq!(account_effects(&mut d), [], "the switch opens nothing");
+    d.send(Message::Settings(SettingsMessage::Search(String::new())));
+    d.send(Message::Settings(SettingsMessage::OpenCategory(
+      Category::Integrations,
+    )));
+    d.advance(SETTLE);
+    let over = Point::new(d.bounds("settings-close").center_x(), SIZE.height * 0.5);
+    for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+      d.resize(size);
+      d.leave();
+      let over = Point::new(
+        d.bounds("settings-close").center_x(),
+        over.y.min(size.height - 200.0),
+      );
+      d.wheel(over, -100.0);
+      d.advance(SETTLE);
+      d.snap(&format!("{prefix}integrations-{height}"));
+    }
+    d.resize(SIZE);
+    d.leave();
+    d.wheel(over, -100.0);
+    d.advance(SETTLE);
+
+    // The warning, asked again after a sign-out.
+    d.take_effects();
+    d.click_text(&label("Log out"));
+    d.advance(SETTLE);
+    d.send(Message::Manage(ManageMessage::YtmForgotten(true)));
+    // The archive followed: the engine learns again without what was forgotten.
+    d.send(Message::ListensForgotten(true));
+    engine_rests(&mut d);
+    d.click_text(&label("Sign in to YouTube"));
+    d.advance(SETTLE);
+    both_sizes(&mut d, &format!("{prefix}warning"));
+    d.click_text(&label("Cancel"));
+    d.advance(SETTLE);
+    d.app.settings.ytm_account = true;
+    d.app.settings.ytm_daily = true;
+    d.click_id("settings-close");
+    d.advance(SETTLE);
+    if lang == "en" {
+      // The row the sign-out left empty is asked of the engine.
+      engine_rests(&mut d);
+      assert!(
+        !shows(&mut d, "From YouTube Music"),
+        "gone with the sign-out"
+      );
+      // Read again for the French captures.
+      d.app.data.ytm_sync.home.history_ms = 0;
+      d.app.data.song_mixes = None;
+      d.app.ui.home.songs_busy = false;
+      d.take_effects();
+      d.send(Message::Ui(UiMessage::HomeRefresh));
+      let effects = d.take_effects();
+      let serial = effects
+        .iter()
+        .find_map(|effect| match effect {
+          Effect::YtmVisit(serial, _) => Some(*serial),
+          _ => None,
+        })
+        .expect("opened again");
+      engine_settles(&mut d, effects);
+      let visit = Visit {
+        mixes: (0..30).map(account_song).collect(),
+        history: None,
+      };
+      d.send(Message::Manage(ManageMessage::YtmVisited(
+        serial,
+        Ok(Box::new(visit)),
+      )));
+      engine_rests(&mut d);
+    }
+  }
 }
 
 /// The whole life of the YouTube Music account, the page being simulated: its answers are injected.

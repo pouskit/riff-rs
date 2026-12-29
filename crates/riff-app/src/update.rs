@@ -1254,6 +1254,7 @@ impl App {
       .push(Told::Counted(track.id.clone().unwrap_or_default()));
     self.ui.next.forget_skips();
     let mut effects = self.neighbours_counted(track);
+    effects.extend(self.ytm_heard(track));
     effects.extend(self.lastfm_daily());
     effects
   }
@@ -2375,6 +2376,8 @@ impl App {
     self.now_ask();
     if self.screen == Screen::Home {
       effects.extend(self.mixes_home_shown());
+      // Before the loads: a row read last time is the row of the day.
+      effects.extend(self.ytm_home_shown());
     }
     effects.extend(self.home_loads());
     effects.extend(self.lastfm_daily());
@@ -3704,6 +3707,7 @@ impl App {
       Screen::Home => {
         let mut effects = self.mixes_home_shown();
         if self.ui.home.started {
+          effects.extend(self.ytm_home_shown());
           self.retry_for_you();
           effects.push(Effect::CheckNetwork);
         }
@@ -4269,8 +4273,8 @@ Platform: {}
         // The mixes and "For you" are drawn here: they need no network.
         self.ui.home.mixes.draw = self.ui.home.mixes.draw.wrapping_add(1);
         self.mixes_force();
-        match self.ytm_song_mixes() {
-          Some(effect) => effects.push(effect),
+        match self.ytm_refresh_home() {
+          Some(opened) => effects.extend(opened),
           None => self.generate_song_mixes(true),
         }
         effects

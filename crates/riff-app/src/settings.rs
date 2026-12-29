@@ -232,6 +232,9 @@ pub struct NativeSettings {
   /// A YouTube Music account is connected: ratings are sent on click, likes and `Song mixes` read on demand. Off by
   /// default, on only after the risk was accepted.
   pub ytm_account: bool,
+  /// The account page is also opened once a day without a click, to read the home page and the history. Off unless
+  /// the warning that says so was accepted.
+  pub ytm_daily: bool,
   /// Nothing played is noted nor sent to Last.fm or Discord, until switched off, restarts included.
   pub private_listening: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
@@ -302,6 +305,7 @@ impl Default for NativeSettings {
       release_check: false,
       search_suggestions: None,
       ytm_account: false,
+      ytm_daily: false,
       private_listening: false,
       reduce_motion: None,
       perf_mode: false,
@@ -426,6 +430,7 @@ impl NativeSettings {
       release_check: defaults.release_check,
       search_suggestions: defaults.search_suggestions,
       ytm_account: defaults.ytm_account,
+      ytm_daily: defaults.ytm_daily,
       private_listening: defaults.private_listening,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")

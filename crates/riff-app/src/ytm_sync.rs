@@ -11,10 +11,8 @@ use crate::library::{self, YtmSnapshot};
 use crate::listen_log::ImportFrom;
 use crate::manage::{ManageMessage, Progress};
 use crate::past_listens::{Mostly, Past, library_of};
-use crate::prefs::FOR_YOU;
-use crate::song_mixes::SONG_MIX_MIN;
 use crate::ui::Modal;
-use crate::user_data::{SongMixes, Track, YtmSyncState};
+use crate::user_data::{Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use riff_core::services::takeout::{Listened, Names};
@@ -31,14 +29,17 @@ const MAX_ID_BYTES: usize = 64;
 pub const WEBVIEW2_URL: &str = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/";
 
 pub const RISK_TITLE: &str = "Connect your YouTube Music account?";
-pub const RISK_BODY: &str = "YouTube's terms forbid automated access. Google could suspend your whole Google account, not only YouTube Music. Use a secondary account if you can.\n\nRiff opens YouTube Music out of sight when you like or dislike a song, sync, or refresh the home page, then closes it. Your likes and dislikes made in Riff are sent to this account.";
+pub const RISK_BODY: &str = "YouTube's terms forbid automated access. Google could suspend your whole Google account, not only YouTube Music. Use a secondary account if you can.\n\nRiff opens YouTube Music out of sight when you like or dislike a song, sync, or refresh the home page, then closes it. It also opens it by itself once a day at most, a few minutes after the home page, to read the home page and the history of the account; you can switch that off in Settings. Your likes and dislikes made in Riff are sent to this account.";
 pub const RISK_ACCEPT: &str = "I understand, sign in";
 pub const SIGN_IN_STATUS: &str =
   "Finish signing in, in the window that just opened. Links to other sites open in your browser.";
 pub const SENT: &str =
   "Likes and dislikes made in Riff are sent to this account, one click at a time.";
 pub const READ: &str =
-  "Riff reads your likes on Sync now, and Song mixes when you refresh the home page.";
+  "Riff reads your likes on Sync now, Song mixes and your history when you refresh the home page.";
+/// Name and explanation of the setting that opens the account once a day.
+pub const DAILY: &str = "Read my account once a day";
+pub const DAILY_HINT: &str = "A few minutes after the home page, Riff reads the home page and the history of your account. It stops at the first sign of Google.";
 pub const TAKEOUT_HINT: &str =
   "Without an account: import the history or a playlist file of Google Takeout.";
 pub const SYNCING: &str = "Reading your liked songs...";
@@ -98,7 +99,7 @@ pub fn failure_line(error: &PageError) -> String {
 }
 
 /// Song of an answer: bounded id, no marker taken from the outside.
-fn track_of(item: &Value) -> Option<Track> {
+pub(crate) fn track_of(item: &Value) -> Option<Track> {
   let mut track = Track::deserialize(item).ok()?;
   let id = track.id.as_deref()?;
   if id.is_empty() || id.len() > MAX_ID_BYTES {
@@ -252,6 +253,9 @@ impl App {
         youtube.progress = Progress::Idle;
         youtube.set_line(String::new(), false);
         self.settings.ytm_account = true;
+        // The warning just accepted says so.
+        self.settings.ytm_daily = true;
+        self.ytm_forget_stops();
         self.data.ytm_signed_in();
         let mut effects = self.save_settings();
         effects.push(self.data_changed());
@@ -281,8 +285,10 @@ impl App {
     youtube.set_line(String::new(), false);
     youtube.progress = Progress::Done(SIGNING_OUT.to_string());
     self.settings.ytm_account = false;
+    self.settings.ytm_daily = false;
     self.data.ytm_sync.pending_removal.clear();
     let mut effects = vec![Effect::YtmSignInCancel, Effect::YtmForget];
+    effects.extend(self.ytm_forget_home());
     effects.extend(self.save_settings());
     effects.push(self.data_changed());
     effects
@@ -359,7 +365,7 @@ impl App {
   }
 
   /// Status line, and the end of the session if that is the reason (said once).
-  fn ytm_failed(&mut self, error: &PageError) -> Vec<Effect> {
+  pub(crate) fn ytm_failed(&mut self, error: &PageError) -> Vec<Effect> {
     let line = failure_line(error);
     if line.is_empty() {
       return Vec::new();
@@ -411,6 +417,13 @@ impl App {
     let now = self.clock.moment();
     let before = self.backup_before_import();
     let applied = self.data.apply_ytm_likes(&snapshot, now.ms);
+    // Another account: its history starts elsewhere, and what was counted of the other says nothing of it.
+    if applied.account_changed {
+      let home = &mut self.data.ytm_sync.home;
+      home.seen.clear();
+      home.seen_ms = 0;
+      home.next_row = None;
+    }
     tracing::info!(
       added = applied.added,
       removed = applied.removed,
@@ -453,63 +466,6 @@ impl App {
       );
       effects.push(Effect::Toast(text, ToastKind::Success));
     }
-    effects
-  }
-
-  /// "Song mixes" of the account, on refresh only. False: the local row is built as usual.
-  pub(crate) fn ytm_song_mixes(&mut self) -> Option<Effect> {
-    let home = &self.ui.home;
-    if !self.home_section_shown(FOR_YOU) || home.songs_busy || home.offline || !self.ytm_ready() {
-      return None;
-    }
-    self.ui.home.songs_busy = true;
-    self.ui.home.songs_token += 1;
-    Some(Effect::YtmSongMixes(self.ui.home.songs_token))
-  }
-
-  /// Too few songs, or a failure: the local row takes over.
-  pub(crate) fn ytm_mixes_read(
-    &mut self,
-    token: u64,
-    result: Result<Vec<Value>, PageError>,
-  ) -> Vec<Effect> {
-    if token != self.ui.home.songs_token || !self.ui.home.songs_busy {
-      return Vec::new();
-    }
-    let (items, mut effects) = match result {
-      Ok(items) => (items, Vec::new()),
-      Err(error) => (Vec::new(), self.ytm_failed(&error)),
-    };
-    let tracks: Vec<Track> = items
-      .iter()
-      .filter_map(track_of)
-      .filter(|track| !self.data.is_blocked(track))
-      .collect();
-    if tracks.len() < SONG_MIX_MIN {
-      self.ui.home.songs_busy = false;
-      self.generate_song_mixes(true);
-      // No engine: nothing will come for a "Radio" still waiting.
-      self.ui.home.radio_wanted &= self.ui.home.songs_busy;
-      return effects;
-    }
-    let refresh = self
-      .data
-      .song_mixes
-      .as_ref()
-      .map_or(0, |mixes| mixes.refresh.saturating_add(1));
-    let mixes = SongMixes {
-      day: Some(self.today()),
-      source: Some("account".to_string()),
-      refresh,
-      tracks,
-      ..SongMixes::default()
-    };
-    effects.extend(
-      self.update(Message::Ui(crate::ui::UiMessage::SongMixesReady {
-        token,
-        mixes: Box::new(mixes),
-      })),
-    );
     effects
   }
 

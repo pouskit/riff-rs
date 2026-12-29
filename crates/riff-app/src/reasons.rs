@@ -7,7 +7,7 @@ use crate::now_row::{NowTaken, Reason};
 use crate::player::Asked;
 use crate::refusals::Refusal;
 use crate::screens::Screen;
-use crate::song_mixes::{FROM_LIBRARY, work_of};
+use crate::song_mixes::{FROM_ACCOUNT, FROM_LIBRARY, work_of};
 use crate::taste::{FOR_YOU, HABITS, MIXES, NEXT, NOW, Row, Songs, Wanted, song_id};
 use crate::ui::ListId;
 use crate::undo::Undo;
@@ -103,6 +103,7 @@ const fn sentence(reason: Reason) -> &'static str {
 }
 
 const SAME_KIND: &str = "It goes with the other songs of this mix, which you listen to together.";
+const ACCOUNT: &str = "YouTube Music proposes it to your account.";
 const GENERAL: &str = "Riff proposed it from what it knows of your taste.";
 
 impl App {
@@ -198,12 +199,14 @@ impl App {
         },
       ),
       Some((Why::Library, _)) => library(),
+      Some((Why::Guest, _)) => self.i18n.t(ACCOUNT),
       // The answer is gone, after a restart: the row "For you" kept the artist.
       None => {
         let because = self.data.song_mixes.as_ref().filter(|_| row == FOR_YOU);
         let because = because.and_then(|mixes| mixes.because.get(track.id.as_deref()?));
         match because.map(String::as_str) {
           Some(FROM_LIBRARY) => library(),
+          Some(FROM_ACCOUNT) => self.i18n.t(ACCOUNT),
           Some(artist) if !self.data.is_artist_blocked(artist) => {
             let line = self.i18n.t("It is close to {artist}.");
             line.replace("{artist}", artist)

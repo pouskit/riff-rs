@@ -223,6 +223,22 @@ impl Taken {
     *self.artists.entry(one.artist).or_default() += 1;
     *self.worlds.entry(caps.worlds.of(one.group)).or_default() += 1;
   }
+
+  /// [`Taken::add`] in `world`, unless that world is full.
+  pub fn add_within(&mut self, caps: &Caps, one: &Ranked, world: WorldId) -> bool {
+    let cap = caps.worlds.cap(world, caps.places, caps.current, caps.at);
+    let held = self.worlds.entry(world).or_default();
+    if *held >= cap {
+      return false;
+    }
+    *held += 1;
+    *self.artists.entry(one.artist).or_default() += 1;
+    true
+  }
+
+  pub fn total(&self) -> usize {
+    self.worlds.values().sum()
+  }
 }
 
 /// The list within the caps; the places left are filled with those they turned away. `twice`: how often the

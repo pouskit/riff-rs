@@ -79,6 +79,7 @@ pub mod visuals;
 mod what_follows;
 pub mod widgets;
 pub mod window;
+pub mod ytm_daily;
 pub mod ytm_sync;
 
 #[cfg(test)]

@@ -2,9 +2,11 @@
 //! the page when nothing is left. Knows nothing about WebView2 (`system/ytm_page` implements [`Opener`]).
 //!
 //! Rules that protect the account: one write per click, absolute verbs only (never a toggle), a gap before every
-//! request, nothing sent again after a failure, and no page opened at rest.
+//! request, nothing sent again after a failure, and no page opened at rest but the one of the day (`ytm_daily`).
 
-use riff_core::services::ytm_account::{LikedList, LikedReader, parse_song_mixes};
+use riff_core::services::ytm_account::{
+  LikedList, LikedReader, RatedTrack, parse_history, parse_song_mixes,
+};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -77,6 +79,7 @@ pub enum Verb {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
   Home,
+  History,
   Liked,
   LikedNext(String),
   Rate(String, Verb),
@@ -86,7 +89,7 @@ impl Request {
   #[must_use]
   pub const fn path(&self) -> &'static str {
     match self {
-      Self::Home | Self::Liked | Self::LikedNext(_) => "/browse",
+      Self::Home | Self::History | Self::Liked | Self::LikedNext(_) => "/browse",
       Self::Rate(_, Verb::Like) => "/like/like",
       Self::Rate(_, Verb::Dislike) => "/like/dislike",
       Self::Rate(_, Verb::Clear) => "/like/removelike",
@@ -97,6 +100,7 @@ impl Request {
   pub fn body(&self) -> Value {
     match self {
       Self::Home => json!({ "browseId": "FEmusic_home" }),
+      Self::History => json!({ "browseId": "FEmusic_history" }),
       Self::Liked => json!({ "browseId": "VLLM" }),
       Self::LikedNext(token) => json!({ "continuation": token }),
       Self::Rate(video, _) => json!({ "target": { "videoId": video } }),
@@ -123,11 +127,21 @@ pub struct AccountLikes {
   pub account: String,
 }
 
+/// What one opening of the page reads for the home.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Visit {
+  /// "Song mixes" of the home page of the account.
+  pub mixes: Vec<Value>,
+  /// Shelves of the history, most recent first; `None`: not asked. An error here leaves the mixes usable.
+  pub history: Option<Result<Vec<Vec<Value>>, PageError>>,
+}
+
 type Answer<T> = oneshot::Sender<Result<T, PageError>>;
 
 enum Job {
   Rate(String, Verb, Answer<()>),
-  SongMixes(Answer<Vec<Value>>),
+  /// `true`: the history too.
+  Visit(bool, Answer<Visit>),
   Likes(Answer<AccountLikes>),
 }
 
@@ -136,7 +150,7 @@ impl Job {
     // The receiver may be gone: nobody waits for the answer any more.
     match self {
       Self::Rate(_, _, answer) => drop(answer.send(Err(error))),
-      Self::SongMixes(answer) => drop(answer.send(Err(error))),
+      Self::Visit(_, answer) => drop(answer.send(Err(error))),
       Self::Likes(answer) => drop(answer.send(Err(error))),
     }
   }
@@ -195,8 +209,12 @@ impl AccountWorker {
     self.send(move |answer| Job::Rate(video, verb, answer))
   }
 
-  pub fn song_mixes(&self) -> impl Future<Output = Result<Vec<Value>, PageError>> + Send + use<> {
-    self.send(Job::SongMixes)
+  /// Reads the home page, then the history if asked, on the same page.
+  pub fn visit(
+    &self,
+    history: bool,
+  ) -> impl Future<Output = Result<Visit, PageError>> + Send + use<> {
+    self.send(move |answer| Job::Visit(history, answer))
   }
 
   pub fn likes(&self) -> impl Future<Output = Result<AccountLikes, PageError>> + Send + use<> {
@@ -368,6 +386,10 @@ async fn run<O: Opener>(opener: O, mut inbox: mpsc::UnboundedReceiver<Job>) {
   }
 }
 
+fn tracks_of(songs: Vec<RatedTrack>) -> Vec<Value> {
+  songs.into_iter().map(|song| song.track).collect()
+}
+
 /// Runs one job and answers it. The error is returned too: it ends the page.
 async fn serve<O: Opener>(
   opener: &O,
@@ -398,12 +420,33 @@ async fn serve<O: Opener>(
       let result = session.ask(&Request::Rate(video, verb)).await;
       reply(answer, result.map(|_| ()))
     }
-    Job::SongMixes(answer) => {
-      let result = session.ask(&Request::Home).await.and_then(|doc| {
-        let songs = parse_song_mixes(&doc).map_err(|_| PageError::Changed)?;
-        Ok(songs.into_iter().map(|song| song.track).collect())
+    Job::Visit(history, answer) => {
+      let home = session.ask(&Request::Home).await.and_then(|doc| {
+        parse_song_mixes(&doc)
+          .map(tracks_of)
+          .map_err(|_| PageError::Changed)
       });
-      reply(answer, result)
+      let mixes = match home {
+        Ok(mixes) => mixes,
+        Err(error) => return reply(answer, Err(error)),
+      };
+      let mut ended = Ok(());
+      let history = if history {
+        Some(match session.ask(&Request::History).await {
+          // A history page Riff does not know says nothing of the account: the mixes are enough.
+          Ok(doc) => parse_history(&doc)
+            .map(|shelves| shelves.into_iter().map(tracks_of).collect())
+            .map_err(|_| PageError::Changed),
+          Err(error) => {
+            ended = Err(error.clone());
+            Err(error)
+          }
+        })
+      } else {
+        None
+      };
+      let _ = answer.send(Ok(Visit { mixes, history }));
+      ended
     }
     Job::Likes(answer) => {
       let result = session.likes().await;
