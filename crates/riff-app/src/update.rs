@@ -1057,7 +1057,14 @@ impl App {
     let before = listen.heard();
     let qualified = listen.tick(position, duration);
     let (heard, counted) = (listen.heard(), listen.counted);
-    listen.sounded(&track, heard - before, now);
+    // Not `duration`, which falls back on the metadata.
+    let measured = self
+      .playback
+      .duration
+      .map(|length| length.as_secs_f64())
+      .filter(|length| *length > 1.0)
+      .unwrap_or(0.0);
+    listen.sounded(&track, heard - before, measured, now);
     if qualified {
       let platform = self.platform();
       self.stats.record_play(&track, &platform, now.ms);

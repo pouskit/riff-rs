@@ -7959,6 +7959,51 @@ fn a_closed_listen_knows_its_track_its_seconds_and_its_time() {
 }
 
 #[test]
+fn a_closed_listen_carries_the_length_the_engine_measured() {
+  let mut app = app();
+  // A length of the metadata that is only a default.
+  app.data.favorites[0].duration = Some(180.0);
+  play_first(&mut app);
+  audio(
+    &mut app,
+    AudioEvent::Loaded {
+      duration: Some(Duration::from_secs(240)),
+      sample_rate: 48_000,
+    },
+  );
+  for second in 0..=10 {
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(second)));
+  }
+  player(&mut app, PlayerMessage::Next);
+  let [Told::Closed(heard, End::Next)] = app.told.as_slice() else {
+    panic!("{:?}", app.told);
+  };
+  assert_eq!(heard.track.duration, Some(180.0));
+  assert_eq!(heard.duration, 240.0);
+}
+
+#[test]
+fn a_length_the_engine_does_not_know_is_not_taken_from_the_metadata() {
+  let mut app = app();
+  play_first(&mut app);
+  audio(
+    &mut app,
+    AudioEvent::Loaded {
+      duration: None,
+      sample_rate: 48_000,
+    },
+  );
+  for second in 0..=10 {
+    audio(&mut app, AudioEvent::Position(Duration::from_secs(second)));
+  }
+  player(&mut app, PlayerMessage::Next);
+  let [Told::Closed(heard, End::Next)] = app.told.as_slice() else {
+    panic!("{:?}", app.told);
+  };
+  assert_eq!(heard.duration, 0.0);
+}
+
+#[test]
 fn each_way_of_leaving_a_track_says_why() {
   type Leave = fn(&mut App);
   let ways: [(&str, Leave, End); 8] = [

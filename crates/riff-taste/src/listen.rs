@@ -13,6 +13,39 @@ pub struct Moment {
   pub offset_minutes: i16,
 }
 
+const HOUR_MS: i64 = 3_600_000;
+
+impl Moment {
+  /// Saturating: a moment read from a file can hold anything.
+  const fn local_ms(self) -> i64 {
+    self
+      .ms
+      .saturating_add(self.offset_minutes as i64 * (HOUR_MS / 60))
+  }
+
+  /// Hour on the clock of the listener, 0 to 23.
+  #[must_use]
+  pub const fn hour(self) -> u8 {
+    self.local_ms().div_euclid(HOUR_MS).rem_euclid(24) as u8
+  }
+
+  /// Number of the local day, a day starting at `turns_at` o'clock: an evening that runs past midnight is one day.
+  #[must_use]
+  pub const fn day(self, turns_at: u8) -> i64 {
+    self
+      .local_ms()
+      .saturating_sub(turns_at as i64 * HOUR_MS)
+      .div_euclid(24 * HOUR_MS)
+  }
+
+  /// Day of the week of [`Moment::day`], 0 for Monday.
+  #[must_use]
+  pub const fn weekday(self, turns_at: u8) -> u8 {
+    // 1970-01-01 was a Thursday.
+    (self.day(turns_at) + 3).rem_euclid(7) as u8
+  }
+}
+
 /// Number drawn at random by each installed Riff, or by an import for the device it stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(pub u64);
@@ -102,7 +135,8 @@ pub struct Listen {
   pub muted: bool,
   pub end: Option<End>,
   pub origin: Origin,
-  /// This very song was asked for, not reached by the queue.
+  /// This very song was asked for: a click on it, or "Play next" and "Add to queue" of one song. Never true for the
+  /// first song of a list started by "Play" or "Shuffle", which choose the list and not the song.
   pub picked: bool,
   /// Added to a list or shared while it played.
   pub kept: bool,

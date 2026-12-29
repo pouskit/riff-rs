@@ -1,6 +1,6 @@
 //! The names written to disk, and the pages of neighbours.
 
-use riff_taste::{DeviceKind, End, Origin, Page, SongId, Source, Video};
+use riff_taste::{DeviceKind, End, Moment, Origin, Page, SongId, Source, Video};
 use serde_json::{from_value, json, to_value};
 
 fn id(text: &str) -> SongId {
@@ -80,7 +80,8 @@ fn a_page_ranks_each_neighbour_once_and_never_its_own_song() {
       "ytmusic:d",
     ]
     .map(id),
-  );
+  )
+  .unwrap();
   assert_eq!(page.song(), &id("ytmusic:a"));
   assert_eq!(page.at_ms(), 7);
   assert_eq!(
@@ -91,7 +92,43 @@ fn a_page_ranks_each_neighbour_once_and_never_its_own_song() {
 
 #[test]
 fn a_page_keeps_its_first_fifty_neighbours() {
-  let page = Page::new(id("a"), 0, (0..80).map(|n| id(&format!("n{n}"))));
+  let page = Page::new(id("a"), 0, (0..80).map(|n| id(&format!("n{n}")))).unwrap();
   assert_eq!(page.neighbours().len(), 50);
   assert_eq!(page.neighbours().last(), Some(&id("n49")));
+}
+
+#[test]
+fn a_page_without_a_neighbour_is_not_a_page() {
+  assert_eq!(Page::new(id("a"), 0, []), None);
+  assert_eq!(Page::new(id("a"), 0, [id("a"), id("a")]), None);
+}
+
+#[test]
+fn the_hour_and_the_day_are_the_local_ones() {
+  // 2026-12-29 at 00:30 in Paris.
+  let night = Moment {
+    ms: 1_798_500_600_000,
+    offset_minutes: 60,
+  };
+  assert_eq!(night.hour(), 0);
+  assert_eq!(night.day(4), 20_815);
+  assert_eq!(night.weekday(4), 0);
+  assert_eq!(night.day(0), 20_816);
+  assert_eq!(night.weekday(0), 1);
+  let west = Moment {
+    ms: 1_798_509_600_000,
+    offset_minutes: -300,
+  };
+  assert_eq!(west.hour(), 21);
+}
+
+#[test]
+fn a_moment_out_of_reach_does_not_panic() {
+  for ms in [i64::MIN, i64::MAX] {
+    for offset_minutes in [i16::MIN, i16::MAX] {
+      let moment = Moment { ms, offset_minutes };
+      assert!(moment.hour() < 24);
+      assert!(moment.weekday(4) < 7);
+    }
+  }
 }
