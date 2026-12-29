@@ -101,6 +101,11 @@ jobs:
         run: |
           # Line tables: the .pdb then gives the source line of a crash address.
           CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --locked -p riff-app
+          # A fresh Windows has no Visual C++ runtime: .cargo/config.toml builds it in.
+          if grep -aqi vcruntime140 target/release/riff-app.exe; then
+            echo "::error::riff-app.exe needs the Visual C++ runtime"
+            exit 1
+          fi
           cargo packager --release --formats nsis
           # cargo-packager checks NSIS and its utilities, but not this plugin, which runs on the user's machine.
           echo "f6851dcbf0a39edecd8a46564bc455e5273736c3dbcb02b954c201c79ccdf117 *$(cygpath -u "$LOCALAPPDATA")/.cargo-packager/NSIS/Plugins/x86-unicode/ApplicationID.dll" | sha256sum --check
