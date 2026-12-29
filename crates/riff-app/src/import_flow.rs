@@ -271,6 +271,9 @@ impl App {
         | Effect::CloseListenLog(_)
         | Effect::WriteReserve(..)
         | Effect::CloseReserve(_)
+        | Effect::Taste(_)
+        | Effect::WriteTaste(_)
+        | Effect::CloseTaste(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),

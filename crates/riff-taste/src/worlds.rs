@@ -51,12 +51,6 @@ pub(crate) struct Worlds {
   day: i64,
 }
 
-/// The day of the latest listen that counts. The queue settles in order: the days before it are whole.
-fn latest_day(view: &State) -> i64 {
-  let counted = view.journal.iter_from(0).filter(|e| e.value > 0.0);
-  counted.map(|e| e.day).max().unwrap_or(i64::MIN)
-}
-
 /// The lines of the log of the days before `day`.
 fn lines(view: &State, day: i64) -> impl Iterator<Item = &Entry> {
   view.journal.iter_from(0).filter(move |e| e.day < day)
@@ -473,7 +467,8 @@ fn ratio(share: f64, of: f64) -> f64 {
 impl Worlds {
   /// Worlds from the pages and the listens, once everything is read.
   pub fn new(table: &Table, view: &State) -> Self {
-    let day = latest_day(view);
+    // The day of the latest listen that counts. The queue settles in order: the days before it are whole.
+    let day = view.common.day;
     let nodes = Nodes::new(table, view, day);
     let (weight, worlds) = gather(table, view, &nodes, day);
     let mut of = vec![SUNDRY; table.groups.len()];
@@ -543,10 +538,10 @@ impl Worlds {
     }
   }
 
-  /// Makes them again once a later day has its first listen that counts. Until then, a song that came since takes
-  /// the world of its artist.
-  pub fn renew(&mut self, table: &Table, view: &State) {
-    if latest_day(view) > self.day {
+  /// Makes them again once a listen counts `days` after the day they were made on. Until then, a song that came
+  /// since takes the world of its artist.
+  pub fn renew(&mut self, table: &Table, view: &State, days: i64) {
+    if view.common.day.saturating_sub(self.day) >= days {
       *self = Self::new(table, view);
     }
     for group in table.groups.iter().skip(self.of.len()) {

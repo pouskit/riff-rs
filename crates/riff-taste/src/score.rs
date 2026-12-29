@@ -2,6 +2,7 @@
 
 use crate::card::{Artist, Card, Common, HALF, Habit, lift};
 use crate::facts::Usage;
+use crate::learn::{Model, PACES, Rival};
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use std::collections::BTreeMap;
@@ -33,7 +34,7 @@ pub enum Signal {
   Together,
 }
 
-const SIGNALS: usize = 22;
+pub(crate) const SIGNALS: usize = 22;
 
 /// Each signal, its name on disk, and the weights it starts from at home and after a song.
 const TABLE: [(Signal, &str, f64, f64); SIGNALS] = [
@@ -81,39 +82,102 @@ impl Signal {
   }
 }
 
-/// One weight per signal and per usage, kept between -5 and 5. Read by name: an unknown one is ignored, and a
-/// missing or unreadable one keeps its start.
+/// Latest date read from a file: the year 3000.
+const MAX_MS: f64 = 32_503_680_000_000.0;
+/// Above what the losses and the spreads can reach.
+const MAX_LOSS: f64 = 1e4;
+const MAX_SPREAD: f64 = 1e9;
+
+/// What is learned: for each usage, one model that moves slowly and one that moves fast, the one that errs less
+/// serving. Weights stay between -5 and 5. Read by name: an unknown one is ignored, and a missing or unreadable
+/// value keeps its start.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Weights([[f64; 2]; SIGNALS]);
+pub struct Weights {
+  /// By usage, then as [`PACES`].
+  models: [[Model; 2]; 2],
+  /// When the last choice learned was made, in milliseconds since 1970; 0 before the first one.
+  pub learned: i64,
+}
 
 impl Default for Weights {
   fn default() -> Self {
-    Self(TABLE.map(|(_, _, home, next)| [home, next]))
+    Self {
+      models: USAGES.map(|(usage, _)| PACES.each_ref().map(|pace| Model::new(start(usage), pace))),
+      learned: 0,
+    }
   }
+}
+
+fn start(usage: Usage) -> [f64; SIGNALS] {
+  TABLE.map(|(_, _, home, next)| match usage {
+    Usage::Home => home,
+    Usage::Next => next,
+  })
 }
 
 impl Weights {
+  const fn serving(&self, usage: Usage) -> &Model {
+    let [steady, quick] = &self.models[usage as usize];
+    if quick.loss < steady.loss {
+      quick
+    } else {
+      steady
+    }
+  }
+
   #[must_use]
   pub const fn get(&self, signal: Signal, usage: Usage) -> f64 {
-    self.0[signal as usize][usage as usize]
+    self.serving(usage).weights[signal as usize]
   }
 
   pub(crate) fn score(&self, signals: &[f64; SIGNALS], usage: Usage) -> f64 {
-    let weights = self.0.iter().map(|w| w[usage as usize]);
-    weights.zip(signals).map(|(w, x)| w * x).sum()
+    self.serving(usage).score(signals)
+  }
+
+  /// Both models learn from the same choice.
+  pub(crate) fn learn(&mut self, usage: Usage, chosen: &[f64; SIGNALS], rivals: &[Rival]) {
+    for (model, pace) in self.models[usage as usize].iter_mut().zip(&PACES) {
+      model.learn(pace, chosen, rivals);
+    }
   }
 }
 
+fn by_name(values: &[f64; SIGNALS]) -> BTreeMap<&'static str, f64> {
+  let named = Signal::ALL.into_iter().zip(values);
+  named.map(|(signal, v)| (signal.name(), *v)).collect()
+}
+
+/// `home` and `next` hold the weights of the steady model, as before there were two. The rest is under the name of
+/// each pace.
 impl Serialize for Weights {
   fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-    let mut file = serializer.serialize_map(Some(USAGES.len()))?;
-    for (usage, name) in USAGES {
-      let weights: BTreeMap<&str, f64> = Signal::ALL
-        .map(|s| (s.name(), self.get(s, usage)))
-        .into_iter()
-        .collect();
-      file.serialize_entry(name, &weights)?;
+    #[derive(serde::Serialize)]
+    struct Learned {
+      loss: f64,
+      spread: BTreeMap<&'static str, f64>,
+      #[serde(skip_serializing_if = "Option::is_none")]
+      weights: Option<BTreeMap<&'static str, f64>>,
     }
+    let mut file = serializer.serialize_map(Some(USAGES.len() + PACES.len() + 1))?;
+    for (usage, name) in USAGES {
+      file.serialize_entry(name, &by_name(&self.models[usage as usize][0].weights))?;
+    }
+    for (i, pace) in PACES.iter().enumerate() {
+      let learned: BTreeMap<&str, Learned> = USAGES
+        .iter()
+        .map(|&(usage, name)| {
+          let model = &self.models[usage as usize][i];
+          let learned = Learned {
+            loss: model.loss,
+            spread: by_name(&model.spread),
+            weights: (i > 0).then(|| by_name(&model.weights)),
+          };
+          (name, learned)
+        })
+        .collect();
+      file.serialize_entry(pace.name, &learned)?;
+    }
+    file.serialize_entry("learned", &self.learned)?;
     file.end()
   }
 }
@@ -123,6 +187,32 @@ enum Node {
   Number(f64),
   Map(Vec<(String, Node)>),
   Other,
+}
+
+impl Node {
+  /// The last value under this name.
+  fn entry(&self, name: &str) -> Option<&Self> {
+    match self {
+      Self::Map(entries) => entries.iter().rev().find(|e| e.0 == name).map(|e| &e.1),
+      _ => None,
+    }
+  }
+
+  fn number(&self) -> Option<f64> {
+    match self {
+      Self::Number(value) if value.is_finite() => Some(*value),
+      _ => None,
+    }
+  }
+
+  /// The weights of a block, those it does not tell as they were.
+  fn weights(&self, weights: &mut [f64; SIGNALS]) {
+    for (signal, weight) in Signal::ALL.into_iter().zip(weights) {
+      if let Some(value) = self.entry(signal.name()).and_then(Self::number) {
+        *weight = value.clamp(-5.0, 5.0);
+      }
+    }
+  }
 }
 
 struct Reader;
@@ -188,27 +278,37 @@ impl<'de> Deserialize<'de> for Node {
 
 impl<'de> Deserialize<'de> for Weights {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    let mut weights = Self::default();
-    let Node::Map(file) = Node::deserialize(deserializer)? else {
-      return Ok(weights);
-    };
-    for (usage, block) in file {
-      let Some(&(usage, _)) = USAGES.iter().find(|u| u.1 == usage) else {
-        continue;
-      };
-      let Node::Map(block) = block else {
-        continue;
-      };
-      for (name, node) in block {
-        if let Some(signal) = Signal::ALL.iter().find(|s| s.name() == name)
-          && let Node::Number(value) = node
-          && value.is_finite()
-        {
-          weights.0[*signal as usize][usage as usize] = value.clamp(-5.0, 5.0);
+    let mut read = Self::default();
+    let file = Node::deserialize(deserializer)?;
+    for (usage, name) in USAGES {
+      for (model, pace) in read.models[usage as usize].iter_mut().zip(&PACES) {
+        if let Some(block) = file.entry(name) {
+          block.weights(&mut model.weights);
         }
+        let Some(learned) = file.entry(pace.name).and_then(|p| p.entry(name)) else {
+          continue;
+        };
+        if let Some(block @ Node::Map(_)) = learned.entry("weights") {
+          model.weights = start(usage);
+          block.weights(&mut model.weights);
+        }
+        for (signal, spread) in Signal::ALL.into_iter().zip(&mut model.spread) {
+          let value = learned.entry("spread").and_then(|s| s.entry(signal.name()));
+          // Never far under its base, which only a damaged file can tell.
+          let told = value.and_then(Node::number);
+          if let Some(value) = told.filter(|v| (pace.base / 2.0..=MAX_SPREAD).contains(v)) {
+            *spread = value;
+          }
+        }
+        let loss = learned.entry("loss").and_then(Node::number);
+        model.loss = loss.filter(|v| (0.0..=MAX_LOSS).contains(v)).unwrap_or(0.0);
       }
     }
-    Ok(weights)
+    let learned = file.entry("learned").and_then(Node::number);
+    read.learned = learned
+      .filter(|v| (0.0..=MAX_MS).contains(v))
+      .map_or(0, |v| v as i64);
+    Ok(read)
   }
 }
 

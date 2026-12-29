@@ -47,6 +47,7 @@ use crate::stream::{self, ResolveOptions};
 use crate::system::idle::Gestures;
 use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, bridge, update_install, updates};
+use crate::taste::{self, Taste};
 use crate::theme::file::{self, LoadedTheme};
 use crate::theme::{ActiveTheme, ThemeSource, cover};
 use crate::ui::{AutoplayFound, ListId, PlayerMessage, ReplyTag, SidePanel, Ui, UiMessage};
@@ -124,6 +125,10 @@ impl From<UiMessage> for Message {
 pub enum Message {
   /// The first read of the listening log ended.
   ListenLogRead(Box<listen_log::Read>),
+  /// Both files of the log were cleared or restored.
+  ListenLogReplaced,
+  /// What a task of the recommendation engine brings back.
+  Taste(Box<taste::Done>),
   /// Listens now in the archive of the log.
   ListenLogRolled(Vec<listen_log::Key>),
   /// Past listens of a history file are in the archive, or nothing was written.
@@ -454,6 +459,11 @@ pub enum Effect {
   WriteReserve(Box<Reserve>, PathBuf, u64),
   /// Closing write of `neighbours.json`.
   CloseReserve(Box<Reserve>),
+  /// Work for the recommendation engine.
+  Taste(Box<taste::Job>),
+  WriteTaste(Box<taste::WriteJob>),
+  /// Closing write of `taste.json`.
+  CloseTaste(Box<taste::WriteJob>),
   GenerateMixes {
     day: String,
     job: Box<crate::daily_mixes::Job>,
@@ -689,6 +699,8 @@ pub struct App {
   pub journal: Journal,
   /// What YouTube Music lists around the songs listened to, saved in `neighbours.json`.
   pub(crate) reserve: Reserve,
+  /// The recommendation engine, and what it has learned, saved in `taste.json`.
+  pub taste: Taste,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
   /// When a person last did something.
@@ -854,6 +866,7 @@ impl App {
       scripted: false,
       unmeasured: HashSet::new(),
       reserve: Reserve::default(),
+      taste: Taste::default(),
       listen: None,
       #[cfg(test)]
       told: Vec::new(),
@@ -955,6 +968,7 @@ impl App {
     self
       .offline
       .settle_memo(self.data_generation, self.ui.playlist_id.as_deref());
+    effects.extend(self.taste_step());
     self.suspend_writes(effects)
   }
 
@@ -1076,6 +1090,7 @@ impl App {
         if let Some(reserve) = self.reserve.close_copy() {
           effects.push(Effect::CloseReserve(Box::new(reserve)));
         }
+        effects.extend(self.close_taste());
         effects.push(Effect::SaveWindowAndExit(
           self.window.closing_state(is_maximized, is_full_screen),
           Some(Box::new(self.data.clone())),
@@ -1083,6 +1098,11 @@ impl App {
         effects
       }
       Message::ListenLogRead(read) => self.listen_log_read(*read),
+      Message::ListenLogReplaced => {
+        self.taste_release();
+        Vec::new()
+      }
+      Message::Taste(done) => self.taste_done(*done).into_iter().collect(),
       Message::ListenLogImported(from, done) => self.past_imported(from, done),
       Message::ListenLogRolled(moved) => {
         self.listen_log_rolled(&moved);
@@ -1708,6 +1728,7 @@ impl App {
         | Message::ToastHover(..)
         | Message::Core(_)
         | Message::Neighbours(_)
+        | Message::Taste(_)
         | Message::Ui(
           UiMessage::PanelMoved
             | UiMessage::SidebarDragMoved(_)
@@ -2782,6 +2803,7 @@ impl Program {
         stats_file.clone(),
         months_file.clone(),
         neighbours::path(),
+        backups::data_dir().join(taste::FILE_NAME),
         loudness_file.clone(),
         offline_file.clone(),
       ],
@@ -5178,6 +5200,19 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
+    Effect::Taste(job) => {
+      let epoch = job.epoch();
+      Task::future(tokio::task::spawn_blocking(move || job.run())).map(move |done| {
+        Message::Taste(Box::new(done.unwrap_or_else(|_| taste::Done::lost(epoch))))
+      })
+    }
+    Effect::WriteTaste(job) => {
+      Task::future(tokio::task::spawn_blocking(move || job.run())).discard()
+    }
+    Effect::CloseTaste(job) => {
+      job.close();
+      Task::none()
+    }
     Effect::ScheduleSave(generation) => Task::future(async move {
       tokio::time::sleep(SAVE_DELAY).await;
       Message::Ui(UiMessage::SaveDue(generation))
@@ -5301,9 +5336,8 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }),
     Effect::WriteListenLog(job) => Task::future(tokio::task::spawn_blocking(move || job.run()))
       .map(|moved| Message::ListenLogRolled(moved.unwrap_or_default())),
-    Effect::ReplaceListenLog(job) => {
-      Task::future(tokio::task::spawn_blocking(move || job.run())).discard()
-    }
+    Effect::ReplaceListenLog(job) => Task::future(tokio::task::spawn_blocking(move || job.run()))
+      .map(|_| Message::ListenLogReplaced),
     Effect::ImportListens(from, job) => {
       Task::future(tokio::task::spawn_blocking(move || job.run())).map(move |done| {
         let done = done.unwrap_or(Err(listen_log::ImportFailure::Unwritable));

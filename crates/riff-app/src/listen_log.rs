@@ -1632,6 +1632,7 @@ impl App {
       return Vec::new();
     }
     self.settings.private_listening = on;
+    self.taste_private();
     let over = self
       .listen
       .as_ref()
@@ -1717,8 +1718,10 @@ impl App {
       unread.waiting.push((listen, info));
       return Vec::new();
     }
+    let start_ms = listen.start.ms;
     Arc::make_mut(&mut self.journal.log).push(listen, info);
     self.journal.touched = true;
+    self.taste_heard(start_ms);
     vec![self.write_listen_log(None)]
   }
 
@@ -1742,14 +1745,7 @@ impl App {
     imported.replaced.apply(log);
     log.extend(std::mem::take(&mut imported.recent));
     self.journal.touched = true;
-    let mut effects = vec![self.write_listen_log(None)];
-    effects.extend(self.listens_replaced());
-    effects
-  }
-
-  /// The log changed by an import: the place where what is learnt from it is computed again.
-  pub(crate) fn listens_replaced(&mut self) -> Vec<Effect> {
-    Vec::new()
+    vec![self.write_listen_log(None)]
   }
 
   pub(crate) fn clear_listen_log(&mut self) -> Effect {
@@ -1766,6 +1762,7 @@ impl App {
     );
     self.journal.clearing = Some(job.clone());
     self.journal.touched = true;
+    self.taste_hold();
     Effect::ReplaceListenLog(Box::new(job))
   }
 
@@ -1776,6 +1773,7 @@ impl App {
     self.journal.log = Arc::new(log);
     self.journal.unread = None;
     self.journal.touched = true;
+    self.taste_hold();
     Effect::ReplaceListenLog(Box::new(ReplaceJob::restore(
       riff_core::paths::resolve_data_dir(),
       Arc::clone(&self.journal.log),

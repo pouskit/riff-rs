@@ -7,7 +7,7 @@ use crate::worth::{self, Gestures, Judged, Pending};
 use std::collections::VecDeque;
 
 const HOUR_MS: f64 = 3_600_000.0;
-const SESSION_GAP: i64 = 30 * 60_000;
+pub(crate) const SESSION_GAP: i64 = 30 * 60_000;
 /// Listens that may wait; beyond, the oldest is settled with what is known.
 const WAITING: usize = 1024;
 /// Listens a total is spread over.
@@ -69,7 +69,7 @@ impl State {
   }
 
   /// The same device, start and song count once.
-  fn knows(&self, table: &Table, song: u32, device: DeviceId, ms: i64) -> bool {
+  pub fn knows(&self, table: &Table, song: u32, device: DeviceId, ms: i64) -> bool {
     if self
       .started
       .get(song as usize)
@@ -104,11 +104,8 @@ impl State {
       return;
     }
     let seconds = table.songs.get(song as usize).and_then(|s| s.seconds);
-    let lasted = listen.lasted.or(listen.heard).or(seconds).unwrap_or(240);
-    // A longer one is damaged, and would pass for a song heard just now for years.
-    let lasted = lasted.min(2 * 86_400);
     let end = Moment {
-      ms: start.ms.saturating_add(i64::from(lasted) * 1000),
+      ms: last_sound(listen, seconds),
       ..start
     };
     let sure = !listen.estimated;
@@ -424,6 +421,14 @@ impl State {
       self.account(table, entry.clone());
     }
   }
+}
+
+/// When a listen ended, `seconds` being the length of its song.
+pub(crate) fn last_sound(listen: &Listen, seconds: Option<u32>) -> i64 {
+  let lasted = listen.lasted.or(listen.heard).or(seconds).unwrap_or(240);
+  // A longer one is damaged, and would pass for a song heard just now for years.
+  let lasted = lasted.min(2 * 86_400);
+  listen.start.ms.saturating_add(i64::from(lasted) * 1000)
 }
 
 /// The shares of a total: at most sixteen guessed listens from its first date to its last.

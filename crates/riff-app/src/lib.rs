@@ -61,6 +61,7 @@ pub mod splash;
 pub mod starter;
 pub mod stream;
 pub mod system;
+pub mod taste;
 pub mod theme;
 pub mod theme_editor;
 pub mod track_sort;

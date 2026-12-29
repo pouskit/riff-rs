@@ -1034,6 +1034,12 @@ impl App {
       }
     };
     let mut effects = self.listens_imported(&mut imported);
+    // The choices of the listener are in the first part: the later names of a Takeout history bring none.
+    if matches!(from, ImportFrom::TakeoutRest(_)) {
+      self.taste_stale();
+    } else {
+      self.taste_replaced();
+    }
     if !imported.tracks.is_empty() {
       self
         .data

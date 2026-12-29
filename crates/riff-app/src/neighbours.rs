@@ -83,6 +83,29 @@ impl Described {
     known.kind = newer.kind.or(known.kind);
     self.at_ms = self.at_ms.max(at_ms);
   }
+
+  fn song(&self, id: &SongId) -> Song {
+    let listed = &self.listed;
+    Song {
+      id: id.clone(),
+      title: listed.title.clone(),
+      artist: listed.artist.clone(),
+      artists: if listed.artist.is_empty() {
+        Vec::new()
+      } else {
+        split_artists(&listed.artist)
+      },
+      album: listed.album.clone(),
+      seconds: listed.seconds,
+      year: listed.year,
+      video: listed.kind.map(|kind| match kind {
+        Kind::Audio => Video::Audio,
+        Kind::Clip => Video::Clip,
+        Kind::Upload => Video::Upload,
+      }),
+      lyrics: self.lyrics,
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -398,6 +421,11 @@ impl Reserve {
       .is_some_and(|at| now.ms.saturating_sub(*at) < LOST_MS)
   }
 
+  /// The titles not to propose for now.
+  pub fn lost_ids(&self, now: Moment) -> impl Iterator<Item = &SongId> {
+    self.lost.keys().filter(move |id| self.is_lost(id, now))
+  }
+
   pub fn played(&mut self, id: &SongId) {
     if let Some(song) = self.songs.get_mut(id)
       && !song.heard
@@ -454,35 +482,22 @@ impl Reserve {
   }
 
   pub fn songs(&self) -> impl Iterator<Item = Song> {
-    self.songs.iter().map(|(id, song)| {
-      let listed = &song.listed;
-      Song {
-        id: id.clone(),
-        title: listed.title.clone(),
-        artist: listed.artist.clone(),
-        artists: if listed.artist.is_empty() {
-          Vec::new()
-        } else {
-          split_artists(&listed.artist)
-        },
-        album: listed.album.clone(),
-        seconds: listed.seconds,
-        year: listed.year,
-        video: listed.kind.map(|kind| match kind {
-          Kind::Audio => Video::Audio,
-          Kind::Clip => Video::Clip,
-          Kind::Upload => Video::Upload,
-        }),
-        lyrics: song.lyrics,
-      }
-    })
+    self.songs.iter().map(|(id, song)| song.song(id))
+  }
+
+  #[must_use]
+  pub fn song(&self, id: &SongId) -> Option<Song> {
+    Some(self.songs.get(id)?.song(id))
   }
 
   pub fn pages(&self) -> impl Iterator<Item = Page> {
-    self
-      .pages
-      .iter()
-      .filter_map(|(id, page)| Page::new(id.clone(), page.at_ms, page.neighbours.iter().cloned()))
+    self.pages.keys().filter_map(|id| self.page(id))
+  }
+
+  #[must_use]
+  pub fn page(&self, id: &SongId) -> Option<Page> {
+    let page = self.pages.get(id)?;
+    Page::new(id.clone(), page.at_ms, page.neighbours.iter().cloned())
   }
 
   /// Forgets the listening. What YouTube refused or changed still holds.
@@ -921,6 +936,9 @@ impl App {
       return Vec::new();
     }
     self.reserve.receive(panel, self.clock.moment());
+    if let Some(seed) = panel.seed.as_deref() {
+      self.taste_page(&key(seed));
+    }
     self.reserve_write().into_iter().collect()
   }
 
@@ -935,10 +953,13 @@ impl App {
         let now = self.clock.moment();
         match result {
           Ok(panel) => {
-            if !self.reserve.receive_for(Some(&id), &panel, now) {
+            if self.reserve.receive_for(Some(&id), &panel, now) {
+              self.taste_page(&id);
+              if self.neighbours_allowed() {
+                effects.extend(self.covers_effect(&id));
+              }
+            } else {
               self.reserve.no_page(&id, now);
-            } else if self.neighbours_allowed() {
-              effects.extend(self.covers_effect(&id));
             }
           }
           Err(NoPage::Refused) => self.reserve.refused(now.ms),
@@ -985,6 +1006,7 @@ impl App {
     .filter_map(|item| Track::deserialize(item).ok())
     .collect();
     self.reserve.describe(&tracks, self.clock.moment());
+    self.taste_described(tracks.iter().filter_map(|track| title_key(track, "")));
     self.reserve_write()
   }
 

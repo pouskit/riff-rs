@@ -1374,6 +1374,7 @@ fn the_switch_survives_a_restart_a_restored_copy_and_an_imported_account() {
       months: None,
       log: None,
       archive: None,
+      taste: None,
     }))),
   ));
   assert!(app.settings.private_listening);

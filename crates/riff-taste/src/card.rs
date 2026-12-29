@@ -324,6 +324,8 @@ pub(crate) struct Common {
   /// Gaussian of 1.5 h around the clock, by distance, summing to 1.
   kernel: [f64; 24],
   pub month: f64,
+  /// Day of the latest listen.
+  pub day: i64,
   pub listens: u32,
   pub heard: u32,
   /// Pairs of one artist among the songs that follow each other in the listener's own lists.
@@ -343,6 +345,7 @@ impl Default for Common {
       device: [0.0; 2],
       kernel: std::array::from_fn(|d| bell(d) / area),
       month: 0.0,
+      day: i64::MIN,
       listens: 0,
       heard: 0,
       pairs: 0,
@@ -393,6 +396,7 @@ impl Common {
   }
 
   pub fn add(&mut self, entry: &Entry) {
+    self.day = self.day.max(entry.day);
     let value = f64::from(entry.value);
     let weight = value * (entry.t / USUAL_HALF).exp2();
     if entry.is(flag::HOURLY) {

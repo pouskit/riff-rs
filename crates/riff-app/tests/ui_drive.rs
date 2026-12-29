@@ -1491,6 +1491,7 @@ fn backups() {
       months: None,
       log: None,
       archive: None,
+      taste: None,
     }),
   ))));
   d.advance(SETTLE);

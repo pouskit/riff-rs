@@ -117,7 +117,12 @@ impl Rules {
       && !self.refused(track)
   }
 
-  fn refused(&self, track: &Track) -> bool {
+  /// A liked song, one of its versions or a cover of it.
+  pub(crate) fn covers(&self, artist: &str, title: &str) -> bool {
+    self.liked.covers(artist, title)
+  }
+
+  pub(crate) fn refused(&self, track: &Track) -> bool {
     let artist = strip_youtube_topic(track.artist.as_deref().unwrap_or(""));
     let key = get_track_normalized_key(&artist, track.title.as_deref().unwrap_or(""));
     self.avoid_keys.contains(&key)
