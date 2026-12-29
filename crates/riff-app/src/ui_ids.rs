@@ -16,7 +16,7 @@
 //!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
 //!   `bar-mute`, `bar-more`, `bar-private` (while private listening is on).
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
-//! - Home: `home-radio` ("Radio" of "For you"). Card of a new listener: `starter-close`, `starter-field`,
+//! - Home: `home-radio` ("Radio" of "For you"), `home-now-refresh` ("Right now"). Card of a new listener: `starter-close`, `starter-field`,
 //!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).

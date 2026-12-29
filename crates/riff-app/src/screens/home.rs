@@ -13,7 +13,8 @@ use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
-use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, SettingsMessage, TRENDING};
+use crate::now_row::{MIN_SONGS, NowMessage};
+use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, NOW_SECTION, SettingsMessage, TRENDING};
 use crate::song_mixes::columns;
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
@@ -31,7 +32,7 @@ use iced::widget::scrollable::{self, Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
   Column, Row, button, canvas as canvas_widget, column, container, image, mouse_area, responsive,
-  row, scrollable as scrollable_widget, space, stack, text,
+  row, scrollable as scrollable_widget, sensor, space, stack, text,
 };
 use iced::{
   Background, Color, ContentFit, Element, Fill, Gradient, Length, Padding, Point, Radians,
@@ -60,6 +61,10 @@ const SONG_COVER: f32 = tokens::css(44.0);
 const SONG_RANK: f32 = tokens::css(24.0);
 
 const FADED: f32 = 0.4;
+/// Time a column of "Right now" stays on the screen to count as shown.
+const SEEN_AFTER: Duration = Duration::from_secs(2);
+/// Columns of the row of the moment while its first answer is on its way: it holds 24 songs.
+const WAITING_COLUMNS: usize = 6;
 
 /// Riff color roles used by the home (`--md-sys-color-*`).
 #[derive(Clone, Copy)]
@@ -176,6 +181,10 @@ pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
     let songs = shown_songs(app).iter();
     out.extend(songs.filter_map(|track| tile_cover(app, HomeRow::Songs, track)));
   }
+  if app.home_section_shown(NOW_SECTION) {
+    let songs = app.ui.home.now.list.tracks.iter();
+    out.extend(songs.filter_map(|track| tile_cover(app, HomeRow::Now, track)));
+  }
 }
 
 /// Pochettes de l'accueil.
@@ -250,6 +259,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
   let mut releases = releases_section(app, roles);
   for section in app.home_sections() {
     let element = match section {
+      "sp-now-sec" => now_section(app, roles),
       "sp-made-sec" => for_you_section(app, roles),
       "sp-songs-sec" => daily_section(app, roles),
       "sp-quick-sec" => Some(quick_section(app, roles)),
@@ -1431,7 +1441,7 @@ fn tile_cover(app: &App, row_id: HomeRow, track: &Track) -> Option<String> {
   let mixes = app.data.song_mixes.as_ref();
   let proposed = row_id == HomeRow::Songs
     && mixes.is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE));
-  if proposed {
+  if proposed || row_id == HomeRow::Now {
     app.quiet_cover_of(track)
   } else {
     track.thumb_url()
@@ -1616,7 +1626,12 @@ fn reason_header<'a>(app: &App, roles: Roles, artist: Option<&str>) -> Element<'
   } else {
     "Because you listened to {artist}"
   };
-  let whole = app.i18n.t(reason).replace("{artist}", artist);
+  column_header(roles, app.i18n.t(reason).replace("{artist}", artist))
+}
+
+/// Header of a column of songs: one line, the whole text on hover when it is cut.
+fn column_header<'a>(roles: Roles, whole: String) -> Element<'a, Message> {
+  let height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
   // Aligned with the covers under it.
   let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
   let shown = ellipsize(
@@ -1675,6 +1690,126 @@ fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'
       height: header + SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING,
     },
   )
+}
+
+/// Tells the app once this spot has stayed on the screen, and when it leaves. A `scrollable` tells its content of its
+/// own area only: a spot inside the row says nothing of the page.
+fn watch<'a>(key: (u32, usize), message: impl Fn(bool) -> NowMessage) -> Element<'a, Message> {
+  let shown = ui(UiMessage::Now(message(true)));
+  sensor(space().width(1.0).height(1.0))
+    .key(key)
+    .delay(SEEN_AFTER)
+    .on_show(move |_| shown.clone())
+    // Without it, a spot that leaves before the delay would still be told.
+    .on_hide(ui(UiMessage::Now(message(false))))
+    .into()
+}
+
+/// A tile of "Right now": the whole title and artist on hover when one is cut.
+fn now_tile<'a>(app: &App, roles: Roles, index: usize, track: &Track) -> Element<'a, Message> {
+  let tile = song_tile(app, roles, (HomeRow::Now, ListId::Now), index, track);
+  let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
+  let room = SONG_COLUMN - 2.0 * side - SONG_COVER - metrics::TILE_GAP;
+  let title = app.i18n.name(track.title_text());
+  let artist = track.artist_text();
+  let artist = app.i18n.name(&artist);
+  let cut = |text: &str, size, font| ellipsize(text, size, font, room) != text;
+  if cut(title, tokens::text::CARD_TITLE, fonts::SEMIBOLD)
+    || cut(artist, tokens::text::SUBTITLE, fonts::UI)
+  {
+    tip(tile, format!("{title}\n{artist}"))
+  } else {
+    tile
+  }
+}
+
+/// The place of a tile still to come: its cover alone.
+fn blank_tile<'a>(roles: Roles) -> Element<'a, Message> {
+  let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
+  let radius = border::Radius::from(metrics::GRID_RADIUS);
+  container(flat(SONG_COVER, SONG_COVER, roles.high, radius, None))
+    .padding(Padding::from([side, side]))
+    .width(SONG_COLUMN)
+    .height(SONG_HEIGHT)
+    .into()
+}
+
+/// "Right now": known songs in columns of four, each under its reason.
+fn now_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
+  let now = &app.ui.home.now;
+  let list = &now.list;
+  let waiting = app.now_waiting();
+  let filled = list.tracks.len() >= MIN_SONGS;
+  if !filled && !waiting {
+    return None;
+  }
+  let serial = now.serial;
+  let header = tokens::text::SUBTITLE * metrics::TEXT_LINE;
+  let height = header + SONG_SPACING + SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING;
+  let count = if filled {
+    list.columns.len()
+  } else {
+    WAITING_COLUMNS
+  };
+  let columns = card_row(
+    app,
+    roles,
+    HomeRow::Now,
+    count,
+    move |at| {
+      let Some(spec) = list.columns.get(at).filter(|_| filled) else {
+        return Column::new()
+          .push(space().height(header))
+          .extend((0..SONG_ROWS).map(|_| blank_tile(roles)))
+          .spacing(SONG_SPACING)
+          .width(SONG_COLUMN)
+          .into();
+      };
+      let songs = spec.range.clone();
+      let column = Column::new()
+        .push(column_header(roles, app.i18n.t(spec.reason.label())))
+        .extend(songs.filter_map(|index| {
+          let track = list.tracks.get(index)?;
+          Some(now_tile(app, roles, index, track))
+        }))
+        .spacing(SONG_SPACING)
+        .width(SONG_COLUMN);
+      // Its middle: a column cut by the edge of the row counts when more than half of it shows.
+      let spot = watch((serial, at), move |seen| NowMessage::Column(at, seen));
+      stack![column, container(spot).center_x(SONG_COLUMN)].into()
+    },
+    RowSize {
+      item_width: SONG_COLUMN,
+      gap: metrics::CARD_GAP,
+      height,
+    },
+  );
+  // The middle line of the row: it counts when more than half of it is on the page.
+  let spot = watch((serial, 0), NowMessage::Row);
+  let body = stack![columns, container(spot).center_y(height)]
+    .width(Fill)
+    .height(height);
+  let refresh = tip(
+    named(
+      "home-now-refresh",
+      icon_pill(
+        roles,
+        icons::SP_REFRESH,
+        metrics::REFRESH_ICON,
+        metrics::REFRESH,
+        ui(UiMessage::Now(NowMessage::Refresh)),
+      ),
+    ),
+    app.i18n.t(tips::REFRESH),
+  );
+  Some(section(
+    roles,
+    icons::HISTORY,
+    app.i18n.t("Right now"),
+    Some(refresh),
+    body.into(),
+    false,
+  ))
 }
 
 /// Texte de `.fav-artist-plays`.

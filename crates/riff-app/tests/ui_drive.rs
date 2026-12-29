@@ -5642,3 +5642,206 @@ fn past_listens() {
     d.take_effects();
   }
 }
+
+/// Plays the tasks of the recommendation engine, reading in the folder of the scenario.
+fn run_engine(d: &mut Driver) -> Vec<Effect> {
+  let mut others = Vec::new();
+  loop {
+    let mut jobs = Vec::new();
+    for effect in d.take_effects() {
+      match effect {
+        Effect::Taste(job) => jobs.push(*job),
+        other => others.push(other),
+      }
+    }
+    if jobs.is_empty() {
+      return others;
+    }
+    for mut job in jobs {
+      for order in &mut job.orders {
+        if let riff_app::taste::Order::Rebuild(input) = order {
+          input.dir = d.dir().to_path_buf();
+        }
+      }
+      d.send(Message::Taste(Box::new(job.run())));
+    }
+  }
+}
+
+/// "Right now" on an invented journal: songs of the morning and of the night, at 8 h and at 23 h.
+#[test]
+#[ignore]
+fn now_row() {
+  use riff_app::clock::Clock;
+  use riff_app::listen_log::{ListenLog, Read, SongInfo};
+  use riff_app::neighbours::{Reply, Reserve};
+  use riff_app::player::Asked;
+  use riff_taste::{Device, DeviceId, DeviceKind, End, Listen, Moment, Origin, SongId, Source};
+
+  /// 2026-12-29 at 08:00 in Paris.
+  const MORNING: i64 = 1_798_527_600_000;
+  const HOUR: i64 = 3_600_000;
+  const NAMES: [&str; 6] = [
+    "Night Drive",
+    "Paper Planes",
+    "A very long song title that cannot possibly fit in its column",
+    "Golden Hour",
+    "Static",
+    "Coastline",
+  ];
+  let invented = |n: usize| Track {
+    id: Some(format!("now{n:08}")),
+    title: Some(format!("{} {}", NAMES[n % NAMES.len()], n + 1)),
+    artist: Some(format!("Artist {}", n / 8 + 1)),
+    duration: Some(200.0),
+    platform: Some("ytmusic".to_string()),
+    ..Track::default()
+  };
+  // Each day: a morning of the first eight songs, a night of the next eight, and an afternoon that mixes both,
+  // which makes one world of them.
+  let mut log = ListenLog::new(7);
+  log.extend((0..24_i64).flat_map(|day| {
+    (0..18_usize).map(move |turn| {
+      let (part, place) = (turn / 6, turn % 6);
+      let song = (place + day as usize * 3) % 8;
+      let n = [song, 8 + song, place % 2 * 8 + (song + place / 2) % 8][part];
+      let hour = [0, 15, 7][part];
+      let track = invented(n);
+      let listen = Listen {
+        song: SongId::new(&format!("ytmusic:now{n:08}")),
+        device: Device {
+          id: DeviceId(0),
+          kind: DeviceKind::Computer,
+        },
+        source: Source::Riff,
+        start: Moment {
+          ms: MORNING - (day + 1) * 24 * HOUR + hour * HOUR + (turn % 6) as i64 * 240_000,
+          offset_minutes: 60,
+        },
+        estimated: false,
+        lasted: Some(200),
+        heard: Some(200),
+        idle_start: Some(0),
+        idle_end: Some(0),
+        muted: false,
+        end: Some(End::Ended),
+        origin: Origin::List,
+        picked: true,
+        kept: false,
+      };
+      let info = SongInfo {
+        title: track.title.unwrap_or_default(),
+        artist: track.artist.unwrap_or_default(),
+        seconds: Some(200),
+      };
+      (listen, info)
+    })
+  }));
+
+  let mut app = drive_app();
+  app.clock = Clock::fixed(MORNING, 60);
+  app.data.favorites = (0..30).map(invented).collect();
+  app.data.history = (24..34).map(invented).collect();
+  app.data.playlists.clear();
+  app.data.song_mixes = None;
+  app.screen = riff_app::screens::Screen::Settings;
+  let mut d = Driver::new("now_row", app);
+  d.send(Message::ListenLogRead(Box::new(Read { log, dirty: false })));
+  let reserve = Reserve::load(&d.dir().join("neighbours.json"), MORNING);
+  d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+  run_engine(&mut d);
+
+  d.click_id("nav-home");
+  assert!(d.app.ui.home.now.list.tracks.is_empty());
+  d.advance(SETTLE);
+  d.leave();
+  both_sizes(&mut d, "waiting");
+  let waiting = place(&mut d, "Jump back in");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  let row = d.app.ui.home.now.list.tracks.clone();
+  assert!(row.len() >= 8, "{} songs", row.len());
+  assert_eq!(place(&mut d, "Jump back in"), waiting, "no jump");
+  both_sizes(&mut d, "morning");
+  assert!(
+    shows(&mut d, "Often in the morning"),
+    "{:?}",
+    d.visible_texts()
+  );
+
+  // Two seconds on the screen: the sensors tell, and the engine keeps what was shown.
+  d.app.clock = Clock::fixed(MORNING + HOUR / 4, 60);
+  d.take_effects();
+  std::thread::sleep(Duration::from_millis(2_100));
+  d.snap("seen");
+  let effects = run_engine(&mut d);
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::WriteTaste(_))),
+    "{effects:?}"
+  );
+
+  // Scrolled off the page, the row says it left: the page scrolls, not only the row.
+  d.resize(Size::new(1280.0, 720.0));
+  d.wheel(Point::new(760.0, 600.0), -30.0);
+  d.advance(SETTLE);
+  d.snap("scrolled");
+  std::thread::sleep(Duration::from_millis(2_100));
+  d.snap("scrolled-after");
+  let log = std::fs::read_to_string(d.dir().join("steps.txt")).expect("the log");
+  assert!(log.contains("Now(Row(false))"), "the sensor of the row");
+  d.wheel(Point::new(760.0, 600.0), 30.0);
+  d.resize(SIZE);
+  d.advance(SETTLE);
+
+  // A long title is cut, and said whole on hover.
+  let long = d
+    .visible_texts()
+    .into_iter()
+    .find(|(text, _)| text.starts_with("A very long song title"))
+    .expect("the long title is on screen")
+    .1;
+  d.hover(long.center());
+  d.advance(SETTLE);
+  d.snap("long-title");
+  d.leave();
+
+  let french = I18n::load("fr", Path::new("absent"));
+  d.app.i18n = Arc::new(french);
+  d.advance(SETTLE);
+  both_sizes(&mut d, "morning-fr");
+
+  // At 23 h, "Refresh" shows other columns at once.
+  d.app.i18n = Arc::new(I18n::default());
+  d.app.clock = Clock::fixed(MORNING + 15 * HOUR, 60);
+  d.click_id("home-now-refresh");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+  assert!(shows(&mut d, "Often at night"), "{:?}", d.visible_texts());
+  both_sizes(&mut d, "night");
+
+  // A click plays the whole row from there.
+  let row = d.app.ui.home.now.list.tracks.clone();
+  let title = row[1].title.clone().expect("a title");
+  d.click_text(&title);
+  assert_eq!(d.app.player.queue, row);
+  assert_eq!(d.app.player.index, Some(1));
+  assert_eq!(d.app.player.asked, Asked::picked(Origin::Now));
+
+  open_settings(&mut d);
+  d.send(Message::Settings(SettingsMessage::Search(
+    "home".to_string(),
+  )));
+  d.advance(SETTLE);
+  d.leave();
+  both_sizes(&mut d, "settings");
+  d.click_id("home-section-sp-now-sec");
+  assert_eq!(d.app.settings.home_hidden, ["sp-now-sec"]);
+  d.send(Message::Settings(SettingsMessage::Search(String::new())));
+  d.click_id("nav-home");
+  d.advance(SETTLE);
+  assert!(!shows(&mut d, "Right now"));
+  d.snap("off");
+}
