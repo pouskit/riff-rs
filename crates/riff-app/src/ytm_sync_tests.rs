@@ -437,6 +437,7 @@ fn a_takeout_history_counts_once() {
     plays,
     first: 1_000,
     last,
+    times: Vec::new(),
   };
   for _ in 0..2 {
     app.ui.manage.youtube.takeout = Some(Box::new(TakeoutSongs {

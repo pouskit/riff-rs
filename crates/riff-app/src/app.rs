@@ -4201,7 +4201,15 @@ async fn read_takeout(
   let file = read.await.map_err(|err| err.to_string())??;
   let (ids, listened) = match file {
     Takeout::Playlist(ids) => (ids, Vec::new()),
-    Takeout::History(songs) => (songs.iter().map(|song| song.id.clone()).collect(), songs),
+    // The most heard first: the others are named after the confirmation.
+    Takeout::History(songs) => (
+      songs
+        .iter()
+        .take(takeout::MAX_SONGS)
+        .map(|song| song.id.clone())
+        .collect(),
+      songs,
+    ),
   };
   let body = serde_json::json!({ "ids": ids }).to_string();
   match backend

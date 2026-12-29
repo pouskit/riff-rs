@@ -4,6 +4,8 @@
 //! No matching against a search: tracks are searched at playback.
 
 use regex::Regex;
+use serde::Deserialize;
+use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fs::File;
@@ -23,6 +25,16 @@ const MAX_CSV_ROWS: usize = 500_000;
 /// Maximum depth when walking an Apple JSON.
 const MAX_DEPTH: usize = 256;
 
+/// Lines read in all the listening history files of one selection.
+const MAX_LISTENS: usize = 1_000_000;
+/// Longest title or artist kept from a listening history.
+const MAX_TEXT: usize = 300;
+/// A single listen never lasts a day.
+const MAX_PLAYED_MS: u64 = 86_400_000;
+/// 2000-01-01: a date before is a broken one.
+const MIN_END_MS: i64 = 946_684_800_000;
+const DAY_MS: i64 = 86_400_000;
+
 /// Rejected export file.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ImportError {
@@ -36,6 +48,8 @@ pub enum ImportError {
   InvalidJson(String),
   #[error("unreadable file: {0}")]
   Unreadable(String),
+  #[error("more than 1 000 000 listens")]
+  TooManyListens,
 }
 
 /// Track of an export, without identifier.
@@ -222,6 +236,13 @@ impl Groups {
 pub fn spotify_export(text: &str) -> Result<Library, ImportError> {
   let value = parse_json(text)?;
   let mut library = Library::default();
+  // A listening history is not a library: its tracks are not likes.
+  if value
+    .as_array()
+    .is_some_and(|rows| rows.iter().any(is_history_row))
+  {
+    return Ok(library);
+  }
   let tracks = value
     .get("tracks")
     .and_then(Value::as_array)
@@ -232,7 +253,7 @@ pub fn spotify_export(text: &str) -> Result<Library, ImportError> {
     };
     let title = first_text(item, &["track", "trackName"]);
     let artist = first_text(item, &["artist", "artistName"]);
-    let duration = first_seconds(item, &["durationMs", "duration_ms", "msPlayed"]);
+    let duration = first_seconds(item, &["durationMs", "duration_ms"]);
     library.likes.extend(track_of(title, artist, duration));
   }
   let playlists = value
@@ -267,6 +288,282 @@ pub fn spotify_export(text: &str) -> Result<Library, ImportError> {
     }
   }
   Ok(library)
+}
+
+// Spotify listening history
+
+/// Device a listen of the extended history was made on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayedOn {
+  Computer,
+  Phone,
+  /// Television, speaker, console.
+  Other,
+}
+
+/// Why a listen of the extended history ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayedEnd {
+  Finished,
+  Next,
+  /// Another track was chosen.
+  Other,
+  Error,
+  Stop,
+}
+
+/// One listen of a history file. The IP address, the user name and the country of the file are never read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Played {
+  /// End of the listen, UTC.
+  pub end_ms: i64,
+  pub title: String,
+  pub artist: String,
+  pub played_ms: u64,
+  pub device: Option<PlayedOn>,
+  /// Asked for by a click on it.
+  pub picked: bool,
+  pub end: Option<PlayedEnd>,
+  /// From the "Extended streaming history".
+  pub full: bool,
+}
+
+/// The fields read from a row, of both forms: serde skips every other one without keeping it.
+#[derive(Deserialize)]
+struct HistoryRow {
+  ts: Option<Value>,
+  ms_played: Option<Value>,
+  platform: Option<Value>,
+  master_metadata_track_name: Option<Value>,
+  master_metadata_album_artist_name: Option<Value>,
+  reason_start: Option<Value>,
+  reason_end: Option<Value>,
+  incognito_mode: Option<Value>,
+  #[serde(rename = "endTime")]
+  end_time: Option<Value>,
+  #[serde(rename = "trackName")]
+  track_name: Option<Value>,
+  #[serde(rename = "artistName")]
+  artist_name: Option<Value>,
+  #[serde(rename = "msPlayed")]
+  ms_played_short: Option<Value>,
+}
+
+impl HistoryRow {
+  const fn is_full(&self) -> bool {
+    self.ts.is_some() && self.ms_played.is_some()
+  }
+
+  const fn is_account(&self) -> bool {
+    self.end_time.is_some() && self.ms_played_short.is_some()
+  }
+
+  /// `None`: a podcast, a private session, or a row that makes no sense.
+  fn played(&self, now_ms: i64) -> Option<Played> {
+    let full = self.is_full();
+    let (end_ms, ms, title, artist) = if full {
+      let end = self
+        .ts
+        .as_ref()?
+        .as_str()?
+        .parse::<jiff::Timestamp>()
+        .ok()?;
+      (
+        end,
+        &self.ms_played,
+        &self.master_metadata_track_name,
+        &self.master_metadata_album_artist_name,
+      )
+    } else {
+      let text = self.end_time.as_ref()?.as_str()?;
+      let end = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M", text)
+        .and_then(|at| jiff::tz::TimeZone::UTC.to_timestamp(at))
+        .ok()?;
+      (
+        end,
+        &self.ms_played_short,
+        &self.track_name,
+        &self.artist_name,
+      )
+    };
+    let end_ms = end_ms.as_millisecond();
+    let played_ms = ms.as_ref()?.as_u64()?;
+    if !(MIN_END_MS..=now_ms.saturating_add(DAY_MS)).contains(&end_ms)
+      || !(1..=MAX_PLAYED_MS).contains(&played_ms)
+      || self.incognito_mode.as_ref().is_some_and(truthy)
+    {
+      return None;
+    }
+    let text = |value: &Option<Value>| {
+      let text = value.as_ref()?.as_str()?.trim();
+      (!text.is_empty()).then(|| text.chars().take(MAX_TEXT).collect::<String>())
+    };
+    fn word(value: &Option<Value>) -> &str {
+      value.as_ref().and_then(Value::as_str).unwrap_or("")
+    }
+    Some(Played {
+      end_ms,
+      title: text(title)?,
+      artist: text(artist)?,
+      played_ms,
+      device: full.then(|| played_on(word(&self.platform))).flatten(),
+      picked: full && word(&self.reason_start) == "clickrow",
+      end: full.then(|| played_end(word(&self.reason_end))).flatten(),
+      full,
+    })
+  }
+}
+
+/// The order matters: a television running Android is a television.
+fn played_on(platform: &str) -> Option<PlayedOn> {
+  let platform = platform.to_lowercase();
+  let has = |names: &[&str]| names.iter().any(|name| platform.contains(name));
+  if has(&[
+    "cast",
+    "tv",
+    "sonos",
+    "partner",
+    "playstation",
+    "xbox",
+    "speaker",
+  ]) {
+    Some(PlayedOn::Other)
+  } else if has(&["android", "ios", "iphone", "ipad"]) {
+    Some(PlayedOn::Phone)
+  } else if has(&["windows", "os x", "osx", "macos", "linux", "web_player"]) {
+    Some(PlayedOn::Computer)
+  } else {
+    None
+  }
+}
+
+fn played_end(reason: &str) -> Option<PlayedEnd> {
+  match reason {
+    "trackdone" => Some(PlayedEnd::Finished),
+    "fwdbtn" => Some(PlayedEnd::Next),
+    "endplay" | "backbtn" | "clickrow" => Some(PlayedEnd::Other),
+    "trackerror" => Some(PlayedEnd::Error),
+    "logout" | "unexpected-exit" | "unexpected-exit-while-paused" => Some(PlayedEnd::Stop),
+    _ => None,
+  }
+}
+
+fn is_history_row(row: &Value) -> bool {
+  let has = |key: &str| row.get(key).is_some();
+  has("ts") && has("ms_played") || has("endTime") && has("msPlayed")
+}
+
+/// An element of an array: the fields of an object, `None` of anything else.
+struct AnyRow(Option<HistoryRow>);
+
+impl<'de> Deserialize<'de> for AnyRow {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct Any;
+    impl<'de> Visitor<'de> for Any {
+      type Value = AnyRow;
+      fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a value")
+      }
+      fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<AnyRow, A::Error> {
+        let fields = serde::de::value::MapAccessDeserializer::new(map);
+        HistoryRow::deserialize(fields).map(|row| AnyRow(Some(row)))
+      }
+      fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<AnyRow, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(AnyRow(None))
+      }
+      fn visit_bool<E>(self, _: bool) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+      fn visit_i64<E>(self, _: i64) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+      fn visit_u64<E>(self, _: u64) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+      fn visit_f64<E>(self, _: f64) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+      fn visit_str<E>(self, _: &str) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+      fn visit_unit<E>(self) -> Result<AnyRow, E> {
+        Ok(AnyRow(None))
+      }
+    }
+    deserializer.deserialize_any(Any)
+  }
+}
+
+/// The rows of an array, turned into listens as they come: the file is never held as a tree.
+struct Rows<'a> {
+  now_ms: i64,
+  left: &'a mut usize,
+  history: &'a mut bool,
+  over: &'a mut bool,
+}
+
+impl<'de> DeserializeSeed<'de> for Rows<'_> {
+  type Value = Vec<Played>;
+
+  fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Vec<Played>, D::Error> {
+    deserializer.deserialize_seq(self)
+  }
+}
+
+impl<'de> Visitor<'de> for Rows<'_> {
+  type Value = Vec<Played>;
+
+  fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+    formatter.write_str("an array")
+  }
+
+  fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Played>, A::Error> {
+    let mut played = Vec::new();
+    while let Some(AnyRow(row)) = seq.next_element()? {
+      let Some(left) = self.left.checked_sub(1) else {
+        *self.over = true;
+        return Err(serde::de::Error::custom("too many rows"));
+      };
+      *self.left = left;
+      if let Some(row) = row.filter(|row| row.is_full() || row.is_account()) {
+        *self.history = true;
+        played.extend(row.played(self.now_ms));
+      }
+    }
+    Ok(played)
+  }
+}
+
+/// The listens of a history file, taken from the `left` lines still allowed. `None`: not a history, or not JSON.
+fn spotify_history(
+  text: &str,
+  now_ms: i64,
+  left: &mut usize,
+) -> Result<Option<Vec<Played>>, ImportError> {
+  let text = checked(text)?;
+  if !text.trim_start().starts_with('[') {
+    return Ok(None);
+  }
+  let mut remaining = *left;
+  let (mut history, mut over) = (false, false);
+  let mut deserializer = serde_json::Deserializer::from_str(text);
+  let rows = Rows {
+    now_ms,
+    left: &mut remaining,
+    history: &mut history,
+    over: &mut over,
+  }
+  .deserialize(&mut deserializer)
+  .and_then(|played| deserializer.end().map(|()| played));
+  match rows {
+    Ok(played) if history => {
+      *left = remaining;
+      Ok(Some(played))
+    }
+    Err(_) if history && over => Err(ImportError::TooManyListens),
+    _ => Ok(None),
+  }
 }
 
 // Apple Music
@@ -558,6 +855,8 @@ pub struct FilesRead {
   /// Names of all chosen files, rejected ones included.
   pub names: Vec<String>,
   pub library: Library,
+  /// Listens of the Spotify history files.
+  pub played: Vec<Played>,
   pub errors: Vec<(String, ImportError)>,
 }
 
@@ -582,13 +881,21 @@ fn read_text(path: &Path) -> Result<String, ImportError> {
 #[must_use]
 pub fn read_files(source: ExportSource, paths: &[PathBuf]) -> FilesRead {
   let mut read = FilesRead::default();
+  let mut left = MAX_LISTENS;
+  let now_ms = i64::try_from(crate::util::now_millis()).unwrap_or(i64::MAX);
   for path in paths {
     let name = path.file_name().map_or_else(
       || path.display().to_string(),
       |name| name.to_string_lossy().into_owned(),
     );
     let parsed = read_text(path).and_then(|text| match source {
-      ExportSource::Spotify => spotify_export(&text),
+      ExportSource::Spotify => match spotify_history(&text, now_ms, &mut left)? {
+        Some(played) => {
+          read.played.extend(played);
+          Ok(Library::default())
+        }
+        None => spotify_export(&text),
+      },
       ExportSource::Apple => apple_export(&name, &text),
     });
     match parsed {
@@ -637,7 +944,8 @@ mod tests {
       vec![
         song("Aube", "Les Lunes", Some(215.0)),
         song("Brume", "Nord", Some(180.0)),
-        song("Ciel", "Sud", Some(62.0)),
+        // `msPlayed` is the time listened, not the length of the track.
+        song("Ciel", "Sud", None),
       ]
     );
     assert!(library.playlists.is_empty());
@@ -721,6 +1029,240 @@ mod tests {
     ));
     let huge = " ".repeat(MAX_FILE_BYTES as usize + 1);
     assert_eq!(spotify_export(&huge), Err(ImportError::TooLarge));
+  }
+
+  // Spotify history
+
+  /// 2026-12-29.
+  const NOW_MS: i64 = 1_798_527_600_000;
+
+  /// A row of the extended history, with the private fields the real file has.
+  fn full_row(ts: &str, ms: u64, extra: Value) -> Value {
+    let mut row = json!({
+      "ts": ts,
+      "username": "listener-name",
+      "ip_addr": "192.0.2.1",
+      "ip_addr_decrypted": "192.0.2.1",
+      "conn_country": "FR",
+      "platform": "Android OS 14",
+      "ms_played": ms,
+      "master_metadata_track_name": "Aube",
+      "master_metadata_album_artist_name": "Les Lunes",
+      "reason_start": "trackdone",
+      "reason_end": "trackdone",
+      "incognito_mode": false,
+    });
+    for (key, value) in extra.as_object().unwrap() {
+      row[key] = value.clone();
+    }
+    row
+  }
+
+  fn history(rows: &[Value], max: usize) -> Result<Option<Vec<Played>>, ImportError> {
+    let text = Value::from(rows.to_vec()).to_string();
+    let mut left = max;
+    spotify_history(&text, NOW_MS, &mut left)
+  }
+
+  #[test]
+  fn the_extended_history_gives_each_listen_with_its_end_device_and_reasons() {
+    let rows = [
+      full_row(
+        "2026-12-01T10:00:00Z",
+        200_000,
+        json!({ "reason_start": "clickrow", "platform": "web_player linux" }),
+      ),
+      full_row(
+        "2026-12-01T10:05:00Z",
+        5_000,
+        json!({ "reason_end": "fwdbtn" }),
+      ),
+    ];
+    let played = history(&rows, 10).unwrap().unwrap();
+    assert_eq!(
+      played[0],
+      Played {
+        end_ms: 1_796_119_200_000,
+        title: "Aube".into(),
+        artist: "Les Lunes".into(),
+        played_ms: 200_000,
+        device: Some(PlayedOn::Computer),
+        picked: true,
+        end: Some(PlayedEnd::Finished),
+        full: true,
+      }
+    );
+    assert_eq!(
+      (played[1].device, played[1].picked, played[1].end),
+      (Some(PlayedOn::Phone), false, Some(PlayedEnd::Next))
+    );
+  }
+
+  #[test]
+  fn every_platform_and_end_reason_is_sorted() {
+    for (platform, device) in [
+      ("cast to device: Android", Some(PlayedOn::Other)),
+      ("Partner android_tv Sony", Some(PlayedOn::Other)),
+      ("sonos", Some(PlayedOn::Other)),
+      ("PlayStation 5", Some(PlayedOn::Other)),
+      ("xbox", Some(PlayedOn::Other)),
+      ("Kitchen speaker", Some(PlayedOn::Other)),
+      ("iOS 17.1 (iPhone14,2)", Some(PlayedOn::Phone)),
+      ("iPad", Some(PlayedOn::Phone)),
+      ("Windows 10 (10.0.19045; x64)", Some(PlayedOn::Computer)),
+      ("OS X 14.1 [arm 2]", Some(PlayedOn::Computer)),
+      ("osx", Some(PlayedOn::Computer)),
+      ("macOS", Some(PlayedOn::Computer)),
+      ("Linux [x86-64 0]", Some(PlayedOn::Computer)),
+      ("web_player", Some(PlayedOn::Computer)),
+      ("not_applicable", None),
+    ] {
+      assert_eq!(played_on(platform), device, "{platform}");
+    }
+    for (reason, end) in [
+      ("trackdone", Some(PlayedEnd::Finished)),
+      ("fwdbtn", Some(PlayedEnd::Next)),
+      ("endplay", Some(PlayedEnd::Other)),
+      ("backbtn", Some(PlayedEnd::Other)),
+      ("clickrow", Some(PlayedEnd::Other)),
+      ("trackerror", Some(PlayedEnd::Error)),
+      ("logout", Some(PlayedEnd::Stop)),
+      ("unexpected-exit", Some(PlayedEnd::Stop)),
+      ("unexpected-exit-while-paused", Some(PlayedEnd::Stop)),
+      ("remote", None),
+      ("", None),
+    ] {
+      assert_eq!(played_end(reason), end, "{reason}");
+    }
+  }
+
+  #[test]
+  fn the_account_history_gives_listens_without_device_or_reason() {
+    let rows = [json!({
+      "endTime": "2026-12-01 10:00",
+      "artistName": "Les Lunes",
+      "trackName": "Aube",
+      "msPlayed": 61_500,
+    })];
+    assert_eq!(
+      history(&rows, 10).unwrap().unwrap(),
+      [Played {
+        end_ms: 1_796_119_200_000,
+        title: "Aube".into(),
+        artist: "Les Lunes".into(),
+        played_ms: 61_500,
+        device: None,
+        picked: false,
+        end: None,
+        full: false,
+      }]
+    );
+  }
+
+  #[test]
+  fn podcasts_private_sessions_and_nonsense_are_left_out() {
+    let rows = [
+      full_row(
+        "2026-12-01T10:00:00Z",
+        1_000,
+        json!({ "master_metadata_track_name": null }),
+      ),
+      full_row(
+        "2026-12-01T10:00:00Z",
+        1_000,
+        json!({ "master_metadata_album_artist_name": " " }),
+      ),
+      full_row(
+        "2026-12-01T10:00:00Z",
+        1_000,
+        json!({ "incognito_mode": true }),
+      ),
+      full_row("2026-12-01T10:00:00Z", 0, json!({})),
+      full_row("2026-12-01T10:00:00Z", 90_000_000, json!({})),
+      full_row("yesterday", 1_000, json!({})),
+      full_row("1999-12-31T23:59:59Z", 1_000, json!({})),
+      full_row("2999-01-01T00:00:00Z", 1_000, json!({})),
+      full_row(
+        "2026-12-01T10:00:00Z",
+        1_000,
+        json!({ "ms_played": "long" }),
+      ),
+      json!(null),
+      json!(42),
+      json!([1]),
+      full_row("2026-12-01T10:00:00Z", 1_000, json!({})),
+    ];
+    assert_eq!(history(&rows, 100).unwrap().unwrap().len(), 1);
+  }
+
+  #[test]
+  fn titles_and_artists_of_a_history_are_bounded() {
+    let long = "x".repeat(5_000);
+    let rows = [full_row(
+      "2026-12-01T10:00:00Z",
+      1_000,
+      json!({ "master_metadata_track_name": long, "master_metadata_album_artist_name": long }),
+    )];
+    let played = history(&rows, 10).unwrap().unwrap();
+    assert_eq!(
+      (played[0].title.len(), played[0].artist.len()),
+      (MAX_TEXT, MAX_TEXT)
+    );
+  }
+
+  #[test]
+  fn a_history_past_the_bound_is_refused_and_a_library_is_not_a_history() {
+    let row = full_row("2026-12-01T10:00:00Z", 1_000, json!({}));
+    let rows = [row.clone(), row.clone(), row];
+    assert_eq!(history(&rows, 2), Err(ImportError::TooManyListens));
+    assert_eq!(history(&rows, 3).unwrap().unwrap().len(), 3);
+    for text in [
+      r#"[{ "track": "Aube", "artist": "Les Lunes" }]"#,
+      r#"{ "tracks": [] }"#,
+      "[]",
+      r#"[{ "ts": "2026-12-01T10:00:00Z", "ms_played": 5"#,
+    ] {
+      let mut left = 1;
+      assert_eq!(spotify_history(text, NOW_MS, &mut left), Ok(None), "{text}");
+    }
+  }
+
+  #[test]
+  fn a_history_never_reaches_the_likes() {
+    let account =
+      r#"[{ "endTime": "2026-12-01 10:00", "artistName": "A", "trackName": "B", "msPlayed": 5 }]"#;
+    assert!(spotify_export(account).unwrap().is_empty());
+  }
+
+  #[test]
+  fn history_and_library_files_are_read_together_and_errors_quote_nothing() {
+    let dir = temp_dir();
+    let full = dir.join("Streaming_History_Audio_2026.json");
+    std::fs::write(
+      &full,
+      Value::from(vec![full_row("2026-12-01T10:00:00Z", 1_000, json!({}))]).to_string(),
+    )
+    .unwrap();
+    let likes = dir.join("YourLibrary.json");
+    std::fs::write(
+      &likes,
+      r#"{ "tracks": [{ "track": "Aube", "artist": "Les Lunes" }] }"#,
+    )
+    .unwrap();
+    let broken = dir.join("broken.json");
+    std::fs::write(
+      &broken,
+      r#"[{ "ip_addr": "192.0.2.1", "username": "listener-name", "#,
+    )
+    .unwrap();
+    let read = read_files(ExportSource::Spotify, &[full.clone(), likes, broken]);
+    assert_eq!((read.played.len(), read.library.likes.len()), (1, 1));
+    assert_eq!(read.errors.len(), 1);
+    let debug = format!("{read:?}");
+    for private in ["192.0.2.1", "listener-name"] {
+      assert!(!debug.contains(private), "{debug}");
+    }
+    assert!(read_files(ExportSource::Apple, &[full]).played.is_empty());
   }
 
   // Apple: duration

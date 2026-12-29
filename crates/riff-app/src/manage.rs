@@ -1317,6 +1317,7 @@ impl App {
           names,
           library,
           errors,
+          ..
         } = *read;
         let import = &mut self.ui.manage.import;
         import.files = names;
