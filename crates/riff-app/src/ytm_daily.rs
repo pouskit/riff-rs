@@ -284,8 +284,11 @@ impl App {
     {
       if self.settings.ytm_account && mixes.day.as_deref() == Some(self.today().as_str()) {
         let mut mixes = mixes;
-        // Blocked since it was read.
-        mixes.tracks.retain(|track| !self.data.is_blocked(track));
+        // Blocked or turned away since it was read.
+        mixes.tracks.retain(|track| {
+          let id = song_id(track, &self.data.platform);
+          !self.data.is_blocked(track) && !self.taste_refuses(&id)
+        });
         mixes.trim();
         self.count_shown(&mixes);
         self.data.song_mixes = Some(mixes);

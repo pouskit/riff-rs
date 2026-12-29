@@ -4,7 +4,7 @@ use crate::explore::{ExploreMessage, ExploreState, ExploreStrip, MoodState};
 use crate::library_search::LibraryHit;
 use crate::search_bar::Card;
 use crate::stream::{Playable, Prepared, ResolveError};
-use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
+use crate::user_data::{AlbumKind, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use crate::widgets::list_focus::{RowKey, Shown};
 use iced::Point;
@@ -313,9 +313,6 @@ impl HomeRow {
 #[derive(Debug, Clone, Default)]
 pub struct HomeState {
   pub trending: Vec<Track>,
-  pub mixes_busy: bool,
-  /// Number of mixes announced by `planMixes` while `mixes_busy` (`state._plannedMixCount`).
-  pub mixes_planned: usize,
   /// The charts are being asked: the "Trending now" row shows a loading indicator.
   pub trending_loading: bool,
   pub started: bool,
@@ -333,10 +330,7 @@ pub struct HomeState {
   pub songs_asked: Option<crate::song_mixes::Asked>,
   /// "Radio" was asked with an empty row: it plays when its songs arrive.
   pub radio_wanted: bool,
-  /// Daily mixes of a refresh, prepared aside: they replace the shown ones at the end, if any is valid.
-  pub mixes_next: Option<DailyMixes>,
-  /// The data was replaced while daily mixes were being fetched: their replies are dropped.
-  pub mixes_stale: bool,
+  pub mixes: crate::daily_mixes::MixRow,
   /// The network came back while requests were in flight: what they did not bring is asked once more.
   pub reload: bool,
   /// Card that asks a new listener for artists.
@@ -375,6 +369,7 @@ pub struct ListeningView {
   pub period: crate::listen_months::Period,
   pub minutes: u64,
   pub plays: u64,
+  pub learned: crate::reasons::Learned,
   /// Top tracks, the rows of `ListId::Listening`, and the listens of each.
   pub tracks: Vec<Track>,
   pub track_plays: Vec<u64>,
@@ -635,6 +630,10 @@ pub enum TrackCommand {
   BlockArtist,
   OpenArtist(String),
   ChooseVersion,
+  /// "Why this song?" of a song proposed in this row.
+  Why(crate::taste::Row),
+  NotNow,
+  Less,
 }
 
 /// Result of the autoplay preparation: the radio of the last track of the queue.
@@ -986,14 +985,6 @@ pub enum UiMessage {
   /// "Play" button of a home mix card: plays in order, without opening the page.
   PlayMix(usize),
   RateMix(bool),
-  MixReady {
-    day: String,
-    id: String,
-    title: String,
-    artists: Vec<String>,
-    tracks: Vec<Track>,
-  },
-  MixesDone,
   SongMixesReady {
     token: u64,
     mixes: Box<SongMixes>,
@@ -1042,6 +1033,8 @@ pub enum UiMessage {
   ListeningPeriod(crate::listen_months::Period),
   /// "Clear" of the "Your listening" page, once confirmed.
   ClearListening,
+  /// A song turned away may be proposed again.
+  ProposeAgain(riff_taste::SongId),
   ClearQueue,
   // Playlists.
   OpenPlaylist(String),
@@ -1225,6 +1218,7 @@ pub struct Ui {
   pub radio_loading: bool,
   pub radio_waiting: bool,
   pub next: crate::what_follows::Next,
+  pub mix: crate::shuffle::Mix,
   /// Fade to apply when autoplay or radio has found the next track.
   pub waiting_crossfade: Option<u32>,
   pub local_rescanned: bool,

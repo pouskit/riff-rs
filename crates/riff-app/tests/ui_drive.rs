@@ -732,20 +732,39 @@ fn nowhere() -> std::path::PathBuf {
 
 /// Runs the task the engine was given and hands its answer back.
 fn engine_answers(d: &mut Driver) {
-  let effects = d.take_effects().into_iter();
-  let mut job = effects
-    .filter_map(|effect| match effect {
-      Effect::Taste(job) => Some(*job),
-      _ => None,
-    })
-    .last()
-    .expect("the engine is asked");
+  let effects = d.take_effects();
+  assert!(engine_does(d, effects), "the engine is asked");
+}
+
+/// Runs the tasks among `effects`, then those that follow, until the engine has nothing left to do.
+fn engine_settles(d: &mut Driver, effects: Vec<Effect>) {
+  let mut effects = effects;
+  while engine_does(d, effects) {
+    effects = d.take_effects();
+  }
+}
+
+fn engine_rests(d: &mut Driver) {
+  let effects = d.take_effects();
+  engine_settles(d, effects);
+}
+
+/// Runs the last task among `effects`, if any.
+fn engine_does(d: &mut Driver, effects: Vec<Effect>) -> bool {
+  let tasks = effects.into_iter().filter_map(|effect| match effect {
+    Effect::Taste(job) => Some(*job),
+    _ => None,
+  });
+  let Some(mut job) = tasks.last() else {
+    return false;
+  };
   for order in &mut job.orders {
     if let Order::Rebuild(input) = order {
       input.dir = nowhere();
     }
   }
   d.send(Message::Taste(Box::new(job.run())));
+  true
 }
 
 /// Answers the question of "For you" under way with `mixes`.
@@ -903,9 +922,11 @@ fn for_you() {
   d.send(Message::Ui(UiMessage::NetworkStatus(false)));
   d.leave();
   d.snap("without-network");
-  for hidden in ["For you", "Daily Mixes", "Trending now"] {
+  for hidden in ["For you", "Trending now"] {
     assert!(!shows(&mut d, hidden), "{hidden}");
   }
+  // The mixes are drawn here: they stay.
+  assert!(shows(&mut d, "Daily Mixes"));
   // A row of files of this computer plays without network: it stays.
   let mut files = engine_row();
   files.because.values_mut().for_each(String::clear);
@@ -1153,7 +1174,7 @@ fn youtube_daily() {
   app.settings.ytm_daily = true;
   let mut d = Driver::new("youtube_daily", app);
   engine_reads(&mut d);
-  engine_answers(&mut d);
+  engine_rests(&mut d);
   d.send(Message::Ui(UiMessage::HomeRefresh));
   let effects = d.take_effects();
   let (serial, history) = effects
@@ -1164,6 +1185,8 @@ fn youtube_daily() {
     })
     .expect("the page is opened");
   assert!(history);
+  // The mixes are drawn again too.
+  engine_settles(&mut d, effects);
   let visit = Visit {
     mixes: (0..30).map(account_song).collect(),
     history: Some(Ok(vec![(100..103).map(account_song).collect()])),
@@ -1185,7 +1208,7 @@ fn youtube_daily() {
   job.dir.clone_from(&dir);
   let done = job.run().map(Box::new);
   d.send(Message::ListenLogImported(ImportFrom::Youtube, done));
-  engine_answers(&mut d);
+  engine_rests(&mut d);
   let _ = std::fs::remove_dir_all(&dir);
   assert!(shows(&mut d, "From YouTube Music"));
   assert_eq!(d.app.data.ytm_sync.home.guests_shown, 16);
@@ -1240,7 +1263,7 @@ fn youtube_daily() {
     d.send(Message::Manage(ManageMessage::YtmForgotten(true)));
     // The archive followed: the engine learns again without what was forgotten.
     d.send(Message::ListensForgotten(true));
-    engine_answers(&mut d);
+    engine_rests(&mut d);
     d.click_text(&label("Sign in to YouTube"));
     d.advance(SETTLE);
     both_sizes(&mut d, &format!("{prefix}warning"));
@@ -1252,7 +1275,7 @@ fn youtube_daily() {
     d.advance(SETTLE);
     if lang == "en" {
       // The row the sign-out left empty is asked of the engine.
-      engine_answers(&mut d);
+      engine_rests(&mut d);
       assert!(
         !shows(&mut d, "From YouTube Music"),
         "gone with the sign-out"
@@ -1263,14 +1286,15 @@ fn youtube_daily() {
       d.app.ui.home.songs_busy = false;
       d.take_effects();
       d.send(Message::Ui(UiMessage::HomeRefresh));
-      let serial = d
-        .take_effects()
+      let effects = d.take_effects();
+      let serial = effects
         .iter()
         .find_map(|effect| match effect {
           Effect::YtmVisit(serial, _) => Some(*serial),
           _ => None,
         })
         .expect("opened again");
+      engine_settles(&mut d, effects);
       let visit = Visit {
         mixes: (0..30).map(account_song).collect(),
         history: None,
@@ -1279,7 +1303,7 @@ fn youtube_daily() {
         serial,
         Ok(Box::new(visit)),
       )));
-      engine_answers(&mut d);
+      engine_rests(&mut d);
     }
   }
 }
@@ -6251,4 +6275,325 @@ fn lastfm_history() {
     assert!(!shows(&mut d, &read), "{lang}");
     d.take_effects();
   }
+}
+
+/// The menu of a proposed song, why it was proposed, a refusal taken back, then what "Your listening" keeps.
+#[test]
+#[ignore]
+fn why_this_song() {
+  use riff_app::clock::Clock;
+
+  /// 2026-12-29 at 08:00 in Paris.
+  const MORNING: i64 = 1_798_527_600_000;
+  const HOUR: i64 = 3_600_000;
+  let invented = |n: usize| Track {
+    id: Some(format!("why{n:08}")),
+    title: Some(format!("Harbour light {}", n + 1)),
+    artist: Some(format!("Artist {}", n / 8 + 1)),
+    duration: Some(200.0),
+    platform: Some("ytmusic".to_string()),
+    ..Track::default()
+  };
+  // Every morning the same eight songs, every evening eight others.
+  let mut log = ListenLog::new(7);
+  log.extend((0..20_i64).flat_map(|day| {
+    (0..8_usize).map(move |turn| {
+      let (hour, first) = [(0, 0), (12, 8)][turn % 2];
+      let n = first + (turn / 2 + day as usize) % 8;
+      let listen = Listen {
+        song: SongId::new(&format!("ytmusic:why{n:08}")),
+        device: Device {
+          id: DeviceId(0),
+          kind: DeviceKind::Computer,
+        },
+        source: Source::Riff,
+        start: Moment {
+          ms: MORNING - (day + 1) * 24 * HOUR + hour * HOUR + turn as i64 * 240_000,
+          offset_minutes: 60,
+        },
+        estimated: false,
+        lasted: Some(200),
+        heard: Some(200),
+        idle_start: Some(0),
+        idle_end: Some(0),
+        muted: false,
+        end: Some(End::Ended),
+        origin: Origin::List,
+        picked: true,
+        kept: false,
+      };
+      let info = SongInfo {
+        title: format!("Harbour light {}", n + 1),
+        artist: format!("Artist {}", n / 8 + 1),
+        seconds: Some(200),
+      };
+      (listen, info)
+    })
+  }));
+
+  let mut app = drive_app();
+  app.clock = Clock::fixed(MORNING, 60);
+  app.data.favorites = (0..30).map(invented).collect();
+  app.data.history = (24..30).map(invented).collect();
+  app.data.playlists.clear();
+  app.data.song_mixes = None;
+  for n in 0..30 {
+    for _ in 0..3 {
+      app
+        .stats
+        .record_play(&invented(n), "ytmusic", MORNING - 24 * HOUR);
+    }
+  }
+  app.screen = Screen::Settings;
+  let mut d = Driver::new("why_this_song", app);
+  d.send(Message::ListenLogRead(Box::new(Read { log, dirty: false })));
+  let reserve = Reserve::load(&d.dir().join("neighbours.json"), MORNING);
+  d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+  run_engine(&mut d);
+  d.click_id("nav-home");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+
+  let song = d.app.ui.home.now.list.tracks[0].clone();
+  let title = song.title_text().to_string();
+  let small = Size::new(1280.0, 720.0);
+  let open_menu = |d: &mut Driver| {
+    let at = place(d, &title).center();
+    d.right_click_text(&title);
+    d.advance(SETTLE);
+    assert!(d.app.menu.is_some(), "a menu at {at:?}");
+  };
+  open_menu(&mut d);
+  d.snap("menu-1080");
+  d.escape();
+  d.resize(small);
+  d.advance(SETTLE);
+  open_menu(&mut d);
+  d.snap("menu-720");
+  d.click_text("Why this song?");
+  d.advance(SETTLE);
+  d.snap("why-720");
+  d.resize(SIZE);
+  d.advance(SETTLE);
+  d.snap("why-1080");
+  d.click_text("Close");
+  d.advance(SETTLE);
+
+  open_menu(&mut d);
+  d.click_text("Less like this");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  let held = |d: &Driver| d.app.ui.home.now.list.tracks.contains(&song);
+  assert!(!held(&d));
+  d.snap("refused");
+  // A frame of the picture may date the clock again: the toast has settled after this one.
+  d.advance(SETTLE);
+  d.click_id("toast-undo");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  assert!(held(&d));
+  d.snap("undone");
+  open_menu(&mut d);
+  d.click_text("Not now");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  assert!(!held(&d));
+
+  d.send(Message::Navigate(Screen::Listening));
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+  let learned = &d.app.ui.listening.learned;
+  assert!(learned.hours.is_some() && !learned.habits.is_empty());
+  assert_eq!(learned.set_aside.len(), 1);
+  d.snap("listening-1080");
+  d.wheel(Point::new(960.0, 600.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-end-1080");
+  d.resize(small);
+  d.wheel(Point::new(760.0, 400.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-end-720");
+  d.wheel(Point::new(760.0, 400.0), 4.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-middle-720");
+
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  d.advance(SETTLE);
+  d.snap("listening-fr-720");
+  d.resize(SIZE);
+  d.wheel(Point::new(960.0, 600.0), -60.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("listening-fr-1080");
+  d.wheel(Point::new(960.0, 600.0), 60.0);
+  d.advance(SETTLE);
+  d.click_text("Effacer");
+  d.advance(SETTLE);
+  d.snap("clear-fr");
+}
+
+/// The cards of the mixes on an invented journal, the page of one, "Refresh", in English and in French.
+#[test]
+#[ignore]
+fn mixes() {
+  use riff_app::clock::Clock;
+  use riff_app::listen_log::{ListenLog, Read, SongInfo};
+  use riff_app::neighbours::{Reply, Reserve};
+
+  /// 2026-12-29 at 08:00 in Paris.
+  const MORNING: i64 = 1_798_527_600_000;
+  const HOUR: i64 = 3_600_000;
+  const NAMES: [&str; 6] = [
+    "Night Drive",
+    "Paper Planes",
+    "Slow Motion",
+    "Golden Hour",
+    "Static",
+    "Coastline",
+  ];
+  let invented = |n: usize| Track {
+    id: Some(format!("mix{n:08}")),
+    title: Some(format!("{} {}", NAMES[n % NAMES.len()], n + 1)),
+    artist: Some(match n / 8 {
+      0 => "The Very Long Named Orchestra Of The Northern Lights".to_string(),
+      part => format!("Painter {part}"),
+    }),
+    duration: Some(200.0),
+    platform: Some("ytmusic".to_string()),
+    thumbnail: Some(format!("https://covers.invalid/mix{n}.jpg")),
+    ..Track::default()
+  };
+  // Three crowds of 64 songs, each with its own days: the morning and the evening ones lately, the third long ago.
+  let mut log = ListenLog::new(7);
+  log.extend((0..3_usize).flat_map(|crowd| {
+    (0..10_i64).flat_map(move |time| {
+      (0..64_usize).map(move |place| {
+        let n = crowd * 64 + place;
+        let days = [1, 1, 45][crowd] + time * 2 + i64::from(crowd == 1);
+        let hour = [0, 12, 4][crowd];
+        let track = invented(n);
+        let listen = Listen {
+          song: SongId::new(&format!("ytmusic:mix{n:08}")),
+          device: Device {
+            id: DeviceId(0),
+            kind: DeviceKind::Computer,
+          },
+          source: Source::Riff,
+          start: Moment {
+            ms: MORNING - days * 24 * HOUR + hour * HOUR + place as i64 * 210_000,
+            offset_minutes: 60,
+          },
+          estimated: false,
+          lasted: Some(200),
+          heard: Some(200),
+          idle_start: Some(0),
+          idle_end: Some(0),
+          muted: false,
+          end: Some(End::Ended),
+          origin: Origin::List,
+          picked: true,
+          kept: false,
+        };
+        let info = SongInfo {
+          title: track.title.unwrap_or_default(),
+          artist: track.artist.unwrap_or_default(),
+          seconds: Some(200),
+        };
+        (listen, info)
+      })
+    })
+  }));
+
+  let mut app = drive_app();
+  app.clock = Clock::fixed(MORNING, 60);
+  app.data.favorites = (0..192).map(invented).collect();
+  app.data.history = (20..30).map(invented).collect();
+  app.data.playlists.clear();
+  app.data.song_mixes = None;
+  app.settings.home_order = ["sp-songs-sec", "sp-now-sec", "sp-quick-sec"]
+    .map(str::to_string)
+    .into();
+  app.screen = riff_app::screens::Screen::Settings;
+  let mut d = Driver::new("mixes", app);
+  d.send(Message::ListenLogRead(Box::new(Read { log, dirty: false })));
+  let reserve = Reserve::load(&d.dir().join("neighbours.json"), MORNING);
+  d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+  run_engine(&mut d);
+  d.click_id("nav-home");
+  let effects = run_engine(&mut d);
+  assert!(
+    !format!("{effects:?}").contains("/api/radio"),
+    "{effects:?}"
+  );
+  d.advance(SETTLE);
+  d.leave();
+
+  let titles = |d: &Driver| -> Vec<String> {
+    let mixes = d.app.data.daily_mixes.iter();
+    let mixes = mixes.flat_map(|mixes| &mixes.mixes);
+    mixes.filter_map(|mix| mix.title.clone()).collect()
+  };
+  assert_eq!(
+    titles(&d)[..3],
+    ["Morning mix", "On repeat", "Rediscover"],
+    "{:?}",
+    titles(&d)
+  );
+  assert!(titles(&d).contains(&"Daily Mix 1".to_string()));
+  let now: BTreeSet<&str> = d.app.now_songs().map(SongId::as_str).collect();
+  assert!(!now.is_empty());
+  let mixes = d.app.data.daily_mixes.as_ref().expect("mixes");
+  for one in mixes.mixes.iter().flat_map(|mix| &mix.tracks) {
+    let id = one.id.as_deref().expect("id");
+    assert!(!now.contains(format!("ytmusic:{id}").as_str()), "{id}");
+  }
+  both_sizes(&mut d, "cards");
+  assert!(shows(&mut d, "Morning mix") && shows(&mut d, "Daily Mixes"));
+  d.scroll_row(HomeRow::Made, 10_000.0);
+  both_sizes(&mut d, "cards-end");
+  d.scroll_row(HomeRow::Made, 0.0);
+
+  d.click_text("Morning mix");
+  d.advance(SETTLE);
+  d.leave();
+  assert!(d.app.ui.album.is_mix());
+  both_sizes(&mut d, "page");
+
+  d.click_id("nav-home");
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  let before = d.app.data.daily_mixes.clone();
+  d.send(Message::Ui(UiMessage::HomeRefresh));
+  run_engine(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+  assert_ne!(d.app.data.daily_mixes, before, "drawn again");
+  d.snap("refreshed");
+
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  // A world of beats says so under its artists.
+  let mixes = d.app.data.daily_mixes.as_mut().expect("mixes");
+  if let Some(world) = mixes
+    .mixes
+    .iter_mut()
+    .find(|mix| mix.title.as_deref() == Some("Daily Mix 1"))
+  {
+    world.extra.insert("noLyrics".to_string(), true.into());
+  }
+  d.advance(SETTLE);
+  d.leave();
+  both_sizes(&mut d, "cards-fr");
+  assert!(shows(&mut d, "Mix du matin") && shows(&mut d, "En boucle"));
+  d.scroll_row(HomeRow::Made, 10_000.0);
+  both_sizes(&mut d, "cards-end-fr");
+  d.scroll_row(HomeRow::Made, 0.0);
+  d.click_text("Mix du matin");
+  d.advance(SETTLE);
+  d.leave();
+  both_sizes(&mut d, "page-fr");
 }

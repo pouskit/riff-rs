@@ -651,12 +651,7 @@ fn only_local_files_give_those_never_played_even_without_network() {
   assert_eq!(mixes.because.len(), 11);
   send(&mut app, Message::Ui(UiMessage::NetworkStatus(false)), &dir);
   assert!(app.row_plays_offline());
-  let effects = refresh(&mut app, &dir);
-  assert!(
-    !effects
-      .iter()
-      .any(|effect| matches!(effect, Effect::GenerateMixes { .. }))
-  );
+  refresh(&mut app, &dir);
   assert_eq!(
     app.data.song_mixes.as_ref().map(|mixes| mixes.refresh),
     Some(1)

@@ -4,6 +4,7 @@
 
 use crate::app::{App, Effect};
 use crate::backups;
+use crate::daily_mixes::WorldName;
 use crate::library::split_artists;
 use crate::listen_log::{ListenLog, MAX_KEY, SongInfo};
 use crate::listen_stats::ListenStats;
@@ -15,7 +16,8 @@ use crate::what_follows;
 use riff_core::backup;
 use riff_core::persist::{self, Loaded, Store};
 use riff_taste::{
-  Engine, Facts, Listen, Moment, Now, Origin, Owned, Page, Pick, Song, SongId, Usage, Weights,
+  Engine, Facts, Listen, Mixes, Moment, Now, Origin, Owned, Page, Pick, Routine, Song, SongId,
+  Usage, Weights, Why,
 };
 use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
@@ -60,6 +62,10 @@ pub const NEXT: Row = "next";
 pub const SHUFFLE: Row = "shuffle";
 /// The "For you" row of an account: its proposals, sorted.
 pub const FOR_YOU_ACCOUNT: Row = "for_you_account";
+/// The mixes of the home.
+pub const MIXES: Row = "mixes";
+/// The habits "Your listening" tells.
+pub const HABITS: Row = "habits";
 
 /// Which songs a row holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +84,10 @@ pub enum Songs {
     ids: Vec<SongId>,
     places: usize,
   },
+  /// The mixes of the home, `places` songs each: see [`Engine::mixes`].
+  Mixes,
+  /// Those with a habit, see [`Engine::habits`].
+  Habits,
 }
 
 /// A song and its note, `None` for one the engine knows nothing of.
@@ -88,6 +98,8 @@ pub type Note = (SongId, Option<f64>);
 pub enum Answer {
   Picks(Vec<Pick>),
   Notes(Vec<Note>),
+  Mixes(Box<Mixes>),
+  Habits(Vec<(SongId, Routine)>),
 }
 
 /// What a row asks for.
@@ -171,6 +183,8 @@ pub struct Saved {
   pub weights: Weights,
   pub shown: Shown,
   pub refused: Refusals,
+  /// The names of the worlds of the Daily Mixes.
+  pub worlds: Vec<WorldName>,
 }
 
 impl Saved {
@@ -182,11 +196,13 @@ impl Saved {
       .iter()
       .map(|(id, seen)| (id.as_str().to_string(), json!([seen.days, seen.last])))
       .collect();
+    let worlds: Vec<Value> = self.worlds.iter().map(WorldName::to_json).collect();
     serde_json::to_vec(&json!({
       "version": VERSION,
       "weights": self.weights,
       "shown": shown,
       "refused": self.refused.to_json(),
+      "worlds": worlds,
     }))
     .unwrap_or_default()
   }
@@ -216,6 +232,7 @@ impl Saved {
       weights: weights.and_then(Result::ok).unwrap_or_default(),
       shown,
       refused: Refusals::from_json(map.get("refused")),
+      worlds: WorldName::read_all(map.get("worlds")),
     }
   }
 
@@ -571,6 +588,9 @@ impl Question {
       discover: self.wanted.discover,
     };
     Answer::Picks(match &self.wanted.songs {
+      Songs::Mixes => {
+        return Answer::Mixes(Box::new(engine.mixes(&now, self.wanted.places)));
+      }
       Songs::Known => engine.known(&now, self.wanted.places),
       Songs::New => engine.fresh(&now, self.wanted.places),
       Songs::Both { leave } => what_follows::both(engine, &now, self.wanted.places, leave),
@@ -590,6 +610,7 @@ impl Question {
         picks.extend(engine.fresh(&now, left));
         picks
       }
+      Songs::Habits => return Answer::Habits(engine.habits(&now, self.wanted.places)),
       Songs::Notes(songs) => {
         // Of the moment alone: the song that plays says nothing of the order of a list.
         let now = Now {
@@ -699,6 +720,11 @@ struct RowState {
   asked: Option<Wanted>,
   list: Vec<Proposal>,
   notes: Vec<Note>,
+  /// The last mixes, until they are taken.
+  mixes: Option<Box<Mixes>>,
+  habits: Vec<(SongId, Routine)>,
+  /// When the answer held came.
+  at: Option<Moment>,
 }
 
 /// What the application knows of the engine.
@@ -723,6 +749,7 @@ pub struct Taste {
   anew: bool,
   shown: Shown,
   pub(crate) refused: Refusals,
+  pub(crate) worlds: Vec<WorldName>,
   /// The file was read, or what it holds is to be forgotten: it may be written.
   loaded: bool,
   dirty: bool,
@@ -749,6 +776,7 @@ impl Default for Taste {
       anew: false,
       shown: Shown::default(),
       refused: Refusals::default(),
+      worlds: Vec::new(),
       loaded: false,
       dirty: false,
       touched: false,
@@ -807,6 +835,7 @@ impl Taste {
       weights: self.weights.clone().unwrap_or_default(),
       shown: self.shown.clone(),
       refused: self.refused.clone(),
+      worlds: self.worlds.clone(),
     })
   }
 
@@ -854,6 +883,12 @@ impl App {
       FOR_YOU => self.for_you_answered(answered),
       FOR_YOU_ACCOUNT => self.guests_answered(answered),
       NEXT => self.next_answered(answered),
+      MIXES => self.mixes_answered(answered),
+      HABITS => {
+        self.refresh_learned();
+        Vec::new()
+      }
+      SHUFFLE => self.shuffle_answered(answered),
       _ => Vec::new(),
     }
   }
@@ -868,6 +903,51 @@ impl App {
   #[must_use]
   pub fn taste_notes(&self, row: Row) -> &[Note] {
     self.taste.rows.get(row).map_or(&[], |state| &state.notes)
+  }
+
+  /// A question of `row` is still to be answered.
+  pub(crate) fn taste_waits(&self, row: Row) -> bool {
+    let state = self.taste.rows.get(row);
+    state.is_some_and(|state| state.waiting.is_some() || state.asked.is_some())
+  }
+
+  /// The mixes of the last answer for `row`, once.
+  pub(crate) fn taste_mixes(&mut self, row: Row) -> Option<Box<Mixes>> {
+    self.taste.rows.get_mut(row)?.mixes.take()
+  }
+
+  /// The songs with a habit, the surest first.
+  pub(crate) fn taste_habits(&self) -> &[(SongId, Routine)] {
+    self
+      .taste
+      .rows
+      .get(HABITS)
+      .map_or(&[], |state| &state.habits)
+  }
+
+  /// What the engine said of this song in an answer still held, the one of `row` first, and when.
+  pub(crate) fn taste_why(&self, row: Row, id: &SongId) -> Option<(Why, Moment)> {
+    let rows = [row, NOW, FOR_YOU, FOR_YOU_ACCOUNT, MIXES, NEXT];
+    let rows = rows.iter().filter_map(|row| self.taste.rows.get(row));
+    rows.into_iter().find_map(|state| {
+      let held = state.list.iter().find(|one| one.pick.song == *id)?;
+      Some((held.pick.why.clone(), state.at?))
+    })
+  }
+
+  /// As if the engine had answered `row`.
+  #[cfg(test)]
+  pub(crate) fn taste_give(&mut self, row: Row, list: Vec<Proposal>) {
+    let at = Some(self.clock.moment());
+    let state = self.taste.rows.entry(row).or_default();
+    (state.list, state.at) = (list, at);
+    self.taste_answered(row, true);
+  }
+
+  #[cfg(test)]
+  pub(crate) fn taste_wanted(&self, row: Row) -> Option<&Wanted> {
+    let state = self.taste.rows.get(row)?;
+    state.waiting.as_ref().or(state.asked.as_ref())
   }
 
   /// The day of the listener, as what was shown or refused is dated.
@@ -892,6 +972,15 @@ impl App {
     self.taste_changed()
   }
 
+  /// The worlds have these names now: kept once the file is read, so that it is not written over.
+  pub(crate) fn taste_named(&mut self, worlds: Vec<WorldName>) -> Option<Effect> {
+    if !self.taste.loaded || self.taste.worlds == worlds {
+      return None;
+    }
+    self.taste.worlds = worlds;
+    self.taste_changed()
+  }
+
   /// The listens were replaced as a whole, by an import or a copy, and their files are written, or
   /// [`App::taste_hold`] was called: everything is learned again from them.
   pub(crate) fn taste_replaced(&mut self) {
@@ -902,6 +991,7 @@ impl App {
     // Closed before that, the next launch does it.
     taste.touched = true;
     self.now_reset();
+    self.mixes_reset();
   }
 
   /// Listens joined the log: the engine is built again from it, and what was learned stays.
@@ -923,6 +1013,7 @@ impl App {
     let taste = &mut self.taste;
     taste.shown = saved.shown;
     taste.refused = saved.refused;
+    taste.worlds = saved.worlds;
     taste.loaded = true;
     taste.dirty = true;
     taste.touched = true;
@@ -936,8 +1027,11 @@ impl App {
     for row in taste.rows.values_mut() {
       row.list.clear();
       row.notes.clear();
+      row.mixes = None;
+      row.habits.clear();
     }
     taste.row.clear();
+    taste.worlds.clear();
     taste.weights = Some(Weights::default());
     taste.anew = false;
     taste.shown = Shown::default();
@@ -946,6 +1040,7 @@ impl App {
     taste.touched = true;
     taste.cleared = true;
     self.now_reset();
+    self.mixes_reset();
     self.taste_write()
   }
 
@@ -1093,8 +1188,11 @@ impl App {
 
   /// Whether the day of the listener is one off, where they are.
   pub(crate) fn day_off(&self) -> bool {
-    let weekday = self.clock.moment().weekday(TURNS_AT);
-    self.rest_days().contains(&weekday)
+    self.day_off_at(self.clock.moment())
+  }
+
+  pub(crate) fn day_off_at(&self, at: Moment) -> bool {
+    self.rest_days().contains(&at.weekday(TURNS_AT))
   }
 
   /// Everything but the listens that the engine is built from, as one number: when it changes, the engine is stale.
@@ -1323,6 +1421,7 @@ impl App {
       self.taste.shown = saved.shown;
       let said = std::mem::replace(&mut self.taste.refused, saved.refused);
       self.taste.refused.join(said);
+      self.taste.worlds = saved.worlds;
       self.taste.loaded = true;
     }
     if let Some(weights) = done.weights {
@@ -1334,14 +1433,25 @@ impl App {
     for (row, number, answer) in done.answers {
       let current = |state: &&mut RowState| state.number == number && state.asked.is_some();
       if self.taste.rows.get_mut(row).as_ref().is_some_and(current) {
-        let (list, notes) = match answer {
-          Answer::Picks(picks) => (self.proposals(picks), Vec::new()),
-          Answer::Notes(notes) => (Vec::new(), notes),
-        };
+        let (mut list, mut notes, mut habits) = (Vec::new(), Vec::new(), Vec::new());
+        let mut mixes = None;
+        match answer {
+          Answer::Picks(picks) => list = self.proposals(picks),
+          Answer::Notes(told) => notes = told,
+          Answer::Habits(told) => habits = told,
+          Answer::Mixes(told) => {
+            list = self.proposals(told.picks().cloned().collect());
+            mixes = Some(told);
+          }
+        }
+        let at = Some(self.clock.moment());
         if let Some(state) = self.taste.rows.get_mut(row) {
           state.asked = None;
           state.list = list;
           state.notes = notes;
+          state.mixes = mixes;
+          state.habits = habits;
+          state.at = at;
           answered.push(row);
         }
       }
@@ -1356,13 +1466,13 @@ impl App {
     effects
   }
 
-  /// The tracks of these picks: those of the library, else what the reserve and the log tell of a YouTube title.
-  fn proposals(&self, picks: Vec<Pick>) -> Vec<Proposal> {
+  /// The tracks of these songs: those of the library, else what the reserve and the log tell of a YouTube title.
+  pub(crate) fn tracks_of_songs(&self, ids: &[&SongId]) -> Vec<Option<Track>> {
     let data = &self.data;
     // Most tracks are told apart by their raw id, which costs nothing to compare.
-    let raw: HashSet<&str> = picks
+    let raw: HashSet<&str> = ids
       .iter()
-      .filter_map(|pick| Some(pick.song.as_str().split_once(':')?.1))
+      .filter_map(|id| Some(id.as_str().split_once(':')?.1))
       .collect();
     let mut found: HashMap<SongId, &Track> = HashMap::new();
     for track in data
@@ -1393,15 +1503,23 @@ impl App {
         ..Track::default()
       })
     };
+    let track = |id: &&SongId| {
+      let owned = found.get(*id).map(|track| Track::clone(track));
+      owned.or_else(|| described(id))
+    };
+    ids.iter().map(track).collect()
+  }
+
+  pub(crate) fn proposals(&self, picks: Vec<Pick>) -> Vec<Proposal> {
+    let ids: Vec<&SongId> = picks.iter().map(|pick| &pick.song).collect();
+    let tracks = self.tracks_of_songs(&ids);
     picks
       .into_iter()
-      .filter_map(|pick| {
-        let track = found
-          .get(&pick.song)
-          .map(|track| Track::clone(track))
-          .or_else(|| described(&pick.song))?;
+      .zip(tracks)
+      .filter_map(|(pick, track)| {
+        let track = track?;
         // Blocked or refused while the engine was at work.
-        let kept = !data.is_blocked(&track) && !self.taste_refuses(&pick.song);
+        let kept = !self.data.is_blocked(&track) && !self.taste_refuses(&pick.song);
         kept.then_some(Proposal { track, pick })
       })
       .collect()

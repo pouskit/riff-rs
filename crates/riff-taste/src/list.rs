@@ -276,6 +276,21 @@ pub(crate) fn fill(
   out
 }
 
+/// `few` spread evenly among `most`, each side in its order.
+pub fn spread<T>(most: Vec<T>, few: Vec<T>) -> Vec<T> {
+  let (count, total) = (few.len(), most.len() + few.len());
+  let (mut most, mut few) = (most.into_iter(), few.into_iter());
+  (0..total)
+    .filter_map(|place| {
+      if (place + 1) * count / total > place * count / total {
+        few.next()
+      } else {
+        most.next()
+      }
+    })
+    .collect()
+}
+
 /// What came after the listens of `group` in their sessions, weighted by what each was worth.
 pub(crate) fn links(table: &Table, view: &State, group: u32) -> Links {
   let mut links = Links::default();

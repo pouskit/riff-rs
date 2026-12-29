@@ -28,7 +28,7 @@ const RENEWED: i64 = 50;
 
 /// What a question is answered from.
 pub(crate) struct Asked<'a> {
-  at: At,
+  pub(crate) at: At,
   gate: Gate<'a>,
   links: Links,
   /// Group of the current song, its artist, the artists of the session and the number of known songs.
@@ -318,7 +318,12 @@ impl Engine {
   }
 
   /// Every known song that may be proposed, and the sum of each signal over them.
-  fn candidates(&self, view: &State, asked: &Asked, usage: Usage) -> (Vec<Ranked>, [f64; 22]) {
+  pub(crate) fn candidates(
+    &self,
+    view: &State,
+    asked: &Asked,
+    usage: Usage,
+  ) -> (Vec<Ranked>, [f64; 22]) {
     let mut out = Vec::new();
     let mut sums = [0.0; 22];
     let cards = view.cards.iter_from(0).zip(&self.table.groups);

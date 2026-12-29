@@ -274,6 +274,15 @@ pub struct WantedBlur {
   pub key: BlurKey,
 }
 
+/// The address of a cover shown only if it is already on the disk, so that nothing is asked for it.
+pub(crate) fn quiet_url(url: String) -> String {
+  if crate::offline::is_remote(&url) {
+    crate::images::on_disk(&url)
+  } else {
+    url
+  }
+}
+
 /// Blur computation to start.
 #[derive(Debug, Clone)]
 pub struct BlurJob {
@@ -323,12 +332,7 @@ impl App {
   /// its server what Riff proposes, before anyone plays it.
   #[must_use]
   pub fn quiet_cover_of(&self, track: &Track) -> Option<String> {
-    let url = self.cover_of(track)?;
-    Some(if crate::offline::is_remote(&url) {
-      crate::images::on_disk(&url)
-    } else {
-      url
-    })
+    self.cover_of(track).map(quiet_url)
   }
 
   /// Cover of place `index` of the queue, quiet for what Riff chose by itself and has not played yet.
@@ -339,7 +343,7 @@ impl App {
     let proposed = asked.is_some_and(|asked| {
       matches!(
         asked.origin,
-        Origin::Now | Origin::ForYou | Origin::Autoplay
+        Origin::Now | Origin::ForYou | Origin::Autoplay | Origin::Mix
       )
     });
     if proposed && self.player.index != Some(index) {

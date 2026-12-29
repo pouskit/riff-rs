@@ -9,7 +9,7 @@ use crate::taste::{NEXT, Songs, Wanted, song_id};
 use crate::ui::ReplyTag;
 use crate::update::{post_json, toast_effect};
 use crate::user_data::Track;
-use riff_taste::{Engine, Now, Origin, Pick, SongId, Usage, WorldId};
+use riff_taste::{Engine, Now, Origin, Pick, SongId, Usage, WorldId, spread};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const PLACES: usize = 24;
@@ -324,21 +324,6 @@ fn mixed(engine: &Engine, now: &Now, places: usize, asked: usize, without: &With
   fresh.truncate(wanted);
   known.truncate(places.saturating_sub(fresh.len()));
   spread(known, fresh)
-}
-
-/// `few` spread evenly among `most`, each side in its order.
-fn spread<T>(most: Vec<T>, few: Vec<T>) -> Vec<T> {
-  let (count, total) = (few.len(), most.len() + few.len());
-  let (mut most, mut few) = (most.into_iter(), few.into_iter());
-  (0..total)
-    .filter_map(|place| {
-      if (place + 1) * count / total > place * count / total {
-        few.next()
-      } else {
-        most.next()
-      }
-    })
-    .collect()
 }
 
 /// The page of YouTube with the artists heard lately moved up: `√(1 + a30) / (rank + 8)`, `a30` the listens of the

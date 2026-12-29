@@ -11,6 +11,7 @@ use super::common::list_context;
 use super::right_panel::ellipsize;
 use super::window_frame::overlay;
 use crate::app::{App, Message};
+use crate::daily_mixes::{mix_covers, without_lyrics};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::now_row::{MIN_SONGS, NowMessage};
@@ -42,10 +43,6 @@ use material_colors::color::Rgb;
 use std::collections::HashSet;
 use std::time::Duration;
 
-/// `getMix4Covers` and `coverCandidatesFromTracks` only examine the first tracks.
-const CANDIDATE_TRACKS: usize = 8;
-/// "Daily Mix" cards waiting when `_plannedMixCount` is unknown.
-const DEFAULT_PLANNED_MIXES: usize = 5;
 /// Cards of "Trending now": a chart may hold a hundred songs, the Explore page shows them all.
 const TRENDING_CARDS: usize = 24;
 /// Quick access tiles other than "Liked songs".
@@ -130,10 +127,6 @@ pub(super) fn blend(color: Color, below: Color, alpha: f32) -> Color {
   )
 }
 
-fn mix_grid_covers(mix: &DailyMix) -> Vec<String> {
-  grid_covers(&mix.tracks)
-}
-
 /// First distinct covers of these tracks, completed with duplicates: `getMix4Covers`.
 pub(crate) fn grid_covers(tracks: &[Track]) -> Vec<String> {
   let thumbs = || tracks.iter().filter_map(Track::thumb_url);
@@ -148,22 +141,13 @@ pub(crate) fn grid_covers(tracks: &[Track]) -> Vec<String> {
   covers
 }
 
-/// Single cover of a mix: first image among the first tracks (`coverCandidatesFromTracks`).
-fn mix_cover(mix: &DailyMix) -> Option<String> {
-  mix
-    .tracks
-    .iter()
-    .take(CANDIDATE_TRACKS)
-    .find_map(Track::thumb_url)
-}
-
-/// Cover of a mix card: mosaic from four images (`spCard`, `gridCovers`).
+/// Cover of a mix card: mosaic from four images (`spCard`, `gridCovers`), none asked of anyone.
 fn mix_card_cover(mix: &DailyMix) -> Cover {
-  let grid = mix_grid_covers(mix);
-  if grid.len() >= 4 {
-    Cover::Grid(grid)
+  let mut covers = mix_covers(mix);
+  if covers.len() >= 4 {
+    Cover::Grid(covers)
   } else {
-    Cover::Url(mix_cover(mix))
+    Cover::Url((!covers.is_empty()).then(|| covers.swap_remove(0)))
   }
 }
 
@@ -199,11 +183,7 @@ pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let daily = app.home_section_shown(DAILY_MIXES);
   if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| daily) {
     for mix in &mixes.mixes {
-      match mix_card_cover(mix) {
-        Cover::Grid(urls) => out.extend(urls),
-        Cover::Url(url) => out.extend(url),
-        Cover::Spinner => {}
-      }
+      out.extend(mix_covers(mix));
     }
   }
   out.extend(app.data.liked_custom_cover().map(str::to_string));
@@ -398,8 +378,6 @@ enum Cover {
   Url(Option<String>),
   /// 2 x 2 mosaic (`.sp-grid-cover`).
   Grid(Vec<String>),
-  /// Indicateur de chargement (`.m3-spinner-container`).
-  Spinner,
 }
 
 pub(super) fn loaded<'a>(
@@ -581,17 +559,6 @@ fn card_cover<'a>(app: &App, roles: Roles, cover: &Cover) -> Element<'a, Message
       Some(empty_icon(
         metrics::EMPTY_ICON_SHARE * metrics::CARD_WIDTH / tokens::ZOOM,
         roles,
-      )),
-    ),
-    Cover::Spinner => flat(
-      side,
-      side,
-      roles.high,
-      radius,
-      Some(spinner(
-        metrics::SPINNER_SVG,
-        roles,
-        app.home_spinner.elapsed(app.now),
       )),
     ),
     Cover::Grid(urls) => {
@@ -1004,28 +971,6 @@ pub(super) fn section<'a>(
   .into()
 }
 
-/// A `.m3-circular-progress` of the reserved "Daily Mix" cards is on screen.
-#[must_use]
-pub fn made_spinner_shown(app: &App) -> bool {
-  let home = &app.ui.home;
-  if app.screen != super::Screen::Home || home.offline {
-    return false;
-  }
-  let mixes = app
-    .data
-    .daily_mixes
-    .as_ref()
-    .map_or(0, |mixes| mixes.mixes.len());
-  home.mixes_busy
-    && home.mixes_next.is_none()
-    && mixes
-      < if home.mixes_planned > 0 {
-        home.mixes_planned
-      } else {
-        DEFAULT_PLANNED_MIXES
-      }
-}
-
 /// The spinner of "For you", waiting for its first songs, is on screen.
 #[must_use]
 pub fn for_you_spinner_shown(app: &App) -> bool {
@@ -1109,62 +1054,43 @@ fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
 }
 
 fn daily_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let home = &app.ui.home;
   let mixes: &[DailyMix] = app
     .data
     .daily_mixes
     .as_ref()
     .map_or(&[], |mixes| mixes.mixes.as_slice());
-  if home.offline || (mixes.is_empty() && !home.mixes_busy) {
-    return None;
-  }
-  let count = if home.mixes_busy && home.mixes_next.is_none() {
-    mixes.len().max(if home.mixes_planned > 0 {
-      home.mixes_planned
-    } else {
-      DEFAULT_PLANNED_MIXES
-    })
-  } else {
-    mixes.len()
-  };
-  if count == 0 {
+  if mixes.is_empty() {
     return None;
   }
   let row_element = card_row(
     app,
     roles,
     HomeRow::Made,
-    count,
+    mixes.len(),
     move |index| {
-      let spec = if let Some(mix) = mixes.get(index) {
-        Card {
-          row: HomeRow::Made,
-          index,
-          cover: mix_card_cover(mix),
-          title: mix
-            .title
-            .clone()
-            .unwrap_or_else(|| format!("Daily Mix {}", index + 1)),
-          sub: mix.artists.join(", "),
-          explicit: false,
-          message: Some(ui(UiMessage::OpenMix(index))),
-          play: Some(ui(UiMessage::PlayMix(index))),
-          menu: Some(CardMenu::List(ListRef::Album(Box::new(mix_summary(
-            mix, index,
-          ))))),
-        }
-      } else {
-        Card {
-          row: HomeRow::Made,
-          index,
-          cover: Cover::Spinner,
-          title: format!("Daily Mix {}", index + 1),
-          sub: String::new(),
-          explicit: false,
-          message: None,
-          play: None,
-          menu: None,
-        }
+      let Some(mix) = mixes.get(index) else {
+        return space().into();
+      };
+      let summary = mix_summary(mix, index, &app.i18n);
+      let mut sub = mix.artists.join(", ");
+      if without_lyrics(mix) {
+        let none = app.i18n.t("no lyrics");
+        sub = if sub.is_empty() {
+          none
+        } else {
+          format!("{sub} \u{b7} {none}")
+        };
+      }
+      let spec = Card {
+        row: HomeRow::Made,
+        index,
+        cover: mix_card_cover(mix),
+        title: summary.title.clone().unwrap_or_default(),
+        sub,
+        explicit: false,
+        message: Some(ui(UiMessage::OpenMix(index))),
+        play: Some(ui(UiMessage::PlayMix(index))),
+        menu: Some(CardMenu::List(ListRef::Album(Box::new(summary)))),
       };
       card(app, roles, spec)
     },
@@ -2235,20 +2161,8 @@ mod tests {
   }
 
   #[test]
-  fn a_mix_cover_is_the_first_image_among_the_first_titles() {
-    let mix = mix(&[None, Some("b"), Some("c")]);
-    assert_eq!(mix_cover(&mix).as_deref(), Some("b"));
-  }
-
-  #[test]
-  fn a_mix_without_any_cover_has_none() {
-    assert_eq!(mix_cover(&mix(&[None])), None);
-    assert_eq!(mix_cover(&DailyMix::default()), None);
-  }
-
-  #[test]
-  fn four_distinct_covers_make_a_mosaic_in_track_order() {
-    let mix = mix(&[
+  fn a_mix_card_is_a_mosaic_of_four_distinct_covers_else_one() {
+    let four = mix(&[
       Some("a"),
       Some("a"),
       Some("b"),
@@ -2257,25 +2171,13 @@ mod tests {
       Some("d"),
       Some("e"),
     ]);
-    assert_eq!(mix_grid_covers(&mix), ["a", "b", "c", "d"]);
-  }
-
-  #[test]
-  fn missing_covers_are_filled_with_repeats_like_get_mix_4_covers() {
-    let mix = mix(&[Some("a"), Some("b"), Some("a")]);
-    assert_eq!(mix_grid_covers(&mix), ["a", "b", "a", "b"]);
-    let three = DailyMix {
-      tracks: vec![track(Some("a")), track(Some("b")), track(Some("c"))],
-      ..DailyMix::default()
-    };
-    assert_eq!(mix_grid_covers(&three).len(), 4);
-    assert!(matches!(mix_card_cover(&three), Cover::Grid(_)));
-  }
-
-  #[test]
-  fn fewer_than_four_images_in_total_fall_back_to_a_single_cover() {
-    let mix = mix(&[Some("a"), None]);
-    assert!(matches!(mix_card_cover(&mix), Cover::Url(Some(url)) if url == "a"));
+    assert!(matches!(mix_card_cover(&four), Cover::Grid(urls) if urls == ["a", "b", "c", "d"]));
+    let two = mix(&[None, Some("b"), Some("a"), Some("b")]);
+    assert!(matches!(mix_card_cover(&two), Cover::Url(Some(url)) if url == "b"));
+    assert!(matches!(mix_card_cover(&mix(&[None])), Cover::Url(None)));
+    // None is asked of its server.
+    let web = mix(&[Some("https://covers.invalid/a.jpg")]);
+    assert!(matches!(mix_card_cover(&web), Cover::Url(Some(url)) if url.ends_with("&disk=1")));
   }
 
   #[test]

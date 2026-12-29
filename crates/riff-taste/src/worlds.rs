@@ -587,6 +587,19 @@ impl Worlds {
     Some([share.all, device, now])
   }
 
+  /// The worlds but the sundry one, the one that takes the most of the listening on this device first.
+  pub fn ranked(&self, at: &At) -> Vec<WorldId> {
+    let mut worlds: Vec<(f64, WorldId)> = (1..)
+      .take(self.shares.len().saturating_sub(1))
+      .filter_map(|number| {
+        let [_, device, _] = self.parts(WorldId(number), at)?;
+        Some((device, WorldId(number)))
+      })
+      .collect();
+    worlds.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    worlds.into_iter().map(|world| world.1).collect()
+  }
+
   /// Signals of the share of its world on this device and at this hour, and of being that of the current song.
   pub fn signals(&self, group: u32, current: Option<u32>, _view: &State, at: &At) -> [f64; 3] {
     let world = self.of(group);

@@ -8,6 +8,7 @@ use crate::i18n::I18n;
 use crate::listen_log::{ImportJob, ListenLog, Read, SongInfo};
 use crate::manage::ManageMessage;
 use crate::neighbours::{Reply, Reserve};
+use crate::refusals::Refusal;
 use crate::settings::NativeSettings;
 use crate::taste::Order;
 use crate::test_temp::TempDir;
@@ -53,6 +54,11 @@ fn clock_at(app: &mut App, ms: i64) {
   app.clock = Clock::fixed(ms, 60);
 }
 
+/// A folder without any file of Riff.
+fn nowhere() -> std::path::PathBuf {
+  std::env::temp_dir().join(format!("riff-none-{}", std::process::id()))
+}
+
 /// Signed in, everything read, the home on screen.
 fn app_with(data: UserData, log: ListenLog) -> App {
   let mut app = App::new(
@@ -67,7 +73,7 @@ fn app_with(data: UserData, log: ListenLog) -> App {
   app.ui.explore.system_region = Some(Some("FR".to_string()));
   app.ui.home.started = true;
   app.screen = Screen::Home;
-  let none = std::env::temp_dir().join(format!("riff-none-{}", std::process::id()));
+  let none = nowhere();
   let mut effects = app.update(Message::ListenLogRead(Box::new(Read { log, dirty: false })));
   let reserve = Reserve::load(&none.join("neighbours.json"), 0);
   effects.extend(app.update(Message::Neighbours(Reply::Loaded(Box::new(reserve)))));
@@ -91,7 +97,10 @@ fn opening(effects: &[Effect]) -> Option<(u64, bool)> {
 fn refresh(app: &mut App) -> (u64, bool) {
   // The row the engine of a test never drew.
   app.ui.home.songs_busy = false;
-  opening(&app.update(Message::Ui(UiMessage::HomeRefresh))).expect("the page is opened")
+  let effects = app.update(Message::Ui(UiMessage::HomeRefresh));
+  // The mixes are drawn again too.
+  let effects = play_out(app, effects, &nowhere());
+  opening(&effects).expect("the page is opened")
 }
 
 fn answer(app: &mut App, serial: u64, result: Result<Visit, PageError>) -> Vec<Effect> {
@@ -512,8 +521,11 @@ fn a_row_read_by_itself_waits_for_the_next_opening_of_the_home() {
     "the row looked at stays"
   );
   assert!(app.data.ytm_sync.home.next_row.is_some());
+  // Turned away while it waits.
+  app.taste_refuse(&song_id(&track(3), "ytmusic"), Refusal::Less);
   app.on_show(Screen::Home);
   assert_eq!(ids(app.song_tracks())[0], video_id(0));
+  assert!(!ids(app.song_tracks()).contains(&video_id(3).as_str()));
   assert!(app.data.ytm_sync.home.next_row.is_none());
 }
 
