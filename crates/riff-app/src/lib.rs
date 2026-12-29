@@ -41,6 +41,7 @@ pub mod migrate;
 pub mod motion;
 pub mod neighbours;
 pub mod offline;
+pub mod past_listens;
 pub mod player;
 pub mod playlist_link;
 pub mod plugins;

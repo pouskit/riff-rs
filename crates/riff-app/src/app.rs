@@ -126,6 +126,11 @@ pub enum Message {
   ListenLogRead(Box<listen_log::Read>),
   /// Listens now in the archive of the log.
   ListenLogRolled(Vec<listen_log::Key>),
+  /// Past listens of a history file are in the archive, or nothing was written.
+  ListenLogImported(
+    listen_log::ImportFrom,
+    Result<Box<listen_log::Imported>, listen_log::ImportFailure>,
+  ),
   WindowOpened {
     position: Option<Point>,
     size: Size,
@@ -417,6 +422,8 @@ pub enum Effect {
   WriteListenLog(Box<listen_log::WriteJob>),
   /// Both files of the log, cleared or restored.
   ReplaceListenLog(Box<listen_log::ReplaceJob>),
+  /// The listens of a history file enter the log, off the UI thread.
+  ImportListens(listen_log::ImportFrom, Box<listen_log::ImportJob>),
   /// Closing write of the log.
   CloseListenLog(Box<listen_log::CloseJob>),
   /// Asks YouTube Music what it lists around this video, for the title of this id.
@@ -1036,6 +1043,7 @@ impl App {
         effects
       }
       Message::ListenLogRead(read) => self.listen_log_read(*read),
+      Message::ListenLogImported(from, done) => self.past_imported(from, done),
       Message::ListenLogRolled(moved) => {
         self.listen_log_rolled(&moved);
         Vec::new()
@@ -5198,6 +5206,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(|moved| Message::ListenLogRolled(moved.unwrap_or_default())),
     Effect::ReplaceListenLog(job) => {
       Task::future(tokio::task::spawn_blocking(move || job.run())).discard()
+    }
+    Effect::ImportListens(from, job) => {
+      Task::future(tokio::task::spawn_blocking(move || job.run())).map(move |done| {
+        let done = done.unwrap_or(Err(listen_log::ImportFailure::Unwritable));
+        Message::ListenLogImported(from, done.map(Box::new))
+      })
     }
     Effect::CloseListenLog(job) => {
       job.run();

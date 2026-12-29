@@ -3,6 +3,7 @@
 use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
+use crate::listen_log::{ImportFailure, ImportFrom, Imported};
 use crate::screens::Screen;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::ui::{Modal, PlayerMessage, ReplyTag};
@@ -980,6 +981,33 @@ impl App {
       }
     }
     count
+  }
+
+  /// A history file went into the archive: the log in memory, the history and the statistics follow.
+  pub(crate) fn past_imported(
+    &mut self,
+    _from: ImportFrom,
+    done: Result<Box<Imported>, ImportFailure>,
+  ) -> Vec<Effect> {
+    let Ok(mut imported) = done else {
+      return Vec::new();
+    };
+    if imported.cancel.is_set() {
+      return Vec::new();
+    }
+    let mut effects = self.listens_imported(&mut imported);
+    if !imported.tracks.is_empty() {
+      self
+        .data
+        .import_history(&imported.tracks, &imported.listened);
+      let platform = self.data.platform.clone();
+      self
+        .stats
+        .import_listens(&imported.tracks, &imported.listened, &platform);
+      effects.push(self.data_changed());
+      effects.push(self.stats_write());
+    }
+    effects
   }
 
   /// `handleSpotifyFileImport` et `handleAppleImportAction` (file mode). No matching
