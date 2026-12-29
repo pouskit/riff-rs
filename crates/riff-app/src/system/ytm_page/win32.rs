@@ -231,17 +231,17 @@ fn register_class(instance: HINSTANCE) -> Result<(), PageError> {
 
 /// Hidden top-level window without owner (an owner on another thread would couple both input queues), sized
 /// for the DPI of the monitor of `near`.
-fn create_window(place: Place, instance: HINSTANCE) -> Result<HWND, PageError> {
+fn create_window(place: Place, title: &str, instance: HINSTANCE) -> Result<HWND, PageError> {
   let work = work_area(match place {
     Place::Visible { near } => near,
     Place::Hidden => None,
   });
-  // SAFETY: the class and title are static, no parent, menu or parameter.
+  // SAFETY: the class is static, the title is copied by the call, no parent, menu or parameter.
   let hwnd = unsafe {
     CreateWindowExW(
       WINDOW_EX_STYLE::default(),
       CLASS_NAME,
-      w!("Sign in to YouTube Music"),
+      &HSTRING::from(title),
       WS_OVERLAPPEDWINDOW,
       work[0],
       work[1],
@@ -321,6 +321,7 @@ impl Drop for Com {
 /// released last.
 pub(super) fn run(
   place: Place,
+  title: &str,
   data_dir: PathBuf,
   shared: &Shared,
   requests: &Receiver<String>,
@@ -329,7 +330,7 @@ pub(super) fn run(
   let mut com = Com::init();
   let instance = instance()?;
   register_class(instance)?;
-  let hwnd = create_window(place, instance)?;
+  let hwnd = create_window(place, title, instance)?;
   let published =
     shared
       .window

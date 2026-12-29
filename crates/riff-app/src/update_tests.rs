@@ -2,6 +2,7 @@
 
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
+use crate::download_ui::DownloadMessage;
 use crate::i18n::I18n;
 use crate::images::{self, ImageKey};
 use crate::library::FAVORITES_SCOPE;
@@ -3984,6 +3985,23 @@ fn wanted_images_cover_the_visible_rows_only() {
     UiMessage::ListScrolled(ListId::Favorites, crate::ui::ROW_HEIGHT * 500.0, 600.0),
   );
   assert!(app.wanted_images().iter().any(|key| key.url == "u500"));
+}
+
+#[test]
+fn the_download_window_asks_for_the_cover_of_its_track() {
+  let mut app = app();
+  let wanted = Track {
+    thumbnail: Some("cover".into()),
+    ..track("other")
+  };
+  app.update(Message::Download(DownloadMessage::Open(Box::new(wanted))));
+  let key = crate::images::ImageKey {
+    url: "cover".into(),
+    size: crate::images::SIZE_CARD,
+  };
+  assert!(app.wanted_images().contains(&key));
+  app.ui.modal = None;
+  assert!(!app.wanted_images().contains(&key));
 }
 
 fn saved_albums(count: usize) -> Vec<crate::user_data::SavedAlbum> {

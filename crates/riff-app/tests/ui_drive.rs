@@ -506,6 +506,24 @@ fn data_folder() {
   d.snap("moved");
   assert_eq!(d.app.ui.manage.storage.data_dir, r"D:\Music\Riff moved");
   assert!(d.app.ui.manage.storage.restart_needed);
+
+  // A Windows path has nowhere to wrap: it breaks anywhere instead of running under the buttons.
+  let long = format!("D:{}", r"\Musique".repeat(24));
+  d.send(Message::Manage(ManageMessage::FolderChanged(
+    kind,
+    Ok(long.clone()),
+  )));
+  d.snap("long-path");
+  let texts = d.visible_texts();
+  let height = |wanted: &str| {
+    let found = texts.iter().find(|(text, _)| text == wanted);
+    found.expect("text of the page").1.height
+  };
+  assert!(
+    height(&long) > 3.0 * height("Music folder"),
+    "{}",
+    height(&long)
+  );
 }
 
 const LONG_ARTIST: &str = "The Extraordinarily Long Named Orchestra of the Northern Lights";

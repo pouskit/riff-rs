@@ -1823,6 +1823,11 @@ impl App {
         images::SIZE_HERO,
       );
     }
+    if let (Some(crate::ui::Modal::Download), Some(track)) =
+      (&self.ui.modal, &self.ui.download.track)
+    {
+      add(track.thumb_url(), images::SIZE_CARD);
+    }
     if let Some(crate::ui::Modal::TrackArt(track)) = &self.ui.modal {
       add(self.cover_of(track), images::SIZE_ROW);
       add(self.banner_preview(track), images::SIZE_ROW);
@@ -3285,7 +3290,8 @@ impl Program {
   fn start_sign_in(&mut self) -> Task<Message> {
     let ended = |result| Message::Manage(ManageMessage::YtmSignInEnded(result));
     self.account = None;
-    match crate::system::ytm_page::sign_in(self.system.hwnd()) {
+    let title = self.app.i18n.t("Sign in to YouTube");
+    match crate::system::ytm_page::sign_in(self.system.hwnd(), title) {
       Ok((cancel, login)) => {
         self.login_cancel = Some(cancel);
         Task::future(async move { ended(login.await.map(|_| ())) })
@@ -4784,7 +4790,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         let name = riff_core::local_media::account_export_name(&payload);
         let Some(file) = dialog
           .set_file_name(name)
-          .add_filter("Riff account", &["rfacc"])
+          .add_filter("Riff", &["rfacc"])
           .save_file()
           .await
         else {
@@ -4807,7 +4813,7 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::PickAccount => pick_dialog().then(|dialog| {
       Task::future(async move {
         let Some(file) = dialog
-          .add_filter("Riff account", &["rfacc", "json"])
+          .add_filter("Riff", &["rfacc", "json"])
           .pick_file()
           .await
         else {
