@@ -476,7 +476,8 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
         app.i18n.t("Scrobble what I listen to"),
         app.settings.lastfm_enabled,
         |value| send(ManageMessage::LastfmToggle(value)),
-      ));
+      ))
+      .push(lastfm_history(app));
   } else {
     body = body
       .push(
@@ -506,6 +507,61 @@ pub fn lastfm_panel(app: &App) -> Element<'_, Message> {
       ));
   }
   with_progress(app, body, &lastfm.progress)
+}
+
+/// The history of the account: read on click, then once a day.
+fn lastfm_history(app: &App) -> Element<'_, Message> {
+  let lastfm = &app.ui.manage.lastfm;
+  let read_ms = app.data.lastfm_read_ms;
+  let mut body = Column::new().spacing(8);
+  match &lastfm.read {
+    Some(read) if !read.silent => {
+      let line = if read.pages == 0 {
+        app.i18n.t("Please wait...")
+      } else {
+        app
+          .i18n
+          .t("Page {page} of {pages}")
+          .replace("{page}", &app.i18n.number(read.page.into()))
+          .replace("{pages}", &app.i18n.number(read.pages.into()))
+      };
+      let cancel = (!read.importing).then(|| {
+        text_button(
+          app.i18n.t("Cancel"),
+          Some(send(ManageMessage::LastfmCancelRead)),
+        )
+      });
+      body = body.push(
+        row![text(line).size(13).width(Fill)]
+          .push(cancel)
+          .align_y(Vertical::Center),
+      );
+    }
+    _ if read_ms == 0 => {
+      body = body
+        .push(tonal(
+          app.i18n.t("Read my listening history"),
+          Some(send(ManageMessage::LastfmReadHistory)),
+        ))
+        .push(
+          text(
+            app
+              .i18n
+              .t("Riff learns your habits from it. It stays on this computer."),
+          )
+          .size(12),
+        );
+    }
+    _ => {
+      let offset = i64::from(app.clock.moment_at(read_ms).offset_minutes);
+      let line = app
+        .i18n
+        .t("Read on {date}. New listens are read once a day.")
+        .replace("{date}", &crate::library::local_day(read_ms, offset));
+      body = body.push(text(line).size(12));
+    }
+  }
+  body.push(progress_line(app, &lastfm.history)).into()
 }
 
 /// YouTube connection: sign-in, sync of the liked songs, sign-out, Google Takeout.

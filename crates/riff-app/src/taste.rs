@@ -828,6 +828,11 @@ impl App {
     taste.touched = true;
   }
 
+  /// Listens joined the log: the engine is built again from it, and what was learned stays.
+  pub(crate) fn taste_extended(&mut self) {
+    self.taste.drop_engine();
+  }
+
   /// The files of the log are about to be replaced: nothing reads them until [`App::taste_release`].
   pub(crate) const fn taste_hold(&mut self) {
     self.taste.held += 1;

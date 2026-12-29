@@ -17,7 +17,7 @@ Behind a proxy, everything goes through it, except a Jam and the images outside 
 | SoundCloud | Search, playback, import | `soundcloud.com`, `www.soundcloud.com`, `m.soundcloud.com`, `api.soundcloud.com`, `api-v2.soundcloud.com`, `on.soundcloud.com`, `soundcloud.app.goo.gl`, `*.soundcloud.cloud`, `*.sndcdn.com` |
 | Spotify | Sign-in (library), public playlist import, title and artist of a pasted album or track link (public embedded page). The files of your Spotify data (library, playlists, listening history) are read on your PC without any request; the IP address and user name they hold are never copied | `api.spotify.com`, `accounts.spotify.com`, `open.spotify.com`, `api-partner.spotify.com` |
 | Yandex Music | Playlist import | `api.music.yandex.net` |
-| Last.fm | Scrobbling (if enabled) | `ws.audioscrobbler.com`, `www.last.fm`, `last.fm` |
+| Last.fm | Scrobbling (if enabled); the listening history of the connected account (`user.getRecentTracks`), read on click then once a day, one request at a time | `ws.audioscrobbler.com`, `www.last.fm`, `last.fm` |
 | lrclib | Lyrics | `lrclib.net` |
 | Genius | Lyrics | `genius.com` |
 | NetEase Cloud Music | Word-by-word lyrics timing only | `music.163.com` |

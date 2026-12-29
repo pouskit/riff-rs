@@ -1094,6 +1094,13 @@ pub struct UserData {
   /// Last release check attempt, successful or not, in ms.
   #[serde(deserialize_with = "de_ms", skip_serializing_if = "is_zero")]
   pub last_release_attempt_ms: i64,
+  /// Up to when the history of the Last.fm account was read, in ms. 0: never. riff-rs-specific key.
+  #[serde(
+    rename = "riff_rs_lastfm_read",
+    deserialize_with = "de_ms",
+    skip_serializing_if = "is_zero"
+  )]
+  pub lastfm_read_ms: i64,
   /// Release group IDs already handled, oldest first.
   #[serde(
     deserialize_with = "de_vec_lenient",
@@ -1220,6 +1227,7 @@ impl Default for UserData {
       favorite_artists: Vec::new(),
       unfollowed_artists: Vec::new(),
       last_release_check_ms: 0,
+      lastfm_read_ms: 0,
       last_release_attempt_ms: 0,
       seen_release_groups: Vec::new(),
       new_releases: Vec::new(),
@@ -1350,6 +1358,7 @@ impl UserData {
       favorite_artists: stored_items(storage, "riff_favorite_artists"),
       unfollowed_artists: stored_items(storage, "riff_unfollowed_artists"),
       last_release_check_ms: 0,
+      lastfm_read_ms: 0,
       last_release_attempt_ms: 0,
       seen_release_groups: Vec::new(),
       new_releases: Vec::new(),

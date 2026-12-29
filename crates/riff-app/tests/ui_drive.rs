@@ -37,7 +37,7 @@ use riff_app::listen_months::{MonthKey, Period};
 use riff_app::listen_stats::Stat;
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
-use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage};
+use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage, ManageReply};
 use riff_app::offline::{Done, Missed, OfflineMessage, Reason, SaveError, SaveJob, Saved};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::rule_lists::RulesMessage;
@@ -5639,6 +5639,81 @@ fn past_listens() {
     both_sizes(&mut d, &format!("{lang}-takeout"));
     d.click_id("listens-computer");
     assert_eq!(d.app.ui.modal, None, "{lang}");
+    d.take_effects();
+  }
+}
+
+/// The history of a Last.fm account: offered, read page by page, cancelled, read to the end, and after a refusal.
+#[test]
+#[ignore]
+fn lastfm_history() {
+  let window = Size::new(1280.0, 720.0);
+  for lang in ["en", "fr"] {
+    let mut app = drive_app();
+    app.i18n = I18n::load(lang, Path::new("absent")).into();
+    app.ui.manage.lastfm.connected = true;
+    app.settings.lastfm_user = "nova".to_string();
+    let mut d = Driver::new(&format!("lastfm_history_{lang}"), app);
+    d.resize(window);
+    d.app.update(Message::ListenLogRead(Box::new(
+      riff_app::listen_log::Read {
+        log: Default::default(),
+        dirty: false,
+      },
+    )));
+    open_settings(&mut d);
+    d.send(Message::Settings(SettingsMessage::Search(
+      "Last.fm".to_string(),
+    )));
+    d.advance(SETTLE);
+    let shot = |d: &mut Driver, name: &str| {
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(name, Rectangle::new(Point::ORIGIN, window));
+    };
+    let answer = |d: &mut Driver, value: serde_json::Value| {
+      let token = d.app.ui.manage.lastfm.read_token;
+      d.send(Message::Ui(UiMessage::Reply(
+        ReplyTag::Manage(ManageReply::LastfmHistory(token)),
+        Ok(value),
+      )));
+    };
+    let page = |number: u32| {
+      serde_json::json!({ "success": true, "page": number, "pages": 41,
+        "listens": [{ "artist": "Nova", "title": "Aube", "at": 1_790_000_000 }] })
+    };
+    let t = |d: &Driver, key: &str| d.app.i18n.t(key);
+    let shows = |d: &mut Driver, wanted: &str| d.visible_texts().iter().any(|(t, _)| t == wanted);
+
+    shot(&mut d, "offered");
+    let read = t(&d, "Read my listening history");
+    d.click_text(&read);
+    assert!(d.app.ui.manage.lastfm.read.is_some(), "{lang}");
+    shot(&mut d, "asked");
+    answer(&mut d, page(1));
+    shot(&mut d, "page-2-of-41");
+    let cancel = t(&d, "Cancel");
+    d.click_text(&cancel);
+    assert!(d.app.ui.manage.lastfm.read.is_none(), "{lang}");
+    shot(&mut d, "cancelled");
+    assert!(shows(&mut d, &read), "{lang}");
+
+    d.click_text(&read);
+    answer(
+      &mut d,
+      serde_json::json!({ "success": false, "code": 17, "listens": [] }),
+    );
+    shot(&mut d, "hidden");
+
+    d.click_text(&read);
+    d.take_effects();
+    answer(
+      &mut d,
+      serde_json::json!({ "success": true, "page": 1, "pages": 1, "listens": [] }),
+    );
+    assert!(d.app.data.lastfm_read_ms > 0, "{lang}");
+    shot(&mut d, "read");
+    assert!(!shows(&mut d, &read), "{lang}");
     d.take_effects();
   }
 }
