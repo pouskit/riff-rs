@@ -137,6 +137,7 @@ impl Engine {
     self.state.grow(&self.table);
     self.state.push(&self.table, listen);
     self.state.settle(&self.table, self.config, None);
+    self.worlds.renew(&self.table, &self.state);
   }
 
   /// A song described after the fact.
@@ -318,6 +319,7 @@ impl Engine {
       worlds: &self.worlds,
       current: asked.current,
       places,
+      at: &asked.at,
     };
     list::fill(pool, &caps, twice, &mut rng)
       .into_iter()
@@ -350,6 +352,7 @@ impl Engine {
       worlds: &self.worlds,
       current,
       places,
+      at: &at,
     };
     fresh::picks(&self.table, &caps, &at, now)
   }

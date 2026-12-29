@@ -358,6 +358,35 @@ impl Decoder {
   }
 }
 
+/// Silence decoded at most by [`warm`] while looking for the first sound.
+const WARM_SILENCE_SECS: usize = 5;
+
+/// Does what a voice does with `source` up to its first sound: opens it, seeks `start`, decodes the first audible
+/// block. Everything is dropped, only what a fetcher kept remains. Blocks on the source: never on the audio thread
+/// nor the interface one.
+///
+/// # Errors
+/// Those of [`Decoder::open`], [`Decoder::seek`] and [`Decoder::next_block`].
+pub fn warm(source: &Source, start: Duration) -> Result<(), AudioError> {
+  let mut decoder = Decoder::open(source)?;
+  if !start.is_zero() {
+    decoder.seek(start)?;
+  }
+  let limit = decoder.sample_rate() as usize * 2 * WARM_SILENCE_SECS;
+  let (mut block, mut decoded) = (Vec::new(), 0);
+  while decoded < limit && decoder.next_block(&mut block)?.is_some() {
+    if block
+      .iter()
+      .any(|sample| sample.abs() >= crate::trim::SILENCE)
+    {
+      break;
+    }
+    decoded += block.len();
+    block.clear();
+  }
+  Ok(())
+}
+
 fn time_to_duration(time: Time) -> Duration {
   Duration::from_secs_f64(time.as_secs_f64().max(0.0))
 }
@@ -694,6 +723,28 @@ mod tests {
     let starts = fetcher.starts();
     eprintln!("mp4 two tracks: {} requests {starts:?}", starts.len());
     assert!(starts.len() <= 3, "{} requests: {starts:?}", starts.len());
+  }
+
+  #[test]
+  fn warming_opens_seeks_and_stops_at_the_first_audible_block() {
+    let mut bytes = data_bytes("hls/init.mp4");
+    for i in 0..4 {
+      bytes.extend(data_bytes(&format!("hls/seg{i}.m4s")));
+    }
+    let fetcher = LoggingFetcher::new(bytes.clone());
+    let middle = Duration::from_millis(1500);
+    warm(&Source::Http(fetcher.clone()), middle).expect("warm");
+    let warmed = fetcher.starts();
+    let listened = LoggingFetcher::new(bytes);
+    let mut decoder = Decoder::open(&Source::Http(listened.clone())).expect("open");
+    decoder.seek(middle).expect("seek");
+    decoder.next_block(&mut Vec::new()).expect("block");
+    assert_eq!(warmed, listened.starts(), "the requests of a voice");
+    // Silence from end to end, then not an audio file at all.
+    let mut silent = ramp_wav(8_000, 1, 80_000);
+    silent[44..].fill(0);
+    warm(&Source::from(silent), Duration::ZERO).expect("silence ends");
+    assert!(warm(&Source::from(vec![0u8; 64]), Duration::ZERO).is_err());
   }
 
   fn hls_reference() -> Vec<f32> {
