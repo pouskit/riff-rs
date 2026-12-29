@@ -21,6 +21,7 @@ use crate::i18n::{self, I18n};
 use crate::images::{self, ImageCache, ImageKey};
 use crate::import_flow::{self, ImportChoice, ImportMessage, ImportState};
 use crate::jam::JamMessage;
+use crate::listen_log::{self, Journal};
 use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, Listen, ListenStats};
 use crate::loudness::{self, Loudness};
@@ -43,6 +44,7 @@ use crate::settings::{self, LegacyStorage, NativeSettings, ThemeMode};
 use crate::share_card::output::{self, ClipboardError};
 use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
+use crate::system::idle::Gestures;
 use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, bridge, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
@@ -120,6 +122,10 @@ impl From<UiMessage> for Message {
 /// Application messages.
 #[derive(Debug, Clone)]
 pub enum Message {
+  /// The first read of the listening log ended.
+  ListenLogRead(Box<listen_log::Read>),
+  /// Listens now in the archive of the log.
+  ListenLogRolled(Vec<listen_log::Key>),
   WindowOpened {
     position: Option<Point>,
     size: Size,
@@ -406,6 +412,13 @@ pub enum Effect {
   WriteListenMonths(Box<ListenMonths>, PathBuf, u64),
   /// Closing write of `listen-months.json`.
   CloseListenMonths(Box<ListenMonths>),
+  /// First read of the listening log.
+  ReadListenLog(Box<listen_log::ReadJob>),
+  WriteListenLog(Box<listen_log::WriteJob>),
+  /// Both files of the log, cleared or restored.
+  ReplaceListenLog(Box<listen_log::ReplaceJob>),
+  /// Closing write of the log.
+  CloseListenLog(Box<listen_log::CloseJob>),
   /// Asks YouTube Music what it lists around this video, for the title of this id.
   AskNeighbours(SongId, String),
   /// Fetches the covers of a page that are not on the disk.
@@ -583,6 +596,25 @@ pub struct Playback {
   pub resume_on_device: bool,
 }
 
+/// The commands only a person gives: buttons, keys, headset and media keys.
+const fn by_hand(message: &PlayerMessage) -> bool {
+  matches!(
+    message,
+    PlayerMessage::TogglePlay
+      | PlayerMessage::Next
+      | PlayerMessage::Prev
+      | PlayerMessage::ToggleShuffle
+      | PlayerMessage::ToggleRepeat
+      | PlayerMessage::SeekPreview(_)
+      | PlayerMessage::SeekRelease
+      | PlayerMessage::SeekBy(_)
+      | PlayerMessage::Volume(_)
+      | PlayerMessage::VolumeBy(_)
+      | PlayerMessage::ToggleMute
+      | PlayerMessage::PlayMyWave
+  )
+}
+
 /// Application state, testable without a window.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -621,10 +653,18 @@ pub struct App {
   /// Listens by month, saved in `listen-months.json`.
   pub months: ListenMonths,
   pub(crate) months_touched: bool,
+  /// Every listen with its hour, saved in `listen-log.json`.
+  pub journal: Journal,
   /// What YouTube Music lists around the songs listened to, saved in `neighbours.json`.
   pub(crate) reserve: Reserve,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
+  /// When a person last did something.
+  pub(crate) gestures: Gestures,
+  /// The message being applied comes from a terminal command: no gesture.
+  pub(crate) scripted: bool,
+  /// Loudness keys whose measure was asked for before their playback turned private.
+  pub(crate) unmeasured: HashSet<String>,
   /// What the listening log was told.
   #[cfg(test)]
   pub(crate) told: Vec<crate::update::Told>,
@@ -769,6 +809,14 @@ impl App {
       rules_print: None,
       months: ListenMonths::default(),
       months_touched: false,
+      journal: Journal::default(),
+      // A test never asks the system.
+      #[cfg(not(test))]
+      gestures: Gestures::system(),
+      #[cfg(test)]
+      gestures: Gestures::new(Arc::new(crate::system::idle::tests::Fake::default())),
+      scripted: false,
+      unmeasured: HashSet::new(),
       reserve: Reserve::default(),
       listen: None,
       #[cfg(test)]
@@ -976,6 +1024,8 @@ impl App {
         if self.months_touched || !self.months.is_empty() {
           effects.push(Effect::CloseListenMonths(Box::new(self.months.clone())));
         }
+        effects.extend(self.close_listen_log());
+        effects.extend(self.forget_open_listen());
         if let Some(reserve) = self.reserve.close_copy() {
           effects.push(Effect::CloseReserve(Box::new(reserve)));
         }
@@ -984,6 +1034,11 @@ impl App {
           Some(Box::new(self.data.clone())),
         ));
         effects
+      }
+      Message::ListenLogRead(read) => self.listen_log_read(*read),
+      Message::ListenLogRolled(moved) => {
+        self.listen_log_rolled(&moved);
+        Vec::new()
       }
       Message::Jam(message) => self.update_jam(message),
       Message::Settings(message) => self.update_settings(message),
@@ -1184,7 +1239,12 @@ impl App {
       Message::Dev(message) => dev::update(self, message),
       Message::Ui(message) => self.update_ui(message),
       Message::Offline(message) => self.offline_message(message),
-      Message::Player(message) => self.update_player(message),
+      Message::Player(message) => {
+        if !self.scripted && by_hand(&message) {
+          self.gestures.command(self.clock.ms());
+        }
+        self.update_player(message)
+      }
       Message::ImageLoaded(key, result) => {
         match result {
           Ok(decoded) => {
@@ -2796,6 +2856,10 @@ impl Program {
     // Playback resume: never during a measurement, which does not write the state either.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       crate::resume::install();
+      // Before anything writes the position.
+      app.journal.recover(crate::resume::open_listen(
+        &riff_core::paths::resolve_data_dir(),
+      ));
       if !app.import_waiting()
         && let Some(saved) =
           crate::resume::load(&riff_core::paths::resolve_data_dir(), &app.data.platform)
@@ -3103,12 +3167,16 @@ impl Program {
         }
         Task::batch(tasks)
       }
-      SystemEvent::Control(control) => Task::batch(
-        bridge::control_messages(control, &self.app)
+      SystemEvent::Control(control) => {
+        // A script or an alarm: it says nothing of who is there.
+        self.app.scripted = true;
+        let tasks: Vec<_> = bridge::control_messages(control, &self.app)
           .into_iter()
           .map(|message| self.update(message))
-          .collect::<Vec<_>>(),
-      ),
+          .collect();
+        self.app.scripted = false;
+        Task::batch(tasks)
+      }
       SystemEvent::ToggleAlwaysOnTop => self.update(Message::ToggleMainAlwaysOnTop),
       SystemEvent::ToggleAutostart => {
         self.system.toggle_autostart();
@@ -5108,6 +5176,23 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       if let Err(err) = store.write_final(&months.to_json()) {
         tracing::warn!(error = %err, "writing listen-months.json");
       }
+      Task::none()
+    }
+    Effect::ReadListenLog(job) => Task::future(tokio::task::spawn_blocking(move || job.run()))
+      .then(|read| match read {
+        Ok(read) => Task::done(Message::ListenLogRead(Box::new(read))),
+        Err(err) => {
+          tracing::warn!(error = %err, "reading the listening log");
+          Task::none()
+        }
+      }),
+    Effect::WriteListenLog(job) => Task::future(tokio::task::spawn_blocking(move || job.run()))
+      .map(|moved| Message::ListenLogRolled(moved.unwrap_or_default())),
+    Effect::ReplaceListenLog(job) => {
+      Task::future(tokio::task::spawn_blocking(move || job.run())).discard()
+    }
+    Effect::CloseListenLog(job) => {
+      job.run();
       Task::none()
     }
     Effect::GenerateMixes { day, job } => {

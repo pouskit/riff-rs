@@ -406,7 +406,9 @@ impl App {
     self.ui.search.close_panel();
     self.ui.search.link_run += 1;
     if let LibraryHit::Track(track) = hit {
-      self.data.record_search_track(&track, self.clock.ms());
+      if !self.settings.private_listening {
+        self.data.record_search_track(&track, self.clock.ms());
+      }
       if self.jam.is_some() {
         return self.jam_play_now(vec![*track]);
       }

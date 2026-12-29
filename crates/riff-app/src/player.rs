@@ -2,6 +2,7 @@
 
 use crate::track_sort;
 use crate::user_data::Track;
+use riff_taste::Origin;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -60,6 +61,38 @@ pub struct PositionTriggers {
   pub prepare_next: bool,
 }
 
+/// Why a song plays: where its place of the queue came from, and whether this very song was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Asked {
+  pub origin: Origin,
+  pub picked: bool,
+}
+
+impl Asked {
+  /// Came from `origin`, without anyone asking for this song.
+  #[must_use]
+  pub const fn of(origin: Origin) -> Self {
+    Self {
+      origin,
+      picked: false,
+    }
+  }
+
+  #[must_use]
+  pub const fn picked(origin: Origin) -> Self {
+    Self {
+      origin,
+      picked: true,
+    }
+  }
+}
+
+impl Default for Asked {
+  fn default() -> Self {
+    Self::of(Origin::List)
+  }
+}
+
 /// What goes with each place of the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Place {
@@ -67,6 +100,7 @@ struct Place {
   rank: u32,
   /// Added by hand.
   manual: bool,
+  asked: Asked,
 }
 
 /// What [`PlayerState::clear_queue`] took, for [`PlayerState::restore_queue`].
@@ -98,6 +132,7 @@ pub struct Kept {
   index: Option<usize>,
   queue_history: Vec<usize>,
   pub play_history: Vec<Track>,
+  private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +148,12 @@ pub struct PlayerState {
   reordered: Option<Vec<usize>>,
   pub play_history: Vec<Track>,
   pub current: Option<Track>,
+  /// What `current` was asked for.
+  pub asked: Asked,
+  /// What the next pages of the radio are.
+  pub radio_origin: Origin,
+  /// The current playback stays private to its end, whatever the setting says now.
+  pub private: bool,
   /// Read only outside this type: see [`PlayerState::set_shuffle`].
   pub shuffle: bool,
   pub repeat: bool,
@@ -165,6 +206,9 @@ impl PlayerState {
       reordered: None,
       play_history: Vec::new(),
       current: None,
+      asked: Asked::default(),
+      radio_origin: Origin::Radio,
+      private: false,
       shuffle: false,
       repeat: false,
       radio: false,
@@ -233,6 +277,7 @@ impl PlayerState {
       let place = Place {
         rank,
         manual: false,
+        asked: Asked::default(),
       };
       rank = rank.saturating_add(1);
       place
@@ -400,6 +445,7 @@ impl PlayerState {
       (0..added).map(|offset| Place {
         rank: first.saturating_add(offset),
         manual,
+        asked: Asked::default(),
       }),
     );
     self.queue.splice(at..at, tracks);
@@ -432,10 +478,63 @@ impl PlayerState {
     self.insert(self.queue.len(), tracks, false);
   }
 
+  /// [`PlayerState::append`] of tracks that come from `origin`.
+  pub fn append_from(&mut self, tracks: Vec<Track>, origin: Origin) {
+    let start = self.queue.len();
+    self.append(tracks);
+    for place in self.places.iter_mut().skip(start) {
+      place.asked = Asked::of(origin);
+    }
+  }
+
+  /// The whole queue and the current track come from `origin`: said right after the queue is replaced.
+  pub fn came_from(&mut self, origin: Origin) {
+    self.repair();
+    self.asked = Asked::of(origin);
+    for place in &mut self.places {
+      place.asked = self.asked;
+    }
+  }
+
+  /// The current track was asked for this way, and so was its place.
+  pub fn start_asked(&mut self, asked: Asked) {
+    self.repair();
+    self.asked = asked;
+    if let Some(place) = self.index.and_then(|index| self.places.get_mut(index)) {
+      place.asked = Asked::of(asked.origin);
+    }
+  }
+
+  /// The song at place `at` was asked for: it is picked when it plays.
+  pub fn pick_place(&mut self, at: usize) {
+    self.repair();
+    if let Some(place) = self.places.get_mut(at) {
+      place.asked.picked = true;
+    }
+  }
+
+  /// What each of the places `start..end` was asked for.
+  pub fn asked_places(&self, start: usize, end: usize) -> impl Iterator<Item = Asked> {
+    self
+      .places
+      .iter()
+      .take(end)
+      .skip(start)
+      .map(|place| place.asked)
+  }
+
+  /// What was saved of the places of the restored queue.
+  pub fn restore_asked(&mut self, asked: impl IntoIterator<Item = Asked>) {
+    self.repair();
+    for (place, asked) in self.places.iter_mut().zip(asked) {
+      place.asked = asked;
+    }
+  }
+
   /// A page of radio or autoplay, added at the end: in shuffle, mixed within itself.
   pub fn append_page(&mut self, tracks: Vec<Track>) {
     let start = self.queue.len();
-    self.append(tracks);
+    self.append_from(tracks, self.radio_origin);
     if self.shuffle {
       self.mix_from(start);
     }
@@ -475,6 +574,8 @@ impl PlayerState {
       self.push_play_history(current);
     }
     self.current = Some(track);
+    self.asked = Asked::default();
+    self.private = false;
     self.loading = true;
     self.token += 1;
     self.track_gen += 1;
@@ -537,6 +638,7 @@ impl PlayerState {
       });
     self.index = Some(index);
     self.record_played(index);
+    self.asked = Asked::picked(Origin::List);
   }
 
   /// Track `index` of the queue, chosen by the user or by `next`.
@@ -545,7 +647,20 @@ impl PlayerState {
     self.start(track.clone(), false);
     self.index = Some(index);
     self.record_played(index);
+    self.repair();
+    if let Some(place) = self.places.get(index) {
+      self.asked = place.asked;
+    }
     Some(track)
+  }
+
+  /// "Previous" plays a place again: nobody asks for that song.
+  fn asked_back(&mut self, index: usize) {
+    self.repair();
+    self.asked = self
+      .places
+      .get(index)
+      .map_or_else(Asked::default, |place| Asked::of(place.asked.origin));
   }
 
   /// "Previous" must not come back to the current track.
@@ -627,6 +742,7 @@ impl PlayerState {
     self.queue_history.clear();
     for place in &mut self.places {
       place.manual = false;
+      place.asked.picked = false;
     }
     if !self.shuffle {
       return;
@@ -686,6 +802,7 @@ impl PlayerState {
       index: self.index,
       queue_history: self.queue_history.clone(),
       play_history: self.play_history.clone(),
+      private: self.private,
     }
   }
 
@@ -707,6 +824,7 @@ impl PlayerState {
     self.queue_history.retain(|&index| index < self.queue.len());
     self.play_history = kept.play_history;
     self.current = kept.current;
+    self.private = kept.private;
     self.loading = false;
     self.token += 1;
     self.track_gen += 1;
@@ -787,9 +905,11 @@ impl PlayerState {
     let Some(track) = self.current.clone() else {
       return false;
     };
-    let track_gen = self.track_gen;
+    let (track_gen, asked, private) = (self.track_gen, self.asked, self.private);
     self.start(track, true);
     self.track_gen = track_gen;
+    self.asked = asked;
+    self.private = private;
     true
   }
 
@@ -811,6 +931,7 @@ impl PlayerState {
       return NextStep::Nothing;
     }
     let start = self.queue.len();
+    self.radio_origin = Origin::Autoplay;
     self.append_page(found);
     self.radio = true;
     self.radio_gen = self.radio_gen.wrapping_add(1);
@@ -838,6 +959,7 @@ impl PlayerState {
         .position(|at| at.id == previous.id || at.is_same(&previous, platform))
       {
         self.index = Some(index);
+        self.asked_back(index);
       }
       return PrevStep::Play(Box::new(previous));
     }
@@ -858,6 +980,7 @@ impl PlayerState {
       let track = self.queue[index].clone();
       self.start(track.clone(), false);
       self.index = Some(index);
+      self.asked_back(index);
       return PrevStep::Play(Box::new(track));
     }
     let len = self.queue.len();
@@ -875,6 +998,7 @@ impl PlayerState {
     let track = self.queue[previous].clone();
     self.start(track.clone(), false);
     self.index = Some(previous);
+    self.asked_back(previous);
     self.queue_history = vec![previous];
     PrevStep::Play(Box::new(track))
   }
@@ -1093,8 +1217,18 @@ impl PlayerState {
   pub fn restore_queue(&mut self, mut saved: SavedQueue) -> bool {
     if !self.queue.is_empty() {
       let heard = saved.index.map_or(0, |index| index.saturating_add(1));
-      let left = saved.queue.split_off(heard.min(saved.queue.len()));
+      let heard = heard.min(saved.queue.len());
+      let left = saved.queue.split_off(heard);
+      let start = self.queue.len();
       self.append(left);
+      for (place, saved) in self
+        .places
+        .iter_mut()
+        .skip(start)
+        .zip(saved.places.iter().skip(heard))
+      {
+        place.asked = saved.asked;
+      }
       return false;
     }
     self.queue = saved.queue;

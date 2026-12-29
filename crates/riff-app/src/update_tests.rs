@@ -10,11 +10,14 @@ use crate::library::FAVORITES_SCOPE;
 use crate::lyrics::tvk::TvkMessage;
 use crate::lyrics::update::LyricsMessage;
 use crate::manage::ManageReply;
+use crate::player::Asked;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
 use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::{Playable, ResolveError};
+use crate::system::idle::Gestures;
+use crate::system::idle::tests::Fake;
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
@@ -27,9 +30,11 @@ use crate::window::PersistedWindowState;
 use iced::Point;
 use iced::keyboard::Modifiers;
 use riff_audio::{AudioError, Event as AudioEvent, Source};
-use riff_taste::{End, Moment};
+use riff_taste::{End, Moment, Origin};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 fn track(id: &str) -> Track {
@@ -4497,10 +4502,10 @@ fn the_end_of_a_trim_loops_back_to_its_start_in_repeat_mode() {
     effects,
     vec![
       Effect::AudioSeek(Duration::from_secs(5)),
-      Effect::SaveResumePosition(ResumePosition::new(
-        "ytmusic:a".into(),
-        Duration::from_secs(5)
-      )),
+      Effect::SaveResumePosition(ResumePosition {
+        open: app.open_listen(),
+        ..ResumePosition::new("ytmusic:a".into(), Duration::from_secs(5))
+      }),
     ]
   );
   assert_eq!(current_id(&app), "a");
@@ -8231,4 +8236,378 @@ fn a_refused_connection_ends_a_cut_track_on_an_error() {
   player(&mut app, message);
   assert_eq!(current_id(&app), "a");
   assert_eq!(closed(&app), one("a", 90, End::Error));
+}
+
+fn asked(app: &App) -> (Origin, bool) {
+  (app.player.asked.origin, app.player.asked.picked)
+}
+
+/// The end of the current track, then what the next one was asked for.
+fn after_next(app: &mut App) -> (Origin, bool) {
+  player(app, PlayerMessage::Next);
+  asked(app)
+}
+
+fn radio_page(app: &mut App, ids: &[&str]) {
+  let generation = app.player.radio_gen;
+  let tracks: Vec<Value> = ids
+    .iter()
+    .map(|id| json!({ "id": id, "title": format!("Song {id}"), "artist": "One", "duration": 200 }))
+    .collect();
+  app.radio_reply(Ok(json!({ "tracks": tracks })), generation);
+}
+
+#[test]
+fn a_clicked_title_is_picked_and_the_rest_of_its_list_is_not() {
+  let mut app = app();
+  play_first(&mut app);
+  assert_eq!(asked(&app), (Origin::List, true));
+  assert_eq!(after_next(&mut app), (Origin::List, false));
+}
+
+#[test]
+fn play_and_shuffle_choose_the_list_and_not_its_first_song() {
+  for (shuffle, origin) in [(false, Origin::List), (true, Origin::Shuffle)] {
+    let mut app = app();
+    app.play_all(tracks(&["a", "b", "c"]), "favorites".into(), shuffle);
+    assert_eq!(asked(&app), (origin, false));
+    assert_eq!(after_next(&mut app), (origin, false));
+  }
+}
+
+#[test]
+fn one_song_queued_by_hand_is_picked_when_it_plays_and_several_are_not() {
+  for next in [true, false] {
+    let mut app = app();
+    play_first(&mut app);
+    app.queue_by_hand(tracks(&["x"]), next);
+    player(&mut app, PlayerMessage::Next);
+    if !next {
+      assert_eq!(current_id(&app), "x");
+    }
+    assert_eq!(asked(&app), (Origin::List, true), "next: {next}");
+
+    let mut app = self::app();
+    play_first(&mut app);
+    app.queue_by_hand(tracks(&["x", "y"]), next);
+    assert_eq!(after_next(&mut app), (Origin::List, false), "next: {next}");
+  }
+  let mut app = app();
+  app.queue_by_hand(tracks(&["x"]), false);
+  assert_eq!(asked(&app), (Origin::List, true), "nothing was playing");
+}
+
+#[test]
+fn a_song_asked_alone_is_chosen_and_its_radio_is_radio() {
+  let mut app = app();
+  app.start_track_radio(track("a"));
+  assert_eq!(asked(&app), (Origin::Chosen, true));
+  radio_page(&mut app, &["n", "m"]);
+  assert_eq!(after_next(&mut app), (Origin::Radio, false));
+
+  let mut app = self::app();
+  app.play_alone(track("a"));
+  assert_eq!(asked(&app), (Origin::Chosen, true));
+}
+
+#[test]
+fn the_radio_of_an_artist_is_radio_from_its_first_song() {
+  let mut app = app();
+  let mut seed = track("a");
+  seed
+    .extra
+    .insert(crate::update::RADIO_ID.into(), "RDAO".into());
+  app.start_track_radio(seed);
+  assert_eq!(asked(&app), (Origin::Radio, false));
+}
+
+#[test]
+fn a_song_of_the_for_you_row_is_for_you_and_what_follows_is_its_radio() {
+  let mut app = app();
+  set_row(&mut app, &["r", "s"]);
+  ui(&mut app, UiMessage::RowActivated(ListId::SongMixes, 0));
+  assert_eq!(asked(&app), (Origin::ForYou, true));
+  radio_page(&mut app, &["n"]);
+  assert_eq!(after_next(&mut app), (Origin::Radio, false));
+}
+
+#[test]
+fn play_without_a_song_and_the_for_you_radio_are_for_you_and_picked_by_nobody() {
+  for message in [PlayerMessage::TogglePlay, PlayerMessage::PlayMyWave] {
+    let mut app = app();
+    set_row(&mut app, &["r", "s"]);
+    player(&mut app, message);
+    assert_eq!(asked(&app), (Origin::ForYou, false));
+    assert_eq!(after_next(&mut app), (Origin::ForYou, false));
+    radio_page(&mut app, &["n"]);
+    assert_eq!(
+      after_next(&mut app),
+      (Origin::ForYou, false),
+      "a later page"
+    );
+  }
+}
+
+#[test]
+fn what_autoplay_adds_and_what_follows_it_is_autoplay() {
+  let mut app = app();
+  app.data.autoplay = true;
+  ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 2));
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  player(
+    &mut app,
+    PlayerMessage::AutoplayReady(tracks(&["x"]).into()),
+  );
+  assert_eq!(current_id(&app), "x");
+  assert_eq!(asked(&app), (Origin::Autoplay, false));
+  radio_page(&mut app, &["n"]);
+  assert_eq!(after_next(&mut app), (Origin::Autoplay, false));
+}
+
+#[test]
+fn a_daily_mix_is_mix_whether_played_or_clicked_in_its_page() {
+  let mut app = app();
+  app.data.daily_mixes = Some(DailyMixes {
+    mixes: vec![DailyMix {
+      tracks: tracks(&["m", "n"]),
+      ..DailyMix::default()
+    }],
+    ..DailyMixes::default()
+  });
+  ui(&mut app, UiMessage::PlayMix(0));
+  assert_eq!(asked(&app), (Origin::Mix, false));
+  ui(&mut app, UiMessage::OpenMix(0));
+  ui(&mut app, UiMessage::RowActivated(ListId::Album, 1));
+  assert_eq!(asked(&app), (Origin::Mix, true));
+  assert_eq!(after_next(&mut app), (Origin::Mix, false));
+}
+
+#[test]
+fn a_click_in_the_queue_keeps_the_origin_of_the_place_and_previous_picks_nothing() {
+  let mut app = app();
+  app.play_all(tracks(&["a", "b", "c"]), "favorites".into(), false);
+  app.data.shuffle = false;
+  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 2));
+  assert_eq!(asked(&app), (Origin::List, true));
+  player(&mut app, PlayerMessage::Prev);
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(asked(&app), (Origin::List, false));
+
+  let mut app = self::app();
+  set_row(&mut app, &["r", "s"]);
+  player(&mut app, PlayerMessage::PlayMyWave);
+  player(&mut app, PlayerMessage::Next);
+  player(&mut app, PlayerMessage::Prev);
+  assert_eq!(asked(&app), (Origin::ForYou, false));
+}
+
+#[test]
+fn a_track_on_repeat_keeps_what_it_was_asked_for() {
+  let mut app = app();
+  play_first(&mut app);
+  player(&mut app, PlayerMessage::ToggleRepeat);
+  loaded(&mut app);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  assert_eq!(asked(&app), (Origin::List, true));
+}
+
+#[test]
+fn a_shuffle_moves_each_origin_with_its_place() {
+  let mut app = app();
+  play_first(&mut app);
+  app.queue_by_hand(tracks(&["x"]), true);
+  player(&mut app, PlayerMessage::ToggleShuffle);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(current_id(&app), "x");
+  assert_eq!(asked(&app), (Origin::List, true));
+  assert_eq!(after_next(&mut app), (Origin::List, false));
+}
+
+#[test]
+fn a_cleared_queue_given_back_after_another_song_keeps_its_origins() {
+  let mut app = app();
+  set_row(&mut app, &["r", "s", "t"]);
+  player(&mut app, PlayerMessage::PlayMyWave);
+  let saved = app.player.clear_queue();
+  app.play_alone(track("z"));
+  assert!(!app.player.restore_queue(saved));
+  assert_eq!(after_next(&mut app), (Origin::ForYou, false));
+}
+
+/// An app whose sources of gestures are set by the test.
+fn watched() -> (App, Arc<Fake>) {
+  let fake = Arc::new(Fake::default());
+  let mut app = app();
+  app.gestures = Gestures::new(fake.clone());
+  (app, fake)
+}
+
+fn last_heard(app: &App) -> &crate::listen_stats::Heard {
+  let Some(Told::Closed(heard, _)) = app.told.last() else {
+    panic!("{:?}", app.told);
+  };
+  heard
+}
+
+#[test]
+fn a_closed_listen_knows_what_it_was_asked_for_and_who_was_there() {
+  let (mut app, fake) = watched();
+  play_first(&mut app);
+  fake.input(Some(120));
+  hear(&mut app, 0, 0..=5);
+  fake.input(Some(7));
+  hear(&mut app, 6, 6..=25);
+  // Read while it played, not at the end.
+  fake.input(Some(0));
+  at(&mut app, 500);
+  player(&mut app, PlayerMessage::Next);
+  let heard = last_heard(&app);
+  assert_eq!(heard.asked, Asked::picked(Origin::List));
+  assert_eq!(heard.idle_start, Some(120));
+  assert_eq!(heard.idle_end, Some(7));
+  assert!(!heard.muted && !heard.kept);
+}
+
+#[test]
+fn the_gestures_are_read_at_the_first_sound_then_every_ten_seconds_at_most() {
+  let (mut app, fake) = watched();
+  play_first(&mut app);
+  loaded(&mut app);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 0, "nothing sounds yet");
+  hear(&mut app, 0, 0..=1);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 1);
+  hear(&mut app, 2, 2..=31);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 4);
+  // Paused: no position, no reading.
+  player(&mut app, PlayerMessage::TogglePlay);
+  at(&mut app, 4_000);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn a_listen_with_the_sound_off_says_so() {
+  let ways: [fn(&mut App); 2] = [
+    |app| drop(player(app, PlayerMessage::ToggleMute)),
+    |app| drop(player(app, PlayerMessage::Volume(0.0))),
+  ];
+  for off in ways {
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    off(&mut app);
+    hear(&mut app, 0, 0..=10);
+    player(&mut app, PlayerMessage::Next);
+    assert!(last_heard(&app).muted);
+  }
+}
+
+#[test]
+fn sharing_or_adding_to_a_playlist_the_song_that_plays_keeps_it() {
+  let share: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::Share),
+    );
+  };
+  let picture: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::ShareImage),
+    );
+  };
+  let add: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    app.data.playlists.push(Playlist {
+      id: Some("p".to_string()),
+      ..Playlist::default()
+    });
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::AddToPlaylist),
+    );
+    ui(app, UiMessage::ModalChoose("p".to_string()));
+  };
+  for (name, keep) in [("link", share), ("picture", picture), ("playlist", add)] {
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    hear(&mut app, 0, 0..=10);
+    app.playback.is_playing = true;
+    keep(&mut app);
+    player(&mut app, PlayerMessage::Next);
+    assert!(last_heard(&app).kept, "{name}");
+
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    hear(&mut app, 0, 0..=10);
+    player(&mut app, PlayerMessage::TogglePlay);
+    keep(&mut app);
+    player(&mut app, PlayerMessage::Next);
+    assert!(!last_heard(&app).kept, "{name}, paused");
+  }
+  let (mut app, _fake) = watched();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=10);
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("b")), TrackCommand::Share),
+  );
+  player(&mut app, PlayerMessage::Next);
+  assert!(!last_heard(&app).kept, "another song");
+}
+
+#[test]
+fn only_a_command_given_by_a_person_is_a_gesture() {
+  let by_hand = [
+    PlayerMessage::TogglePlay,
+    PlayerMessage::Next,
+    PlayerMessage::Prev,
+    PlayerMessage::ToggleShuffle,
+    PlayerMessage::ToggleRepeat,
+    PlayerMessage::SeekPreview(1.0),
+    PlayerMessage::SeekRelease,
+    PlayerMessage::SeekBy(1.0),
+    PlayerMessage::Volume(0.5),
+    PlayerMessage::VolumeBy(1.0),
+    PlayerMessage::ToggleMute,
+    PlayerMessage::PlayMyWave,
+  ];
+  for message in by_hand {
+    let (mut app, _fake) = watched();
+    at(&mut app, 0);
+    let name = format!("{message:?}");
+    player(&mut app, message.clone());
+    assert_eq!(app.gestures.since(app.clock.ms()), Some(0), "{name}");
+
+    let (mut app, _fake) = watched();
+    at(&mut app, 0);
+    app.scripted = true;
+    player(&mut app, message);
+    assert_eq!(
+      app.gestures.since(app.clock.ms()),
+      None,
+      "{name} of a script"
+    );
+  }
+  let (mut app, _fake) = watched();
+  at(&mut app, 0);
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=200);
+  audio(&mut app, AudioEvent::Ended);
+  player(&mut app, PlayerMessage::Woke);
+  player(&mut app, PlayerMessage::Resume);
+  app.go_next(false, None);
+  app.toggle_play();
+  assert_eq!(app.gestures.since(app.clock.ms()), None);
+}
+
+#[test]
+fn the_radio_of_a_whole_list_asks_for_no_song() {
+  let mut app = app();
+  app.list_command(ListRef::Liked, ListCommand::Radio);
+  assert_eq!(asked(&app), (Origin::Radio, false));
 }

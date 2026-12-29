@@ -590,7 +590,13 @@ fn the_video_chosen_for_a_title_is_the_one_asked() {
 #[test]
 fn each_condition_alone_stops_the_request() {
   type Stop = fn(&mut App, &mut Track);
-  let stops: [(&str, Stop); 12] = [
+  let stops: [(&str, Stop); 14] = [
+    ("private listening", |app, _| {
+      app.settings.private_listening = true;
+    }),
+    ("a song that stays private", |app, _| {
+      app.player.private = true
+    }),
     ("jam", |app, _| {
       let jam = crate::jam::state::JamState::new(crate::jam::Role::Guest, "Bo");
       app.jam = Some(Box::new(jam));
@@ -766,20 +772,63 @@ fn a_page_from_a_radio_is_kept_without_its_covers() {
 }
 
 #[test]
-fn with_recommendations_off_nothing_is_kept() {
+fn with_recommendations_off_or_in_private_nothing_is_kept() {
+  for off in [
+    |app: &mut App| app.settings.home_wave = false,
+    |app: &mut App| app.settings.private_listening = true,
+  ] {
+    let mut app = app();
+    off(&mut app);
+    app.update(Message::Core(CoreEvent::Neighbours(Arc::new(panel(
+      1,
+      2..4,
+    )))));
+    app.neighbours_counted(&track(1));
+    app.neighbours_lost(&track(1));
+    app.update(Message::Ui(UiMessage::Reply(
+      ReplyTag::Artist { run: 0 },
+      Ok(json!({ "success": true, "artist": { "tracks": [track(1)] } })),
+    )));
+    assert_eq!(app.reserve, reserve());
+  }
+}
+
+#[test]
+fn private_listening_turned_on_during_a_song_takes_its_page_back() {
   let mut app = app();
-  app.settings.home_wave = false;
-  app.update(Message::Core(CoreEvent::Neighbours(Arc::new(panel(
-    1,
-    2..4,
-  )))));
+  let list = vec![track(1), track(2)];
+  app.player.play_list(list[0].clone(), list, 0, "ytmusic");
+  app.reserve.receive(&panel(2, 5..7), day(0));
+  assert_eq!(asked(&app.neighbours_counted(&track(1))), [video(1)]);
+  answer(&mut app, 1, Ok(panel(1, 2..4)));
+  let pages = |app: &App| {
+    app
+      .reserve
+      .pages()
+      .map(|p| p.song().clone())
+      .collect::<Vec<_>>()
+  };
+  assert_eq!(pages(&app).len(), 2);
+  let effects = app.set_private(true);
+  assert_eq!(pages(&app), [id(2)]);
+  assert!(!app.reserve.songs[&id(1)].heard);
+  assert!(
+    effects
+      .iter()
+      .all(|effect| !matches!(effect, Effect::AskNeighbours(..)))
+  );
+}
+
+#[test]
+fn an_answer_that_comes_once_the_song_turned_private_is_dropped() {
+  let mut app = app();
+  let list = vec![track(1)];
+  app.player.play_list(list[0].clone(), list, 0, "ytmusic");
   app.neighbours_counted(&track(1));
-  app.neighbours_lost(&track(1));
-  app.update(Message::Ui(UiMessage::Reply(
-    ReplyTag::Artist { run: 0 },
-    Ok(json!({ "success": true, "artist": { "tracks": [track(1)] } })),
-  )));
-  assert_eq!(app.reserve, reserve());
+  app.set_private(true);
+  app.set_private(false);
+  answer(&mut app, 1, Ok(panel(1, 2..4)));
+  assert_eq!(app.reserve.pages().count(), 0);
 }
 
 #[test]

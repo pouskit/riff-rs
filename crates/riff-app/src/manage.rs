@@ -1114,7 +1114,7 @@ impl App {
 
   /// Scrobble: called on each playback position.
   pub(crate) fn lastfm_tick(&mut self, position: f64, duration: f64) -> Vec<Effect> {
-    if !self.settings.lastfm_enabled || !self.ui.manage.lastfm.connected {
+    if !self.settings.lastfm_enabled || !self.ui.manage.lastfm.connected || self.private() {
       return Vec::new();
     }
     let Some(track) = self.player.current.clone() else {
@@ -1188,7 +1188,9 @@ impl App {
     let keep_window = self.settings.screen;
     // The session belongs to this PC, not to the file.
     let keep_ytm = self.settings.ytm_account;
+    let keep_private = self.settings.private_listening;
     self.settings = NativeSettings::imported_from(&storage);
+    self.settings.private_listening = keep_private;
     self.settings.screen = keep_window;
     self.settings.ytm_account = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);

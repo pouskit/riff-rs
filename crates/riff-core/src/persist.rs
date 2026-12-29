@@ -212,6 +212,15 @@ fn aside_rank(rest: &str) -> Option<(u64, u32)> {
 }
 
 fn prune_aside(path: &Path) {
+  keep_aside(path, KEEP_ASIDE);
+}
+
+/// Removes every damaged copy of `path` set aside: what it held is to be forgotten.
+pub fn forget_aside(path: &Path) {
+  keep_aside(path, 0);
+}
+
+fn keep_aside(path: &Path, kept: usize) {
   let (Some(parent), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str()))
   else {
     return;
@@ -229,7 +238,7 @@ fn prune_aside(path: &Path) {
     })
     .collect();
   found.sort();
-  let excess = found.len().saturating_sub(KEEP_ASIDE);
+  let excess = found.len().saturating_sub(kept);
   for (_, old) in found.into_iter().take(excess) {
     let _ = fs::remove_file(old);
   }

@@ -31,18 +31,21 @@ impl Clock {
   /// The offset is the one of this instant: it follows summer time and trips.
   #[must_use]
   pub fn moment(self) -> Moment {
-    match self {
+    self.moment_at(self.ms())
+  }
+
+  /// The instant `ms` in the zone of the listener. A fixed clock keeps its offset.
+  #[must_use]
+  pub fn moment_at(self, ms: i64) -> Moment {
+    let offset_minutes = match self {
       Self::System => {
-        let ms = self.ms();
         let offset = Timestamp::from_millisecond(ms)
-          .map_or(Offset::UTC, |now| TimeZone::system().to_offset(now));
-        Moment {
-          ms,
-          offset_minutes: (offset.seconds() / 60) as i16,
-        }
+          .map_or(Offset::UTC, |at| TimeZone::system().to_offset(at));
+        (offset.seconds() / 60) as i16
       }
-      Self::Fixed(moment) => moment,
-    }
+      Self::Fixed(moment) => moment.offset_minutes,
+    };
+    Moment { ms, offset_minutes }
   }
 
   /// Month of the listening figures, in local time.

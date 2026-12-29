@@ -10,6 +10,7 @@ pub mod graphics;
 pub mod host;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod hotkeys;
+pub mod idle;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod media;
 pub mod network;

@@ -163,6 +163,8 @@ pub const SET_CLOSE: &str = "\u{f0ea}";
 pub const SET_ARROW: &str = "\u{f0eb}";
 /// "Jam" button of the playbar.
 pub const JAM: &str = "\u{f0ec}";
+/// Private listening: in the playbar while it is on, and in the menu of the track.
+pub const PRIVATE: &str = "\u{f0ed}";
 /// Only Material Symbols glyph: audio presets at the bottom of the sidebar.
 pub const DISCOVER_TUNE: &str = "\u{e018}";
 /// Size of the `discover_tune` glyph in Riff, in CSS pixels.
@@ -296,6 +298,7 @@ const SPECS: &[Spec] = &[
   spec!(SET_CLOSE, "set-close", 18.0),
   spec!(SET_ARROW, "set-arrow", 18.0),
   spec!(JAM, "jam", 18.0),
+  spec!(PRIVATE, "private", 18.0),
   Spec {
     key: PROMO_SPOTIFY,
     svg: include_bytes!("../../assets/icons/promo-spotify.svg"),

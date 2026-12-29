@@ -407,6 +407,22 @@ impl Reserve {
     }
   }
 
+  /// `id` was not listened to after all: neither its page nor the answer still awaited are kept.
+  fn forget(&mut self, id: &SongId) {
+    let mut any = self.pages.remove(id).is_some();
+    self.covers_at.remove(id);
+    self.asking.remove(id);
+    if let Some(song) = self.songs.get_mut(id)
+      && song.heard
+    {
+      Arc::make_mut(song).heard = false;
+      any = true;
+    }
+    if any {
+      self.changed();
+    }
+  }
+
   /// The covers of the page of `id`, once a day at most.
   pub fn covers_due(&mut self, id: &SongId, now: Moment) -> Vec<String> {
     let Some(page) = self.pages.get(id) else {
@@ -836,7 +852,7 @@ pub(crate) async fn keep_covers(core: Arc<Core>, urls: Vec<String>) {
 impl App {
   /// Whether anything may enter the reserve.
   fn harvests(&self) -> bool {
-    self.settings.home_wave
+    self.settings.home_wave && !self.private()
   }
 
   /// Whether something may be asked of YouTube for the reserve at all.
@@ -979,6 +995,13 @@ impl App {
     {
       self.reserve.lost(&id, self.clock.moment());
     }
+  }
+
+  /// Private listening was turned on while `track` plays: its page would tell it was listened to.
+  pub(crate) fn neighbours_forget(&mut self, track: &Track) -> Option<Effect> {
+    let id = title_key(track, &self.data.platform)?;
+    self.reserve.forget(&id);
+    self.reserve_write()
   }
 
   /// Empties the reserve with the listening: its pages tell which titles were heard.

@@ -104,6 +104,7 @@ fn labels(i18n: &I18n, empty: &str, estimated: bool) -> RecapLabels {
 impl App {
   /// Opens the window on `track`; its lyrics are offered only if it is the playing one and they are loaded.
   pub(crate) fn share_track(&mut self, track: &Track) -> Vec<Effect> {
+    self.keep_listen(std::slice::from_ref(track));
     let platform = self.platform();
     let playing = self
       .player

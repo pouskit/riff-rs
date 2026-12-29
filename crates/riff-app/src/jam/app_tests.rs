@@ -3095,3 +3095,23 @@ fn the_track_played_after_a_jam_is_a_listen_of_its_own() {
   counted.sort_unstable();
   assert_eq!(counted, [("a", 1), ("x", 1)]);
 }
+
+#[test]
+fn a_song_that_starts_during_a_jam_is_heard_as_jam() {
+  let (mut app, _) = host();
+  app.update(Message::Player(PlayerMessage::Next));
+  loaded(&mut app);
+  for second in 0..=5 {
+    app.update(Message::Audio(riff_audio::Event::Position(
+      std::time::Duration::from_secs(second),
+    )));
+  }
+  app.update(Message::Player(PlayerMessage::Next));
+  let Some(crate::update::Told::Closed(heard, _)) = app.told.last() else {
+    panic!("{:?}", app.told);
+  };
+  assert_eq!(
+    heard.asked,
+    crate::player::Asked::of(riff_taste::Origin::Jam)
+  );
+}
