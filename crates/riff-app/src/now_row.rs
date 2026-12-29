@@ -17,7 +17,7 @@ pub(crate) const MIN_SONGS: usize = 8;
 const COLUMN: usize = 4;
 const STALE_MS: i64 = 60 * 60 * 1000;
 /// An answer this quick comes with the page: nobody has read the old row yet.
-const SOON_MS: i64 = 700;
+pub(crate) const SOON_MS: i64 = 700;
 /// The hour the day of the listener turns, as for what was shown.
 const TURNS_AT: u8 = 4;
 
@@ -342,6 +342,7 @@ impl App {
       self.ui.home.now.answered = true;
       self.ui.home.now.forced = false;
     }
+    self.mixes_after_now();
     Vec::new()
   }
 

@@ -1910,8 +1910,6 @@ fn scenes() -> Vec<Scene> {
       app.ui.home.trending.clear();
       app.ui.home.songs_busy = true;
       app.ui.home.trending_loading = true;
-      app.ui.home.mixes_busy = true;
-      app.ui.home.mixes_planned = 5;
       app.data.daily_mixes = Some(DailyMixes::default());
     }),
     // Blank Riff: no data, import box visible. Not captured by `ui-reference`.
@@ -3925,8 +3923,6 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.ui.home.trending.clear();
         app.ui.home.songs_busy = true;
         app.ui.home.trending_loading = true;
-        app.ui.home.mixes_busy = true;
-        app.ui.home.mixes_planned = 5;
         app.data.daily_mixes = Some(DailyMixes::default());
         app.home_spinner.start = Some(t0);
         app.trending_spinner.start = Some(t0);
@@ -4437,7 +4433,7 @@ fn motion_scenes() -> Vec<MotionScene> {
   ]
 }
 
-/// Home waiting everywhere: "For you" and the reserved "Daily Mix n", trends loading; the starts are set by the scene.
+/// Home waiting everywhere: "For you" and trends loading; the starts are set by the scene.
 fn home_spinners(app: &mut App) {
   go(app, Screen::Home);
   nothing_playing(app);
@@ -4446,8 +4442,6 @@ fn home_spinners(app: &mut App) {
   app.ui.home.trending.clear();
   app.ui.home.songs_busy = true;
   app.ui.home.trending_loading = true;
-  app.ui.home.mixes_busy = true;
-  app.ui.home.mixes_planned = 5;
   app.data.daily_mixes = Some(DailyMixes::default());
 }
 

@@ -1842,12 +1842,14 @@ mod tests {
           ..crate::user_data::Track::default()
         })
         .collect();
+      // Else the mixes wait for its answer.
+      show(&mut app, NOW_SECTION, false);
       show(&mut app, hidden, false);
       let effects = format!("{:?}", app.start_home());
       (
         app.ui.home.songs_busy,
         effects.contains("/api/ytm/charts"),
-        app.ui.home.mixes_busy,
+        app.taste_waits(crate::taste::MIXES),
       )
     };
     assert_eq!(asked("sp-quick-sec"), (true, true, true));

@@ -3,6 +3,8 @@
 use crate::account_worker::Verb;
 use crate::app::{App, Effect, Message, SourceEffect, playback_reset};
 use crate::blind_test::{BlindMessage, is_masked};
+use crate::daily_mixes::mix_covers;
+use crate::i18n::I18n;
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
 use crate::listen_months::{self, ListenMonths, Period};
@@ -10,8 +12,7 @@ use crate::listen_stats::{self, Heard, Listen, ListenStats};
 use crate::loudness;
 use crate::player::{Asked, EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
-use crate::daily_mixes::{self, MIX_MIN_TRACKS};
-use crate::prefs::{Category, DAILY_MIXES, FOR_YOU};
+use crate::prefs::{Category, FOR_YOU};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, NOTHING_YET, SONG_MIX_MIN};
@@ -25,8 +26,8 @@ use crate::ui::{
 };
 use crate::undo::Undo;
 use crate::user_data::{
-  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum,
-  SongMixes, SortMode, Track, UserData, is_youtube_id,
+  AlbumKind, DailyMix, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum, SongMixes, SortMode,
+  Track, UserData, is_youtube_id,
 };
 use crate::what_follows::{Goal, rank_page};
 use crate::widgets::list_focus::RowKey;
@@ -1057,7 +1058,12 @@ impl App {
       self.clear_listen_log(),
     ];
     effects.extend(self.neighbours_clear());
+    // The mixes drawn from those listens leave the disk with them, shown again or not.
+    let mixes = self.data.daily_mixes.is_some();
     effects.push(self.taste_clear());
+    if mixes {
+      effects.push(self.data_changed());
+    }
     effects.extend(self.lastfm_history_reset());
     effects
   }
@@ -2364,8 +2370,11 @@ impl App {
       .cloned()
       .collect();
     effects.push(Effect::CheckNetwork);
-    effects.extend(self.home_loads());
     self.now_ask();
+    if self.screen == Screen::Home {
+      effects.extend(self.mixes_home_shown());
+    }
+    effects.extend(self.home_loads());
     effects.extend(self.lastfm_daily());
     if self.screen == Screen::Explore {
       self.explore_opened();
@@ -2388,8 +2397,8 @@ impl App {
 
   /// What the home fetches and does not have yet, or has too old: at launch and when the network comes back.
   pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
-    let mut effects = self.trending_loads();
-    effects.extend(self.generate_mixes(false));
+    let effects = self.trending_loads();
+    self.mixes_ask_if_stale();
     self.generate_song_mixes(false);
     effects
   }
@@ -2458,54 +2467,6 @@ impl App {
   pub(crate) fn today(&self) -> String {
     let now = self.clock.moment();
     library::local_day(now.ms, i64::from(now.offset_minutes))
-  }
-
-  /// `generateDailyMixes`.
-  /// A refresh, or a new day, with mixes on screen prepares the new ones aside.
-  fn generate_mixes(&mut self, refresh: bool) -> Vec<Effect> {
-    if !self.home_section_shown(DAILY_MIXES) {
-      return Vec::new();
-    }
-    let today = self.today();
-    let cached =
-      self.data.daily_mixes.as_ref().is_some_and(|mixes| {
-        mixes.day.as_deref() == Some(today.as_str()) && !mixes.mixes.is_empty()
-      });
-    if (cached && !refresh) || self.ui.home.mixes_busy {
-      return Vec::new();
-    }
-    let profile = self.data.taste_profile(40, self.clock.ms());
-    let artists = daily_mixes::rank_artists(&profile);
-    if artists.is_empty() {
-      return Vec::new();
-    }
-    let avoid = self.data.wave_avoid(self.clock.ms());
-    let job = daily_mixes::Job {
-      artists,
-      rules: song_mixes::Rules::new(&self.data, &self.stats, &avoid),
-    };
-    self.ui.home.mixes_busy = true;
-    let empty = DailyMixes {
-      day: Some(today.clone()),
-      mixes: Vec::new(),
-    };
-    if self
-      .data
-      .daily_mixes
-      .as_ref()
-      .is_some_and(|mixes| !mixes.mixes.is_empty())
-    {
-      self.ui.home.mixes_next = Some(empty);
-    } else {
-      self.ui.home.mixes_planned = job.planned();
-      // `renderMadeForYou` after `planMixes`: the reserved cards are recreated.
-      self.recreate_made_spinners();
-      self.data.daily_mixes = Some(empty);
-    }
-    vec![Effect::GenerateMixes {
-      day: today,
-      job: Box::new(job),
-    }]
   }
 
   /// Opens an album: tracks provided (local files, mix), otherwise requested from the core.
@@ -3313,15 +3274,14 @@ impl App {
     self.ui.home.songs_busy = false;
     self.ui.home.radio_wanted = false;
     self.ui.home.songs_token += 1;
-    self.ui.home.mixes_next = None;
-    self.ui.home.mixes_stale = self.ui.home.mixes_busy;
     self.ui.home.starter.reset();
+    self.mixes_replaced();
   }
 
   /// End of a home request. After a network return, the last one asks again for what is still missing.
   pub(crate) fn home_settled(&mut self) -> Vec<Effect> {
     let home = &mut self.ui.home;
-    if !home.reload || home.trending_loading || home.mixes_busy || home.songs_busy {
+    if !home.reload || home.trending_loading || home.songs_busy {
       return Vec::new();
     }
     home.reload = false;
@@ -3364,17 +3324,7 @@ impl App {
       songs.trim();
       self.data.song_mixes = Some(songs);
     }
-    if let Some(mut mixes) = self.data.daily_mixes.take() {
-      for mix in &mut mixes.mixes {
-        mix.tracks.retain(|track| !self.data.is_blocked(track));
-        mix
-          .artists
-          .retain(|name| !self.data.is_artist_blocked(name));
-      }
-      // Same threshold as at generation: a reduced mix does not stay shown (and cached) all day.
-      mixes.mixes.retain(|mix| mix.tracks.len() >= MIX_MIN_TRACKS);
-      self.data.daily_mixes = Some(mixes);
-    }
+    self.mixes_purge();
   }
 
   /// Blocks or unblocks an artist. Blocking removes its tracks from liked tracks and the home, stops its following
@@ -3736,9 +3686,13 @@ impl App {
       self.now_home_shown();
     }
     match screen {
-      Screen::Home if self.ui.home.started => {
-        self.retry_for_you();
-        vec![Effect::CheckNetwork]
+      Screen::Home => {
+        let mut effects = self.mixes_home_shown();
+        if self.ui.home.started {
+          self.retry_for_you();
+          effects.push(Effect::CheckNetwork);
+        }
+        effects
       }
       Screen::Explore => {
         self.explore_opened();
@@ -4296,10 +4250,9 @@ Platform: {}
       // `#btn-regen-mixes`: new mixes, then a new "For you" row, if none is running.
       UiMessage::HomeRefresh => {
         let mut effects = vec![Effect::CheckNetwork];
-        // "For you" is drawn here: it needs no network.
-        if !self.ui.home.offline {
-          effects.extend(self.generate_mixes(true));
-        }
+        // The mixes and "For you" are drawn here: they need no network.
+        self.ui.home.mixes.draw = self.ui.home.mixes.draw.wrapping_add(1);
+        self.mixes_force();
         match self.ytm_song_mixes() {
           Some(effect) => effects.push(effect),
           None => self.generate_song_mixes(true),
@@ -4318,11 +4271,12 @@ Platform: {}
         self.ui.home.offline = !online;
         if changed && self.ui.home.started {
           self.now_force();
+          self.mixes_force();
         }
         let mut effects = self.tools_network_known(online);
         if returned && self.ui.home.started {
           let home = &mut self.ui.home;
-          home.reload = home.trending_loading || home.mixes_busy || home.songs_busy;
+          home.reload = home.trending_loading || home.songs_busy;
           effects.extend(self.home_loads());
         }
         if returned && self.screen == Screen::Explore {
@@ -4373,71 +4327,6 @@ Platform: {}
       UiMessage::OpenMix(index) => self.open_mix(index),
       UiMessage::PlayMix(index) => self.play_mix(index),
       UiMessage::RateMix(like) => self.rate_mix(like),
-      UiMessage::MixReady {
-        day,
-        id,
-        title,
-        artists,
-        tracks,
-      } => {
-        let tracks: Vec<Track> = tracks
-          .into_iter()
-          .filter(|track| !self.data.is_blocked(track))
-          .collect();
-        if self.ui.home.mixes_stale || tracks.len() < MIX_MIN_TRACKS {
-          return Vec::new();
-        }
-        let mix = DailyMix {
-          id: Some(id),
-          title: Some(title),
-          artists,
-          tracks,
-          ..DailyMix::default()
-        };
-        if let Some(next) = &mut self.ui.home.mixes_next {
-          if next.day.as_deref() == Some(day.as_str()) {
-            next.mixes.push(mix);
-          }
-          return Vec::new();
-        }
-        let mixes = self
-          .data
-          .daily_mixes
-          .get_or_insert_with(DailyMixes::default);
-        if mixes.day.as_deref() != Some(day.as_str()) {
-          *mixes = DailyMixes {
-            day: Some(day),
-            mixes: Vec::new(),
-          };
-        }
-        mixes.mixes.push(mix);
-        // `renderMadeForYou` on each mix received: all reserved cards are recreated.
-        self.recreate_made_spinners();
-        vec![self.data_changed()]
-      }
-      UiMessage::MixesDone => {
-        self.ui.home.mixes_busy = false;
-        self.ui.home.mixes_planned = 0;
-        let mut effects = Vec::new();
-        if let Some(mut next) = self.ui.home.mixes_next.take() {
-          // A block may have arrived since a mix was received.
-          for mix in &mut next.mixes {
-            mix.tracks.retain(|track| !self.data.is_blocked(track));
-          }
-          next.mixes.retain(|mix| mix.tracks.len() >= MIX_MIN_TRACKS);
-          if !next.mixes.is_empty() {
-            self.data.daily_mixes = Some(next);
-            effects.push(self.data_changed());
-          }
-        }
-        // `renderMadeForYou` in the `finally` of `generateDailyMixes`.
-        self.recreate_made_spinners();
-        if std::mem::take(&mut self.ui.home.mixes_stale) {
-          effects.extend(self.generate_mixes(false));
-        }
-        effects.extend(self.home_settled());
-        effects
-      }
       UiMessage::OpenAlbum(album) => self.open_album(*album, None, Vec::new()),
       UiMessage::OpenSavedAlbum(index) => self
         .data
@@ -5072,18 +4961,11 @@ Platform: {}
       .cloned()?;
     // A mix kept for the day may contain a track blocked since.
     mix.tracks.retain(|track| !self.data.is_blocked(track));
-    let mut seen = HashSet::new();
-    let grid: Vec<String> = mix
-      .tracks
-      .iter()
-      .filter_map(Track::thumb_url)
-      .filter(|url| seen.insert(url.clone()))
-      .take(4)
-      .collect();
+    let grid = mix_covers(&mix);
     let album = SavedAlbum {
       track_count: Some(mix.tracks.len() as f64),
       cover: grid.first().cloned(),
-      ..mix_summary(&mix, index)
+      ..mix_summary(&mix, index, &self.i18n)
     };
     Some((album, mix.tracks, grid))
   }
@@ -5099,13 +4981,8 @@ Platform: {}
     else {
       return Vec::new();
     };
-    let scope = format!(
-      "mix:{}",
-      mix
-        .id
-        .clone()
-        .unwrap_or_else(|| format!("daily-mix-{}", index + 1))
-    );
+    let id = mix_summary(mix, index, &self.i18n).id.unwrap_or_default();
+    let scope = format!("mix:{id}");
     let tracks = mix
       .tracks
       .iter()
@@ -5411,21 +5288,11 @@ Platform: {}
   }
 }
 
-/// What names a daily mix as an album: the card at `index` and its page.
-pub(crate) fn mix_summary(mix: &DailyMix, index: usize) -> SavedAlbum {
+/// What names a mix as an album: the card at `index` and its page.
+pub(crate) fn mix_summary(mix: &DailyMix, index: usize, i18n: &I18n) -> SavedAlbum {
   SavedAlbum {
-    id: Some(
-      mix
-        .id
-        .clone()
-        .unwrap_or_else(|| format!("daily-mix-{}", index + 1)),
-    ),
-    title: Some(
-      mix
-        .title
-        .clone()
-        .unwrap_or_else(|| format!("Daily Mix {}", index + 1)),
-    ),
+    id: Some(mix.id.clone().unwrap_or_else(|| format!("mix-at-{index}"))),
+    title: Some(i18n.t(mix.title.as_deref().unwrap_or("Daily Mix"))),
     kind: Some("Daily Mix".to_string()),
     artist: Some(if mix.artists.is_empty() {
       "Daily Mix".to_string()

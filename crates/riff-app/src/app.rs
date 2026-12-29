@@ -261,15 +261,6 @@ impl PartialEq for SourceEffect {
   }
 }
 
-/// Daily mix request.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MixJob {
-  pub id: String,
-  pub title: String,
-  pub artists: Vec<String>,
-  pub tracks: Vec<Track>,
-}
-
 /// Effects requested by [`App::update`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -469,10 +460,6 @@ pub enum Effect {
   WriteTaste(Box<taste::WriteJob>),
   /// Closing write of `taste.json`.
   CloseTaste(Box<taste::WriteJob>),
-  GenerateMixes {
-    day: String,
-    job: Box<crate::daily_mixes::Job>,
-  },
   FocusId(&'static str),
   CopyText(String),
   PickFiles,
@@ -1499,22 +1486,14 @@ impl App {
     if !self.home_spinner.enabled {
       return;
     }
-    let made = crate::screens::home::made_spinner_shown(self);
     let trending = crate::screens::home::trending_spinner_shown(self);
-    let made = made || crate::screens::home::for_you_spinner_shown(self);
-    let changed =
-      |clock: &crate::motion::SpinnerClock, shown| shown != clock.running() || clock.recreated;
+    let made = crate::screens::home::for_you_spinner_shown(self);
+    let changed = |clock: &crate::motion::SpinnerClock, shown| shown != clock.running();
     if changed(&self.home_spinner, made) || changed(&self.trending_spinner, trending) {
       self.now = Instant::now();
       self.home_spinner.track(made, self.now);
       self.trending_spinner.track(trending, self.now);
     }
-  }
-
-  /// `renderMadeForYou` has just recreated the reserved cards (`row.innerHTML = ''`): mix plan, mix received,
-  /// end of the generation. The spinners of these cards restart from 0; the trends one is not touched.
-  pub(crate) fn recreate_made_spinners(&mut self) {
-    self.home_spinner.recreate();
   }
 
   /// Dates the start of the equalizer bars (track started) and their pauses: `body.is-playing` follows playback, `body.app-paused` the hidden window.
@@ -2025,6 +2004,8 @@ impl App {
         }
       }
     }
+    // An album page shows no thumbnail, and those of a mix are not asked of anyone.
+    let list = list.filter(|&list| list != ListId::Album || !self.ui.album.is_mix());
     if let Some(list) = list {
       for index in self.visible_rows(list) {
         add(
@@ -5360,28 +5341,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     Effect::CloseListenLog(job) => {
       job.run();
       Task::none()
-    }
-    Effect::GenerateMixes { day, job } => {
-      let backend = Arc::clone(backend);
-      let mixes = async move {
-        job
-          .plan(|body| radio_tracks(Arc::clone(&backend), body))
-          .await
-      };
-      let ready = iced::futures::stream::once(mixes).flat_map(move |mixes| {
-        let day = day.clone();
-        let ready = mixes.into_iter().map(move |mix| {
-          Message::Ui(UiMessage::MixReady {
-            day: day.clone(),
-            id: mix.id,
-            title: mix.title,
-            artists: mix.artists,
-            tracks: mix.tracks,
-          })
-        });
-        iced::futures::stream::iter(ready.chain([Message::Ui(UiMessage::MixesDone)]))
-      });
-      Task::stream(ready)
     }
     Effect::FocusId(id) => iced::widget::operation::focus(id),
     Effect::CopyText(text) => iced::clipboard::write(text),

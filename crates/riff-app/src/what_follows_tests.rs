@@ -869,14 +869,6 @@ fn a_song_read_from_the_disk_asks_for_no_radio() {
 }
 
 #[test]
-fn the_new_songs_are_spread_over_the_list() {
-  assert_eq!(spread(vec![1, 2, 3, 4], vec![8, 9]), [1, 2, 8, 3, 4, 9]);
-  assert_eq!(spread(vec![1], vec![8, 9]), [1, 8, 9]);
-  assert_eq!(spread(Vec::<u8>::new(), vec![8]), [8]);
-  assert_eq!(spread(vec![1], Vec::new()), [1]);
-}
-
-#[test]
 fn a_page_moves_up_the_artists_heard_lately_and_keeps_the_order_otherwise() {
   let page = || -> Vec<Track> { (0..6).map(track).collect() };
   let mut log = ListenLog::new(7);

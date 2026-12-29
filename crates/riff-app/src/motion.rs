@@ -2018,36 +2018,19 @@ impl EntryMotion {
 }
 
 /// Clock of a group of home `.m3-circular-progress`: a CSS animation restarts when its node is created or the view leaves
-/// `display: none`. The start is the instant the group becomes visible (cleared when the last one disappears) or when its render
-/// recreates it (`recreate`); spinners of one render share this start. `App` holds two: the reserved cards
-/// (`renderMadeForYou`) and the trends (`renderTrending`), recreated by different events.
+/// `display: none`. The start is the instant the group becomes visible (cleared when the last one disappears); spinners
+/// of one render share this start. `App` holds two: "For you" and the trends (`renderTrending`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SpinnerClock {
   /// False outside the running application (bench, tests): events start nothing, the scenes set the start themselves.
   pub enabled: bool,
   pub start: Option<Instant>,
-  /// A Riff render has just recreated the nodes: the next `track` restarts from 0 (the instant is dated by `App`, not in the event).
-  pub recreated: bool,
 }
 
 impl SpinnerClock {
-  /// Sets or clears the start depending on whether a spinner is on screen; nodes recreated since the last call restart from `now`.
+  /// Sets or clears the start depending on whether a spinner is on screen.
   pub fn track(&mut self, shown: bool, now: Instant) {
-    let recreated = std::mem::take(&mut self.recreated);
-    self.start = shown.then(|| {
-      if recreated {
-        now
-      } else {
-        self.start.unwrap_or(now)
-      }
-    });
-  }
-
-  /// The Riff render that inserts these spinners has just passed (no effect outside the running application).
-  pub const fn recreate(&mut self) {
-    if self.enabled {
-      self.recreated = true;
-    }
+    self.start = shown.then(|| self.start.unwrap_or(now));
   }
 
   /// Time elapsed since the start; without a start, 0 (first frame).
@@ -3630,29 +3613,6 @@ mod tests {
       Some(ms(t0, 2000)),
       "node recreated: restarts from 0"
     );
-  }
-
-  #[test]
-  fn recreated_spinner_nodes_restart_from_zero_and_kept_ones_keep_their_start() {
-    let t0 = Instant::now();
-    let mut clock = SpinnerClock::default();
-    clock.track(true, t0);
-    // Outside the running application, a render is not dated.
-    clock.recreate();
-    clock.track(true, ms(t0, 400));
-    assert_eq!(clock.start, Some(t0));
-    clock.enabled = true;
-    clock.recreate();
-    clock.track(true, ms(t0, 900));
-    assert_eq!(clock.start, Some(ms(t0, 900)), "innerHTML: new node");
-    clock.track(true, ms(t0, 1500));
-    assert_eq!(clock.start, Some(ms(t0, 900)), "node kept");
-    // Render without spinner: the clock clears and the flag is consumed.
-    clock.recreate();
-    clock.track(false, ms(t0, 2000));
-    assert_eq!(clock.start, None);
-    clock.track(true, ms(t0, 2500));
-    assert_eq!(clock.start, Some(ms(t0, 2500)));
   }
 
   #[test]
