@@ -731,6 +731,7 @@ fn leaving_a_world_proposes_none_of_it() {
     usage: Usage::Next,
     playable: None,
     hidden: &[],
+    hidden_new: &[],
     refreshes: 1,
     discover: false,
   };
@@ -808,6 +809,7 @@ fn leaving_a_song_of_no_world_leaves_its_artist() {
     usage: Usage::Next,
     playable: None,
     hidden: &[],
+    hidden_new: &[],
     refreshes: 1,
     discover: false,
   };

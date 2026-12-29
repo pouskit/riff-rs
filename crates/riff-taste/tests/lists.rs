@@ -158,6 +158,61 @@ fn new_songs_come_from_the_pages_of_known_ones() {
 }
 
 #[test]
+fn a_song_hidden_as_new_stays_when_it_is_known() {
+  let mut world = pages();
+  world.play("f000", at(3, 10.0));
+  let noon = at(0, 12.0);
+  let engine = world.engine(noon);
+  let around = [id("f000"), id("f001"), id("f014")];
+  let now = Now {
+    hidden_new: &around,
+    ..home(noon)
+  };
+  let (fresh, known) = (engine.fresh(&now, 200), engine.known(&now, 200));
+  let (fresh, known) = (names(&fresh), names(&known));
+  assert!(!fresh.contains(&"f001") && !fresh.contains(&"f014"));
+  assert!(fresh.contains(&"f002"), "{fresh:?}");
+  assert!(known.contains(&"f000"), "{known:?}");
+}
+
+#[test]
+fn every_song_the_listener_met_has_a_note_even_one_never_proposed() {
+  let mut world = heard(8);
+  world.add("skipped");
+  world.add("liked");
+  world.add("unheard");
+  world.liked.push(id("liked"));
+  for days in 2..5 {
+    world.listens.push(Listen {
+      end: Some(End::Next),
+      heard: Some(3),
+      ..listen("skipped", at(days, 10.0))
+    });
+  }
+  world.refused.push(id("k001"));
+  world.play("k002", at(0, 11.5));
+  let noon = at(0, 12.0);
+  let engine = world.engine(noon);
+  let asked = [
+    "k004", "k001", "k002", "skipped", "liked", "unheard", "nobody",
+  ]
+  .map(id);
+  let notes = engine.notes_of(&home(noon), &asked);
+  assert_eq!(notes.len(), asked.len());
+  let proposed = engine.notes(&home(noon));
+  let same = proposed.iter().find(|note| note.0 == asked[0]);
+  assert_eq!(notes[0], same.map(|note| note.1));
+  assert!(notes[1].is_some_and(f64::is_finite), "refused, and rated");
+  assert_eq!(notes[2], Some(f64::NEG_INFINITY), "heard a moment ago");
+  assert!(notes[3] < notes[0] && notes[3].is_some_and(f64::is_finite));
+  assert!(
+    notes[3] < notes[4],
+    "a skip weighs more than nothing at all"
+  );
+  assert_eq!((notes[5], notes[6]), (None, None));
+}
+
+#[test]
 fn a_song_heard_liked_covered_or_too_long_is_not_new() {
   let mut world = pages();
   world.play("f000", at(3, 10.0));

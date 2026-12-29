@@ -201,6 +201,7 @@ impl Engine {
       },
       playable: None,
       hidden: &[],
+      hidden_new: &[],
       refreshes: 0,
       discover: false,
     };

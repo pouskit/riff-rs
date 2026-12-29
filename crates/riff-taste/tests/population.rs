@@ -394,6 +394,7 @@ fn live(seed: u64) -> [f64; 2] {
             at: when,
             playable: None,
             hidden: &[],
+            hidden_new: &[],
             refreshes: 0,
             discover: false,
           };

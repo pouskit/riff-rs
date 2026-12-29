@@ -3,7 +3,7 @@
 use crate::card::{Chunked, NONE, flag};
 use crate::facts::{Now, Usage, WorldId};
 use crate::listen::Moment;
-use crate::same::{Info, Table};
+use crate::same::{Group, Info, Table};
 use crate::score::{At, Links};
 use crate::state::State;
 use crate::worlds::Worlds;
@@ -59,19 +59,35 @@ impl<'a> Gate<'a> {
     }
   }
 
+  /// The same gate for the songs never heard.
+  pub fn of_new(mut self) -> Self {
+    let hidden = self.now.hidden_new.iter();
+    let hidden = hidden.filter_map(|id| self.table.group_of(id));
+    self.shut.extend(hidden);
+    self
+  }
+
+  /// Last sound of an entry of the table.
+  fn last(&self, song: u32) -> i64 {
+    self.heard.get(song as usize).copied().unwrap_or(i64::MIN)
+  }
+
+  /// One of its versions was heard, or skipped, a moment ago.
+  pub fn just_heard(&self, of: &Group) -> bool {
+    let recent = self.now.at.ms.saturating_sub(AGAIN_AFTER);
+    of.members.iter().any(|&song| self.last(song) > recent)
+  }
+
   /// The version of a group to propose among those that `fits`: the last heard that can be played.
   pub fn pass(&self, group: u32, fits: impl Fn(&Info) -> bool) -> Option<u32> {
     let of = self.table.groups.get(group as usize)?;
-    if of.refused || of.christmas && !self.season || self.shut.contains(&group) {
+    let shut = of.refused || of.christmas && !self.season || self.shut.contains(&group);
+    if shut || self.just_heard(of) {
       return None;
     }
-    let recent = self.now.at.ms.saturating_sub(AGAIN_AFTER);
     let mut best: Option<(i64, u32)> = None;
     for &song in &of.members {
-      let heard = self.heard.get(song as usize).copied().unwrap_or(i64::MIN);
-      if heard > recent {
-        return None;
-      }
+      let heard = self.last(song);
       let Some(info) = self.table.songs.get(song as usize) else {
         continue;
       };

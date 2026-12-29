@@ -8,12 +8,14 @@ use crate::manage::ManageMessage;
 use crate::neighbours::Reply;
 use crate::past_listens::{Mostly, Past};
 use crate::prefs::{BoolKey, SettingsMessage};
+use crate::refusals::Refusal;
 use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
 use crate::ui::{ListId, PlayerMessage, UiMessage};
 use crate::window::PersistedWindowState;
 use riff_audio::Event as AudioEvent;
 use riff_core::import_files::{Played, PlayedEnd, PlayedOn};
+use riff_core::services::ytm_radio::{Kind, Listed, Panel};
 use riff_taste::{Device, DeviceId, DeviceKind, End, Signal, Source};
 use std::fs;
 use std::time::Duration;
@@ -688,10 +690,12 @@ fn the_file_reads_back_what_it_wrote() {
   let dir = TempDir::new("taste-file");
   let mut app = app(&dir);
   app.taste_shown(&[id(1), id(2)]);
+  app.taste_refuse(&id(3), Refusal::NotNow(Slot::Evening));
   let saved = app.taste.saved().unwrap();
   let map = persist::parse_object(&saved.to_json()).unwrap();
   let read = Saved::from_map(&map);
   assert_eq!(read.shown, saved.shown);
+  assert_eq!(read.refused, saved.refused);
   assert_eq!(read.weights.learned, saved.weights.learned);
   for signal in Signal::ALL {
     let gap = read.weights.get(signal, Usage::Home) - saved.weights.get(signal, Usage::Home);
@@ -807,6 +811,128 @@ fn a_song_shown_three_days_rests_for_seven_unless_it_is_played() {
   assert_eq!(app.taste.shown.0.len(), 1, "forgotten after sixty days");
 }
 
+/// The question the next task answers.
+fn question(effects: Vec<Effect>) -> Box<Question> {
+  let job = job_of(effects).expect("a task");
+  let mut orders = job.orders.into_iter();
+  let asked = orders.find_map(|order| match order {
+    Order::Ask(question) => Some(question),
+    _ => None,
+  });
+  asked.expect("a question")
+}
+
+#[test]
+fn a_song_turned_away_leaves_every_answer_for_a_part_of_the_day_or_for_good() {
+  let dir = TempDir::new("taste-refused");
+  let mut app = app(&dir);
+  let effects = ask(&mut app);
+  settle(&mut app, effects, &dir);
+  let first = list(&app);
+  let (now, less) = (first[0].clone(), first[1].clone());
+  let written = app.taste_refuse(&now, Refusal::NotNow(Slot::Morning));
+  let saved = |effect: &Option<Effect>| match effect {
+    Some(Effect::WriteTaste(job)) => job.saved.refused.clone(),
+    other => panic!("{other:?}"),
+  };
+  assert!(saved(&written).hold(&now, Slot::Morning, app.taste_today()));
+  app.taste_refuse(&less, Refusal::Less);
+  let effects = ask(&mut app);
+  settle(&mut app, effects, &dir);
+  assert!(!list(&app).contains(&now) && !list(&app).contains(&less));
+  assert_eq!(list(&app).len(), 5);
+  // At 15:00 the first one may come back, the other not.
+  app.clock = Clock::fixed(NOW_MS + 7 * 3_600_000, 60);
+  let hidden = question(ask(&mut app)).hidden;
+  assert!(!hidden.contains(&now) && hidden.contains(&less));
+  let back = app.taste_forgive(&less, Refusal::Less);
+  assert!(!saved(&back).hold(&less, Slot::Afternoon, app.taste_today()));
+}
+
+#[test]
+fn less_of_a_song_leaves_out_the_new_ones_around_it_only() {
+  let dir = TempDir::new("taste-around");
+  let mut app = app(&dir);
+  let now = app.clock.moment();
+  let listed = |n: usize| Listed {
+    id: format!("video{n:06}"),
+    title: format!("Invented {n}"),
+    artist: format!("Painter {n}"),
+    album: None,
+    seconds: Some(200),
+    year: None,
+    kind: None,
+    cover: String::new(),
+  };
+  let panel = Panel {
+    seed: Some("video000001".to_string()),
+    lyrics: None,
+    songs: (300..310).map(listed).collect(),
+  };
+  app.reserve.receive(&panel, now);
+  let page = app.reserve.page(&id(1)).expect("a page");
+  app.taste_refuse(&id(1), Refusal::Less);
+  let question = question(ask(&mut app));
+  assert_eq!(question.hidden, [id(1)]);
+  assert_eq!(question.hidden_new, page.neighbours());
+}
+
+#[test]
+fn a_song_turned_away_while_the_engine_works_is_not_shown() {
+  let dir = TempDir::new("taste-refused-late");
+  let mut app = app(&dir);
+  let effects = ask(&mut app);
+  settle(&mut app, effects, &dir);
+  let first = list(&app)[0].clone();
+  let running = job(ask(&mut app), &dir).unwrap();
+  app.taste_refuse(&first, Refusal::Less);
+  done(&mut app, running);
+  assert!(!list(&app).is_empty() && !list(&app).contains(&first));
+}
+
+#[test]
+fn a_refusal_waits_for_the_file_and_does_not_empty_it() {
+  let dir = TempDir::new("taste-refused-early");
+  let mut held = app(&dir);
+  held.taste_refuse(&id(3), Refusal::Less);
+  let saved = held.taste.saved().unwrap();
+  fs::write(dir.join(FILE_NAME), saved.to_json()).unwrap();
+  let mut app = unread();
+  assert_eq!(app.taste_refuse(&id(4), Refusal::Less), None);
+  log_read(&mut app, log());
+  let effects = reserve_read(&mut app);
+  let effects = settle(&mut app, effects, &dir);
+  let today = app.taste_today();
+  let both = |refused: &Refusals| [3, 4].map(|n| refused.hold(&id(n), Slot::Night, today));
+  assert_eq!(both(&app.taste.refused), [true, true]);
+  let written = write(&effects).expect("written once read");
+  assert_eq!(both(&written.saved.refused), [true, true]);
+  assert!(written.saved.weights.learned > 0);
+  // Off, nothing is kept in memory, and the file is read again.
+  app.settings.home_wave = false;
+  nudge(&mut app);
+  assert!(app.taste.refused.is_empty());
+  assert_eq!(app.taste_refuse(&id(5), Refusal::Less), None);
+  app.update(Message::Ui(UiMessage::ClearListening));
+  assert!(app.taste.saved().unwrap().refused.is_empty());
+}
+
+#[test]
+fn the_notes_of_a_list_come_in_its_order() {
+  let dir = TempDir::new("taste-notes");
+  let mut app = app(&dir);
+  let songs = [id(29), id(0), id(999)].to_vec();
+  app.ask_taste(SHUFFLE, wanted(0, Songs::Notes(songs.clone())));
+  let effects = nudge(&mut app);
+  settle(&mut app, effects, &dir);
+  let notes = app.taste_notes(SHUFFLE);
+  let asked: Vec<SongId> = notes.iter().map(|note| note.0.clone()).collect();
+  assert_eq!(asked, songs);
+  assert!(notes[1].1 > notes[0].1, "{notes:?}");
+  assert_eq!(notes[2].1, None);
+  assert!(app.taste_list(SHUFFLE).is_empty());
+}
+
 #[test]
 fn the_file_is_written_ten_minutes_apart_at_least_and_at_close() {
   let dir = TempDir::new("taste-writes");
@@ -912,7 +1038,6 @@ fn a_local_file_that_left_the_library_is_proposed_no_more() {
 
 #[test]
 fn a_page_received_later_brings_its_songs() {
-  use riff_core::services::ytm_radio::{Kind, Listed, Panel};
   let dir = TempDir::new("taste-page");
   let mut app = app(&dir);
   let listed = |n: usize| Listed {

@@ -418,6 +418,28 @@ impl Engine {
       .collect()
   }
 
+  /// The note of each of these songs, may it be proposed or not, the lowest there is for one heard or skipped a moment
+  /// ago. `None`: nothing is known of what the listener thinks of it.
+  #[must_use]
+  pub fn notes_of(&self, now: &Now, songs: &[SongId]) -> Vec<Option<f64>> {
+    let view = self.view(now.at);
+    let asked = self.asked(&view, now);
+    let note = |id: &SongId| {
+      let group = self.table.group_of(id)?;
+      let of = self.table.groups.get(group as usize)?;
+      if asked.gate.just_heard(of) {
+        return Some(f64::NEG_INFINITY);
+      }
+      let card = view.cards.get(group as usize)?;
+      if !card.any && card.skips <= 0.0 && of.liked.is_none() {
+        return None;
+      }
+      let x = self.signals(&view, &asked, group)?;
+      Some(self.weights.score(&x, now.usage))
+    };
+    songs.iter().map(note).collect()
+  }
+
   /// The world of a song, the sundry one for a song never met. Its number is that of [`Pick::world`].
   #[must_use]
   pub fn world_of(&self, id: &SongId) -> WorldId {

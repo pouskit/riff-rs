@@ -59,6 +59,8 @@ pub struct Now<'a> {
   pub playable: Option<&'a HashSet<SongId>>,
   /// Resting, or already shown elsewhere.
   pub hidden: &'a [SongId],
+  /// Left out of the songs never heard only: a known one stays.
+  pub hidden_new: &'a [SongId],
   /// With the day, the seed of the draw.
   pub refreshes: u32,
   /// Only artists never heard among the new songs.

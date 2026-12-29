@@ -119,6 +119,7 @@ pub fn home(at: Moment) -> Now<'static> {
     usage: Usage::Home,
     playable: None,
     hidden: &[],
+    hidden_new: &[],
     refreshes: 0,
     discover: false,
   }

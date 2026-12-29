@@ -132,7 +132,7 @@ fn found(table: &Table, view: &State, at: &At, gate: &Gate) -> Vec<Found> {
 
 pub(crate) fn picks(table: &Table, caps: &Caps, at: &At, now: &Now) -> Vec<Pick> {
   let (view, places) = (caps.view, caps.places);
-  let gate = Gate::new(table, view, now);
+  let gate = Gate::new(table, view, now).of_new();
   let mut rng = Rng::new(now);
   let mut sources = BTreeMap::new();
   let (mut new, mut old) = (Vec::new(), Vec::new());

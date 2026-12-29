@@ -48,6 +48,7 @@ pub mod playlist_link;
 pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;
+pub mod refusals;
 pub mod resume;
 pub mod rule_lists;
 pub mod rules;

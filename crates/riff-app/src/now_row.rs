@@ -3,6 +3,7 @@
 
 use crate::app::{App, Effect};
 use crate::prefs::NOW_SECTION;
+use crate::refusals::Slot;
 use crate::screens::Screen;
 use crate::taste::{NOW, Proposal, Songs, Wanted, song_id};
 use crate::user_data::{Track, UserData};
@@ -48,17 +49,17 @@ impl Reason {
       return Self::Good;
     };
     match signal {
-      Signal::Hour => match hour {
-        5..=11 => Self::Morning,
-        12..=17 => Self::Afternoon,
-        18..=22 => Self::Evening,
-        _ => Self::Night,
+      Signal::Hour => match Slot::of(hour) {
+        Slot::Morning => Self::Morning,
+        Slot::Afternoon => Self::Afternoon,
+        Slot::Evening => Self::Evening,
+        Slot::Night => Self::Night,
       },
-      Signal::WorldHour => match hour {
-        5..=11 => Self::MorningKind,
-        12..=17 => Self::AfternoonKind,
-        18..=22 => Self::EveningKind,
-        _ => Self::NightKind,
+      Signal::WorldHour => match Slot::of(hour) {
+        Slot::Morning => Self::MorningKind,
+        Slot::Afternoon => Self::AfternoonKind,
+        Slot::Evening => Self::EveningKind,
+        Slot::Night => Self::NightKind,
       },
       Signal::Week if day_off => Self::Weekend,
       Signal::Week => Self::Weekdays,
@@ -289,6 +290,11 @@ impl App {
       self.ui.home.now.answered = true;
       self.ui.home.now.forced = false;
     }
+  }
+
+  /// The songs of the row on the screen: no other row of the home holds them.
+  pub fn now_songs(&self) -> impl Iterator<Item = &SongId> {
+    self.ui.home.now.list.songs.iter().map(|song| &song.0)
   }
 
   /// Asks, and shows the answer as soon as it comes.
