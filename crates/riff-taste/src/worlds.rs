@@ -555,6 +555,27 @@ impl Worlds {
     self.of.get(group as usize).copied().unwrap_or(SUNDRY)
   }
 
+  /// [`Worlds::of`], and for a group that came after the worlds were made, the world of its artist.
+  pub fn of_new(&self, group: u32, artist: u32) -> WorldId {
+    let held = self
+      .of
+      .get(group as usize)
+      .or_else(|| self.artists.get(&artist));
+    held.copied().unwrap_or(SUNDRY)
+  }
+
+  /// What a world takes of this device at this hour, 0 for what belongs to none.
+  pub fn share(&self, world: WorldId, at: &At) -> f64 {
+    let parts = self.parts(world, at).filter(|_| world != SUNDRY);
+    let Some(([_, _, now], share)) = parts.zip(self.shares.get(world.0 as usize)) else {
+      return 0.0;
+    };
+    // What is lent by other devices does not count for a world never heard here, once this one has said more than
+    // is lent to it.
+    let unmet = !share.met && self.here * at.decay[1] >= BORROWED;
+    if unmet { 0.0 } else { now }
+  }
+
   /// Share of a world in all listens, on this device, and on this device at this hour.
   fn parts(&self, world: WorldId, at: &At) -> Option<[f64; 3]> {
     let share = self.shares.get(world.0 as usize)?;

@@ -1,6 +1,6 @@
 //! Management screens: tools, imports, accounts, storage. The views are in `screens/manage.rs`.
 
-use crate::account_worker::{AccountLikes, PageError, Verb};
+use crate::account_worker::{AccountLikes, PageError, Verb, Visit};
 use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
 use crate::library;
@@ -406,6 +406,8 @@ pub struct YoutubeUi {
   pub takeout: Option<Box<crate::ytm_sync::TakeoutSongs>>,
   /// What the question about a Takeout history says.
   pub takeout_body: String,
+  /// What is under way for the home, see `ytm_daily`.
+  pub reads: crate::ytm_daily::HomeReads,
 }
 
 impl YoutubeUi {
@@ -552,7 +554,10 @@ pub enum ManageMessage {
   YtmRemovePending,
   YtmRated(String, Verb, Result<(), PageError>),
   /// Token of the request, songs of the row.
-  YtmMixesRead(u64, Result<Vec<Value>, PageError>),
+  YtmVisited(u64, Result<Box<Visit>, PageError>),
+  /// The delay of an opening by itself is over.
+  YtmDailyDue,
+  YtmDaily(bool),
   /// The cookies of an earlier version were deleted.
   YtmFormerSession,
   TakeoutPick,
@@ -1061,6 +1066,10 @@ impl App {
     from: ImportFrom,
     done: Result<Box<Imported>, ImportFailure>,
   ) -> Vec<Effect> {
+    // Read by Riff, not asked by the listener: nothing is said.
+    if from == ImportFrom::Youtube {
+      return self.ytm_history_imported(done);
+    }
     let mut imported = match done {
       Ok(imported) if !imported.cancel.is_set() => imported,
       done => {
@@ -1137,6 +1146,8 @@ impl App {
           }
         }
       }
+      // Answered before, by `ytm_history_imported`.
+      ImportFrom::Youtube => {}
     }
   }
 
@@ -1374,12 +1385,14 @@ impl App {
     let data = confined_account_data(UserData::imported_from(&storage, now_millis() as i64))?;
     let keep_window = self.settings.screen;
     // The session belongs to this PC, not to the file.
-    let keep_ytm = self.settings.ytm_account;
+    let keep_ytm = (self.settings.ytm_account, self.settings.ytm_daily);
+    // What was read of the account: a second first read would note its history twice.
+    let keep_home = std::mem::take(&mut self.data.ytm_sync.home);
     let keep_private = self.settings.private_listening;
     self.settings = NativeSettings::imported_from(&storage);
     self.settings.private_listening = keep_private;
     self.settings.screen = keep_window;
-    self.settings.ytm_account = keep_ytm;
+    (self.settings.ytm_account, self.settings.ytm_daily) = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
     // The file does not carry them.
     let keep_sounds = std::mem::take(&mut self.data.track_sounds);
@@ -1388,6 +1401,7 @@ impl App {
     let keep_sidebar = std::mem::take(&mut self.data.sidebar_folders);
     let keep_offline = std::mem::take(&mut self.data.offline_lists);
     self.data = data;
+    self.data.ytm_sync.home = keep_home;
     self.data.offline_lists = keep_offline;
     self.data.track_sounds = keep_sounds;
     self.data.chosen_videos = keep_chosen;
@@ -1727,7 +1741,11 @@ impl App {
       ManageMessage::YtmLikesRead(result) => self.ytm_likes_read(result.map(|likes| *likes)),
       ManageMessage::YtmRemovePending => self.ytm_remove_pending(),
       ManageMessage::YtmRated(video, verb, result) => self.ytm_rated(&video, verb, result),
-      ManageMessage::YtmMixesRead(token, result) => self.ytm_mixes_read(token, result),
+      ManageMessage::YtmVisited(serial, result) => {
+        self.ytm_visited(serial, result.map(|visit| *visit))
+      }
+      ManageMessage::YtmDailyDue => self.ytm_daily_due(),
+      ManageMessage::YtmDaily(on) => self.ytm_set_daily(on),
       ManageMessage::YtmFormerSession => vec![Effect::Toast(
         self.i18n.t(crate::ytm_sync::FORMER_SESSION),
         ToastKind::Info,

@@ -564,6 +564,21 @@ fn lastfm_history(app: &App) -> Element<'_, Message> {
   body.push(progress_line(app, &lastfm.history)).into()
 }
 
+/// [`switch`], its toggler named for the UI driver.
+fn daily_switch(app: &App) -> Element<'_, Message> {
+  let on = app.settings.ytm_daily;
+  let toggle = focusable(toggler(on).on_toggle(|on| send(ManageMessage::YtmDaily(on))))
+    .on_activate(Some(send(ManageMessage::YtmDaily(!on))));
+  row![
+    text(app.i18n.t(crate::ytm_sync::DAILY))
+      .size(13)
+      .width(Fill),
+    named("ytm-daily-switch", toggle)
+  ]
+  .align_y(Vertical::Center)
+  .into()
+}
+
 /// YouTube connection: sign-in, sync of the liked songs, sign-out, Google Takeout.
 #[must_use]
 pub fn youtube_panel(app: &App) -> Element<'_, Message> {
@@ -589,7 +604,9 @@ pub fn youtube_panel(app: &App) -> Element<'_, Message> {
         .align_y(Vertical::Center),
       )
       .push(text(app.i18n.t(crate::ytm_sync::SENT)).size(12))
-      .push(text(app.i18n.t(crate::ytm_sync::READ)).size(12));
+      .push(text(app.i18n.t(crate::ytm_sync::READ)).size(12))
+      .push(daily_switch(app))
+      .push(text(app.i18n.t(crate::ytm_sync::DAILY_HINT)).size(12));
     actions = actions.push(tonal(
       app.i18n.t("Sync now"),
       (!busy && !ended).then_some(send(ManageMessage::YtmSyncNow)),

@@ -3,9 +3,10 @@
 
 use crate::app::{App, Effect, Message};
 use crate::images::peer_cover;
-use crate::library::split_artists;
+use crate::library::{YTM_LIKE_SOURCE, split_artists};
 use crate::ui::ReplyTag;
 use crate::user_data::{Track, YOUTUBE_IDENTITY, is_youtube_id};
+use crate::ytm_daily::LIKES_A_DAY;
 use iced::Task;
 use riff_core::core::Core;
 use riff_core::covers;
@@ -947,9 +948,12 @@ impl App {
     match reply {
       Reply::Loaded(file) => self.reserve.adopt(*file),
       Reply::Page(id, result) => {
+        let liked = self.ui.manage.youtube.reads.liked.take_if(|one| *one == id);
         if !self.reserve.answered(&id) || !self.harvests() {
           return effects;
         }
+        // A refusal or a failure ends the series of the liked songs.
+        let next = liked.is_some() && result.is_ok();
         let now = self.clock.moment();
         match result {
           Ok(panel) => {
@@ -965,10 +969,59 @@ impl App {
           Err(NoPage::Refused) => self.reserve.refused(now.ms),
           Err(NoPage::Failed) => self.reserve.failed(&id, now),
         }
+        if next && let Some(ask) = self.neighbours_next_liked() {
+          effects.push(ask);
+          effects.push(self.data_changed());
+        }
       }
     }
     effects.extend(self.reserve_write());
     effects
+  }
+
+  /// Songs listed by the account: into the reserve, and the engine meets them.
+  pub(crate) fn neighbours_listed(&mut self, tracks: &[Track]) -> Option<Effect> {
+    if !self.harvests() {
+      return None;
+    }
+    self.reserve.describe(tracks, self.clock.moment());
+    self.taste_described(tracks.iter().filter_map(|track| title_key(track, "")));
+    self.reserve_write()
+  }
+
+  /// Asks what YouTube lists around the next liked song of the account that has nothing yet, [`LIKES_A_DAY`] a day at
+  /// most, one at a time: the answer asks for the following one. No cookie: the request of any listen.
+  pub(crate) fn neighbours_next_liked(&mut self) -> Option<Effect> {
+    let now = self.clock.moment();
+    let home = &self.data.ytm_sync.home;
+    let same_day = day_of(home.likes_ms, now) >= now.day(0);
+    let asked = if same_day { home.likes_asked } else { 0 };
+    if !self.neighbours_allowed()
+      || !self.ytm_ready()
+      || !self.reserve.loaded
+      || self.ui.manage.youtube.reads.liked.is_some()
+      || asked >= LIKES_A_DAY
+    {
+      return None;
+    }
+    let platform = &self.data.platform;
+    let (id, video) = self
+      .data
+      .favorites
+      .iter()
+      .filter(|track| track.like_source.as_deref() == Some(YTM_LIKE_SOURCE))
+      .filter_map(|track| {
+        let id = title_key(track, platform)?;
+        let video = track.chosen_video().or(track.id.as_deref())?;
+        Some((id, video))
+      })
+      .find(|(id, _)| self.reserve.page(id).is_none() && self.reserve.page_due(id, now))?;
+    let video = video.to_string();
+    self.reserve.asked(&id);
+    self.ui.manage.youtube.reads.liked = Some(id.clone());
+    let home = &mut self.data.ytm_sync.home;
+    (home.likes_ms, home.likes_asked) = (now.ms, asked.max(0) + 1);
+    Some(Effect::AskNeighbours(id, video))
   }
 
   /// The songs listed by a page of an artist, an album, a search or Explore.

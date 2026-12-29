@@ -229,7 +229,7 @@ pub const PRIVATE_HINT: &str = "What you play stays out of your history, your st
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
-  "Send your ratings to YouTube Music, read your likes and Song mixes. Off by default.";
+  "Send your ratings to YouTube Music, read your likes, Song mixes and history. Off by default.";
 
 /// Under `Import`: what the row unfolds to.
 pub const IMPORT_HINT: &str =

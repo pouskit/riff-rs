@@ -1,6 +1,7 @@
 //! Tests of the YouTube Music account, app side: consent, ratings, liked songs, Song mixes, Takeout, sign-out.
 
 use super::*;
+use crate::account_worker::Visit;
 use crate::i18n::I18n;
 use crate::settings::NativeSettings;
 use crate::ui::{TrackCommand, UiMessage};
@@ -71,7 +72,7 @@ fn account(effects: &[Effect]) -> Vec<&Effect> {
     .filter(|effect| {
       matches!(
         effect,
-        Effect::YtmSignIn | Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmSongMixes(_)
+        Effect::YtmSignIn | Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmVisit(..)
       )
     })
     .collect()
@@ -344,22 +345,27 @@ fn refresh_reads_the_account_row_and_falls_back_on_the_local_one() {
   let refresh = |app: &mut App| {
     let effects = app.update(Message::Ui(UiMessage::HomeRefresh));
     match account(&effects).as_slice() {
-      [Effect::YtmSongMixes(token)] => *token,
+      [Effect::YtmVisit(serial, _)] => *serial,
       other => panic!("{other:?}"),
     }
   };
-  let token = refresh(&mut app);
+  let serial = refresh(&mut app);
   let ids: Vec<String> = (0..20).map(|n| format!("vid{n:08}")).collect();
   app.data.toggle_block_track(&song(&ids[0]));
-  let row: Vec<Value> = ids.iter().map(|id| item(id)).collect();
+  let visit = Box::new(Visit {
+    mixes: ids.iter().map(|id| item(id)).collect(),
+    history: None,
+  });
   assert!(
     send(
       &mut app,
-      ManageMessage::YtmMixesRead(token + 1, Ok(row.clone()))
+      ManageMessage::YtmVisited(serial + 1, Ok(visit.clone()))
     )
     .is_empty()
   );
-  send(&mut app, ManageMessage::YtmMixesRead(token, Ok(row)));
+  send(&mut app, ManageMessage::YtmVisited(serial, Ok(visit)));
+  // The engine of this test never answers.
+  app.guests_answered(false);
   let mixes = app.data.song_mixes.clone().expect("row");
   assert_eq!(mixes.source.as_deref(), Some("account"));
   assert_eq!(mixes.tracks.len(), 19, "a blocked song is left out");
@@ -368,10 +374,10 @@ fn refresh_reads_the_account_row_and_falls_back_on_the_local_one() {
   assert!(!app.ui.home.songs_busy, "kept all day");
 
   app.data.add_favorites(&[song(VIDEO)], 1);
-  let token = refresh(&mut app);
+  let serial = refresh(&mut app);
   send(
     &mut app,
-    ManageMessage::YtmMixesRead(token, Err(PageError::TimedOut)),
+    ManageMessage::YtmVisited(serial, Err(PageError::TimedOut)),
   );
   assert!(app.ui.home.songs_busy, "the engine takes over");
   let asked = app.ui.home.songs_asked.as_ref();

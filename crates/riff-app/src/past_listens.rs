@@ -1,5 +1,6 @@
-//! Listens of before Riff, from a Google Takeout, a Spotify history or a Last.fm account: turned into rows of the
-//! listening log, off the UI thread. No request: a title is looked up in the library only.
+//! Listens of elsewhere, from a Google Takeout, a Spotify history, a Last.fm account or the history of a YouTube
+//! Music account: turned into rows of the listening log, off the UI thread. No request: a title is looked up in the
+//! library only.
 
 use crate::clock::Clock;
 use crate::listen_log::{ListenLog, MAX_KEY, MAX_TEXT, SongInfo, cut};
@@ -57,6 +58,8 @@ pub enum Past {
     scrobbles: Arc<Vec<Scrobble>>,
     library: Vec<Track>,
   },
+  /// Songs of the history of the account, each with the date Riff guessed for it, in ms.
+  Youtube { plays: Arc<Vec<(Track, i64)>> },
 }
 
 impl Past {
@@ -66,6 +69,7 @@ impl Past {
       Self::Takeout { .. } => Source::Takeout,
       Self::Spotify { .. } => Source::Spotify,
       Self::Lastfm { .. } => Source::Lastfm,
+      Self::Youtube { .. } => Source::Youtube,
     }
   }
 }
@@ -223,6 +227,37 @@ pub fn translate(
       library,
     } => spotify(&maker, played, *mostly, library, platform),
     Past::Lastfm { scrobbles, library } => lastfm(&maker, scrobbles, library, platform),
+    Past::Youtube { plays } => youtube(&maker, plays, platform),
+  }
+}
+
+/// Heard on another device, at a time nobody knows: YouTube does not see what Riff plays.
+fn youtube(maker: &Maker, plays: &[(Track, i64)], platform: &str) -> Translated {
+  let rows = plays
+    .iter()
+    .map(|(track, at)| {
+      let id = song_id(track, platform);
+      let mut info = maker.info(&id, track, None);
+      // What the parser writes for a length YouTube did not give.
+      if info.seconds == Some(180) {
+        info.seconds = maker.known.song(&id).and_then(|held| held.seconds);
+      }
+      let of = Past1 {
+        kind: DeviceKind::Other,
+        start_ms: *at,
+        heard: None,
+        lasted: None,
+        end: None,
+        picked: false,
+      };
+      let mut listen = maker.listen(id, &of);
+      listen.estimated = true;
+      (listen, info)
+    })
+    .collect();
+  Translated {
+    rows,
+    ..Translated::default()
   }
 }
 

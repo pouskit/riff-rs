@@ -58,6 +58,8 @@ pub const FOR_YOU: Row = "for_you";
 pub const NEXT: Row = "next";
 /// The notes a shuffle is drawn by.
 pub const SHUFFLE: Row = "shuffle";
+/// The "For you" row of an account: its proposals, sorted.
+pub const FOR_YOU_ACCOUNT: Row = "for_you_account";
 
 /// Which songs a row holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,11 @@ pub enum Songs {
   },
   /// These ones, with the note of each: see [`App::taste_notes`]. Nothing else of the question counts.
   Notes(Vec<SongId>),
+  /// Proposed by the account, the first first: `places` of them at most, the reserve fills the others.
+  Guests {
+    ids: Vec<SongId>,
+    places: usize,
+  },
 }
 
 /// A song and its note, `None` for one the engine knows nothing of.
@@ -567,6 +574,22 @@ impl Question {
       Songs::Known => engine.known(&now, self.wanted.places),
       Songs::New => engine.fresh(&now, self.wanted.places),
       Songs::Both { leave } => what_follows::both(engine, &now, self.wanted.places, leave),
+      Songs::Guests { ids, places } => {
+        let mut picks = engine.guests(&now, ids, (*places).min(self.wanted.places));
+        // A column of one song is not left in the middle of the row.
+        if picks.len() > 4 && picks.len() % 4 == 1 {
+          picks.pop();
+        }
+        let mut hidden = now.hidden.to_vec();
+        hidden.extend(picks.iter().map(|pick| pick.song.clone()));
+        let now = Now {
+          hidden: &hidden,
+          ..now
+        };
+        let left = self.wanted.places - picks.len();
+        picks.extend(engine.fresh(&now, left));
+        picks
+      }
       Songs::Notes(songs) => {
         // Of the moment alone: the song that plays says nothing of the order of a list.
         let now = Now {
@@ -829,6 +852,7 @@ impl App {
     match row {
       NOW => self.now_answered(answered),
       FOR_YOU => self.for_you_answered(answered),
+      FOR_YOU_ACCOUNT => self.guests_answered(answered),
       NEXT => self.next_answered(answered),
       _ => Vec::new(),
     }

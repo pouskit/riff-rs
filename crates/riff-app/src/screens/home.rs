@@ -15,13 +15,13 @@ use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::now_row::{MIN_SONGS, NowMessage};
 use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, NOW_SECTION, SettingsMessage, TRENDING};
-use crate::song_mixes::{FROM_LIBRARY, NOTHING_YET, columns};
+use crate::song_mixes::{FROM_ACCOUNT, FROM_LIBRARY, NOTHING_YET, columns};
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
 use crate::ui_ids::named;
 use crate::update::mix_summary;
-use crate::user_data::{DailyMix, SOURCE_TASTE, SavedAlbum, Track};
+use crate::user_data::{DailyMix, SOURCE_TASTE, SavedAlbum, SongMixes, Track};
 use crate::visuals::state::bezier_ease;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -1453,8 +1453,13 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
 /// Cover of a song tile. The songs Riff finds by itself ask for nothing: what is not on the disk stays blank.
 fn tile_cover(app: &App, row_id: HomeRow, track: &Track) -> Option<String> {
   let mixes = app.data.song_mixes.as_ref();
+  // In the row of an account, the covers of YouTube's own songs are shown as they come.
   let proposed = row_id == HomeRow::Songs
-    && mixes.is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE));
+    && mixes.is_some_and(|mixes| {
+      let guest = |id: &str| mixes.because.get(id).is_some_and(|one| one == FROM_ACCOUNT);
+      mixes.source.as_deref() == Some(SOURCE_TASTE)
+        || sorted_account(mixes) && !track.id.as_deref().is_some_and(guest)
+    });
   if proposed || row_id == HomeRow::Now {
     app.quiet_cover_of(track)
   } else {
@@ -1668,6 +1673,11 @@ fn column_header<'a>(whole: String, roles: Roles) -> Element<'a, Message> {
   if cut { tip(header, whole) } else { header }
 }
 
+/// The row of an account, sorted here: each column says why.
+fn sorted_account(mixes: &SongMixes) -> bool {
+  mixes.because.values().any(|reason| reason == FROM_ACCOUNT)
+}
+
 /// Header of a column of "For you": why the engine proposes it, or the artist of its radio.
 fn for_you_header<'a>(
   app: &App,
@@ -1682,6 +1692,7 @@ fn for_you_header<'a>(
     match reason {
       None => app.i18n.t("More to discover").to_string(),
       Some(FROM_LIBRARY) => app.i18n.t("Never played from your library").to_string(),
+      Some(FROM_ACCOUNT) => app.i18n.t("From YouTube Music").to_string(),
       Some(artist) => app
         .i18n
         .t("Because you listened to {artist}")
@@ -1694,7 +1705,8 @@ fn for_you_header<'a>(
 /// "For you": columns of the songs of the same reason, under it.
 fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'a, Message> {
   let mixes = app.data.song_mixes.as_ref();
-  let engine = mixes.is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE));
+  let engine = mixes
+    .is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE) || sorted_account(mixes));
   let columns = mixes.map_or_else(Vec::new, |mixes| columns(songs, &mixes.because));
   let reasons = engine || columns.iter().any(|(_, reason)| reason.is_some());
   let header = if reasons {

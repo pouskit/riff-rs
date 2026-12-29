@@ -520,7 +520,10 @@ pub enum Effect {
   YtmRate(String, Verb),
   YtmLikes,
   /// Token of the `Song mixes` request.
-  YtmSongMixes(u64),
+  /// Opens the page once for the home: its serial, and whether the history is read too.
+  YtmVisit(u64, bool),
+  /// Waits before an opening by itself.
+  YtmDailyWait(Duration),
   /// Opens the YouTube sign-in window (Windows).
   YtmSignIn,
   /// Closes the sign-in window, if one is open.
@@ -3204,6 +3207,12 @@ impl Program {
   fn show_main(&mut self) -> Task<Message> {
     self.system.main_hidden = false;
     self.app.window.main_hidden = false;
+    // A window born hidden shows its home for the first time here.
+    let shown = self.app.window_shown();
+    let shown: Vec<_> = shown
+      .into_iter()
+      .map(|effect| self.run_effect(effect))
+      .collect();
     let deferred = std::mem::take(&mut self.deferred_mode);
     let mut tasks = vec![
       window::set_mode(self.main_window, window::Mode::Windowed),
@@ -3221,6 +3230,7 @@ impl Program {
       self.app.lyrics.mini_open = true;
       tasks.push(open.discard());
     }
+    tasks.extend(shown);
     Task::batch(tasks)
   }
 
@@ -3503,9 +3513,11 @@ impl Program {
           Message::Manage(ManageMessage::YtmLikesRead(read.await.map(Box::new)))
         })
       }
-      Effect::YtmSongMixes(token) => {
-        let read = worker.song_mixes();
-        Task::future(async move { Message::Manage(ManageMessage::YtmMixesRead(token, read.await)) })
+      Effect::YtmVisit(serial, history) => {
+        let read = worker.visit(history);
+        Task::future(async move {
+          Message::Manage(ManageMessage::YtmVisited(serial, read.await.map(Box::new)))
+        })
       }
       _ => Task::none(),
     }
@@ -3519,7 +3531,7 @@ impl Program {
     Task::done(Message::Manage(match effect {
       Effect::YtmRate(video, verb) => ManageMessage::YtmRated(video, verb, Err(closed)),
       Effect::YtmLikes => ManageMessage::YtmLikesRead(Err(closed)),
-      Effect::YtmSongMixes(token) => ManageMessage::YtmMixesRead(token, Err(closed)),
+      Effect::YtmVisit(serial, _) => ManageMessage::YtmVisited(serial, Err(closed)),
       _ => return Task::none(),
     }))
   }
@@ -3649,7 +3661,7 @@ impl Program {
       Effect::YtmForget => forget_account(self.account.take()),
       #[cfg(not(windows))]
       Effect::YtmSignIn | Effect::YtmForget => Task::none(),
-      effect @ (Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmSongMixes(_)) => {
+      effect @ (Effect::YtmRate(..) | Effect::YtmLikes | Effect::YtmVisit(..)) => {
         self.account_request(effect)
       }
       Effect::YtmSignInCancel => {
@@ -4913,7 +4925,11 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     | Effect::YtmForget
     | Effect::YtmRate(..)
     | Effect::YtmLikes
-    | Effect::YtmSongMixes(_) => Task::none(),
+    | Effect::YtmVisit(..) => Task::none(),
+    Effect::YtmDailyWait(delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::Manage(ManageMessage::YtmDailyDue)
+    }),
     Effect::PickPlaylistsJson => pick_dialog().then(|dialog| {
       Task::future(async move {
         let Some(file) = dialog.add_filter("JSON", &["json"]).pick_file().await else {

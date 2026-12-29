@@ -7,6 +7,7 @@ mod card;
 mod engine;
 mod facts;
 mod fresh;
+mod guests;
 mod learn;
 mod list;
 mod listen;

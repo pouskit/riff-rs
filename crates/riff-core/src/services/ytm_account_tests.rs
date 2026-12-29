@@ -64,9 +64,9 @@ fn ids(items: &[Value]) -> Vec<&str> {
 fn a_row_gives_the_song_without_the_play_count() {
   let doc = tabbed(json!([{ "musicShelfRenderer": { "contents": [row(&id(1), "DISLIKE")] } }]));
   let songs = parse_history(&doc).unwrap();
-  assert_eq!(songs[0].rating, Some(Rating::Disliked));
+  assert_eq!(songs[0][0].rating, Some(Rating::Disliked));
   assert_eq!(
-    songs[0].track,
+    songs[0][0].track,
     json!({
       "id": id(1), "title": format!("Title {}", id(1)), "artist": "First & Second", "duration": 235,
       "thumbnail": "https://i.ytimg.com/large",
@@ -218,4 +218,63 @@ fn another_page_is_refused() {
     .page(&first(json!({ "contents": [more("t")] })))
     .unwrap();
   assert_eq!(reader.page(&json!({})), Err(UnexpectedPage));
+}
+
+fn shelf(rows: Vec<Value>) -> Value {
+  json!({ "musicShelfRenderer": { "title": { "runs": [{ "text": "Hier" }] }, "contents": rows } })
+}
+
+fn history_ids(doc: &Value) -> Vec<Vec<String>> {
+  parse_history(doc)
+    .unwrap()
+    .iter()
+    .map(|songs| {
+      songs
+        .iter()
+        .map(|song| song.track["id"].as_str().unwrap().to_string())
+        .collect()
+    })
+    .collect()
+}
+
+#[test]
+fn the_history_keeps_its_periods_and_lists_a_video_once_in_each() {
+  let doc = tabbed(json!([
+    shelf(vec![row(&id(1), LIKED), row(&id(2), NEUTRAL), row(&id(1), LIKED)]),
+    { "musicDescriptionShelfRenderer": {} },
+    shelf(Vec::new()),
+    shelf(vec![row(&id(3), NEUTRAL), row(&id(1), LIKED)]),
+    shelf(vec![row("not a video", NEUTRAL), row(&id(4), NEUTRAL)]),
+  ]));
+  assert_eq!(
+    history_ids(&doc),
+    [vec![id(1), id(2)], vec![id(3), id(1)], vec![id(4)]]
+  );
+  assert_eq!(history_ids(&tabbed(json!([]))), Vec::<Vec<String>>::new());
+}
+
+#[test]
+fn a_hostile_history_stays_within_its_bounds() {
+  let shelves: Vec<Value> = (0..100)
+    .map(|n| shelf(vec![row(&id(n), NEUTRAL)]))
+    .collect();
+  assert_eq!(history_ids(&tabbed(Value::Array(shelves))).len(), 60);
+
+  let long = tabbed(json!([
+    shelf(rows(0..400, NEUTRAL)),
+    shelf(rows(400..900, NEUTRAL))
+  ]));
+  let kept: usize = history_ids(&long).iter().map(Vec::len).sum();
+  assert_eq!(kept, 500);
+
+  let junk = vec![json!({ "messageRenderer": {} }); 1_000];
+  let after = tabbed(json!([shelf(junk), shelf(vec![row(&id(1), NEUTRAL)])]));
+  assert_eq!(
+    history_ids(&after),
+    Vec::<Vec<String>>::new(),
+    "1000 rows looked at"
+  );
+
+  let broken = tabbed(json!([{ "musicShelfRenderer": { "contents": "no" } }, 4, null]));
+  assert_eq!(history_ids(&broken), Vec::<Vec<String>>::new());
 }

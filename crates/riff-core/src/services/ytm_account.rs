@@ -13,6 +13,8 @@ const MAX_MIX_SONGS: usize = 50;
 /// A song row shorter than this is not "Song mixes".
 const MIN_MIX_SONGS: usize = 8;
 const MAX_HISTORY: usize = 500;
+/// Shelves of the history page, one per period.
+const MAX_HISTORY_SHELVES: usize = 60;
 const MAX_LIKED: usize = 5_000;
 /// From this many songs on, YouTube itself may cut the list: never complete.
 const COMPLETE_LIMIT: usize = 4_900;
@@ -174,27 +176,38 @@ pub fn parse_song_mixes(doc: &Value) -> Result<Vec<RatedTrack>, UnexpectedPage> 
   )
 }
 
-/// Songs of the history, most recent first, one entry per video.
+/// The shelves of the history, one per period, most recent first. A shelf lists a video once; the same video may come
+/// back in another one. Their titles depend on the language of the account, so they are not read.
 ///
 /// # Errors
 /// [`UnexpectedPage`] if `doc` is not the history page.
-pub fn parse_history(doc: &Value) -> Result<Vec<RatedTrack>, UnexpectedPage> {
-  let mut seen = HashSet::new();
+pub fn parse_history(doc: &Value) -> Result<Vec<Vec<RatedTrack>>, UnexpectedPage> {
+  let (mut rows, mut kept) = (MAX_ROWS, MAX_HISTORY);
   Ok(
     tab_sections(doc)?
       .iter()
       .filter_map(|section| path(section, &["musicShelfRenderer", "contents"])?.as_array())
-      .flatten()
-      .take(MAX_ROWS)
-      .filter_map(|item| parse_row(item.get(ROW)?))
-      .filter(|song| {
-        song
-          .track
-          .get("id")
-          .and_then(Value::as_str)
-          .is_some_and(|id| seen.insert(id.to_string()))
+      .take(MAX_HISTORY_SHELVES)
+      .map(|items| {
+        let mut seen = HashSet::new();
+        let songs: Vec<RatedTrack> = items
+          .iter()
+          .take(rows)
+          .filter_map(|item| parse_row(item.get(ROW)?))
+          .filter(|song| {
+            song
+              .track
+              .get("id")
+              .and_then(Value::as_str)
+              .is_some_and(|id| seen.insert(id.to_string()))
+          })
+          .take(kept)
+          .collect();
+        rows = rows.saturating_sub(items.len());
+        kept -= songs.len();
+        songs
       })
-      .take(MAX_HISTORY)
+      .filter(|songs| !songs.is_empty())
       .collect(),
   )
 }

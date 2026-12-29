@@ -80,6 +80,8 @@ pub enum Why {
   Beside(SongId),
   /// In the library and never played.
   Library,
+  /// Proposed by the account, see [`crate::Engine::guests`].
+  Guest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

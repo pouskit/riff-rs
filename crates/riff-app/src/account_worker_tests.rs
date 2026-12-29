@@ -187,7 +187,7 @@ async fn a_lost_session_is_not_asked_again() {
   let fake = Fake::new().answers([Ok(out)]);
   let worker = AccountWorker::start(fake.clone());
   for _ in 0..3 {
-    assert_eq!(worker.song_mixes().await, Err(PageError::SignedOut));
+    assert_eq!(worker.visit(true).await, Err(PageError::SignedOut));
     tokio::time::sleep(Duration::from_secs(7200)).await;
   }
   assert_eq!(fake.count("open"), 1);
@@ -244,4 +244,74 @@ async fn stopping_closes_the_page_in_the_middle_of_a_request() {
   worker.stop().await;
   assert_eq!(fake.names(), ["open", "/like/like a", "close"]);
   assert_eq!(click.await, Err(PageError::Closed));
+}
+
+fn home() -> Value {
+  let rows: Vec<Value> = (0..8).map(|n| row(&format!("mix{n:08}"))).collect();
+  json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+    "sectionListRenderer": { "contents": [{ "musicCarouselShelfRenderer": { "contents": rows } }] } } } }] } } })
+}
+
+fn history_page(ids: &[&str]) -> Value {
+  let rows: Vec<Value> = ids.iter().map(|id| row(id)).collect();
+  json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": { "content": {
+    "sectionListRenderer": { "contents": [{ "musicShelfRenderer": { "contents": rows } }] } } } }] } } })
+}
+
+const HOME: &str = "/browse \"FEmusic_home\"";
+const HISTORY: &str = "/browse \"FEmusic_history\"";
+
+#[tokio::test(start_paused = true)]
+async fn a_visit_asks_the_home_then_the_history_with_a_gap_and_nothing_else() {
+  let fake = Fake::new().answers([Ok(home()), Ok(history_page(&["hist0000001"]))]);
+  let worker = AccountWorker::start(fake.clone());
+  let visit = worker.visit(true).await.unwrap();
+  assert_eq!(visit.mixes.len(), 8);
+  let history = visit.history.unwrap().unwrap();
+  assert_eq!(history[0][0]["id"], "hist0000001");
+  tokio::time::sleep(Duration::from_secs(60)).await;
+  assert_eq!(fake.names(), ["open", HOME, HISTORY, "close"]);
+  let log = fake.log.lock().unwrap();
+  assert!(log.events[2].0 > log.events[1].0, "{:?}", log.events);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_visit_without_history_asks_the_home_alone() {
+  let fake = Fake::new().answers([Ok(home())]);
+  let worker = AccountWorker::start(fake.clone());
+  assert_eq!(worker.visit(false).await.unwrap().history, None);
+  tokio::time::sleep(Duration::from_secs(60)).await;
+  assert_eq!(fake.names(), ["open", HOME, "close"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_history_that_fails_keeps_the_mixes_and_ends_the_page_without_a_retry() {
+  let panel = json!({ "actions": [{ "showEngagementPanelEndpoint": {} }] });
+  let fake = Fake::new().answers([Ok(home()), Ok(panel)]);
+  let worker = AccountWorker::start(fake.clone());
+  let visit = worker.visit(true).await.unwrap();
+  assert_eq!(visit.mixes.len(), 8);
+  assert_eq!(visit.history, Some(Err(PageError::Refused)));
+  tokio::time::sleep(Duration::from_secs(10)).await;
+  assert_eq!(fake.names(), ["open", HOME, HISTORY, "close"]);
+  assert_eq!(worker.visit(true).await, Err(PageError::Refused), "paused");
+  assert_eq!(fake.count("open"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unknown_history_page_locks_nothing() {
+  let fake = Fake::new().answers([Ok(home()), Ok(json!({ "contents": {} })), Ok(home())]);
+  let worker = AccountWorker::start(fake.clone());
+  let visit = worker.visit(true).await.unwrap();
+  assert_eq!(visit.history, Some(Err(PageError::Changed)));
+  assert_eq!(worker.visit(false).await.unwrap().mixes.len(), 8);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unknown_home_page_asks_no_history() {
+  let fake = Fake::new().answers([Ok(json!({ "contents": {} }))]);
+  let worker = AccountWorker::start(fake.clone());
+  assert_eq!(worker.visit(true).await, Err(PageError::Changed));
+  tokio::time::sleep(Duration::from_secs(10)).await;
+  assert_eq!(fake.names(), ["open", HOME, "close"]);
 }

@@ -685,7 +685,14 @@ fn an_account_that_fails_hands_over_to_the_engine() {
   app.ui.home.songs_token += 1;
   app.ui.home.radio_wanted = true;
   let token = app.ui.home.songs_token;
-  let effects = app.ytm_mixes_read(token, Err(PageError::Changed));
+  app.ui.manage.youtube.reads.opening = Some(crate::ytm_daily::Opening {
+    serial: 1,
+    token: Some(token),
+    by_itself: false,
+    private: false,
+  });
+  app.settings.ytm_account = true;
+  let effects = app.ytm_visited(1, Err(PageError::Changed));
   assert!(app.ui.home.radio_wanted && app.ui.home.songs_busy);
   let effects = [effects, send(&mut app, Message::CloseMenu, &dir)].concat();
   assert!(asks_nothing(&effects));

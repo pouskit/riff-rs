@@ -318,6 +318,7 @@ impl App {
       settings.settings_cat.clone_from(&kept.settings_cat);
       settings.adv_open = kept.adv_open;
       settings.ytm_account = kept.ytm_account;
+      settings.ytm_daily = kept.ytm_daily;
       settings.private_listening = kept.private_listening;
       settings.proxy_list.clone_from(&kept.proxy_list);
       settings.proxy_enabled = kept.proxy_enabled;

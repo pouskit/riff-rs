@@ -32,6 +32,8 @@ const MAX_FAILURES: usize = 2;
 pub const NOTHING_YET: &str = "Listen to a few songs first: For you learns from them.";
 /// Reason of a song of the library never played, where an artist's name is expected.
 pub const FROM_LIBRARY: &str = "";
+/// Reason of a song proposed by the YouTube Music account: no artist is named so.
+pub const FROM_ACCOUNT: &str = "\n";
 /// Radio of a picked artist: alone, it fills the row, and a refresh must find other songs in it.
 const STARTER_LIMIT: u32 = 50;
 
@@ -315,7 +317,9 @@ pub fn columns<'a>(
 
 /// Songs of one reason follow each other: reasons of three songs or more first, in the order of their best song, then
 /// the others together. No column is left with one song but the last of the row.
-fn arrange(songs: Vec<(Track, Option<String>)>) -> (Vec<Track>, BTreeMap<String, String>) {
+pub(crate) fn arrange(
+  songs: Vec<(Track, Option<String>)>,
+) -> (Vec<Track>, BTreeMap<String, String>) {
   let mut groups: Vec<((bool, String), Vec<usize>)> = Vec::new();
   for (index, (track, reason)) in songs.iter().enumerate() {
     // Without an id, the header of its column could not be found again.
@@ -437,7 +441,7 @@ impl App {
   }
 
   /// Each song of the engine's answer, with the reason its column will name.
-  fn reasons(&self, list: &[Proposal]) -> Vec<(Track, Option<String>)> {
+  pub(crate) fn reasons(&self, list: &[Proposal]) -> Vec<(Track, Option<String>)> {
     let sources: HashSet<&SongId> = list
       .iter()
       .filter_map(|one| match &one.pick.why {
@@ -453,6 +457,7 @@ impl App {
           Why::Beside(source) => named.get(source).cloned(),
           Why::Library => Some(FROM_LIBRARY.to_string()),
           Why::Signal(_) => None,
+          Why::Guest => Some(FROM_ACCOUNT.to_string()),
         };
         (one.track.clone(), reason)
       })
