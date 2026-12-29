@@ -2271,7 +2271,7 @@ mod tests {
     });
     let kept = KeptFetcher::new(open, 200_000, 10_000, 30_000, runtime.handle().clone());
     let mut first = kept.fetch(0, None).unwrap();
-    first.read_exact(&mut vec![0u8; 100]).unwrap();
+    first.read_exact(&mut [0u8; 100]).unwrap();
     drop(first);
     kept.finish();
     let (out, failed) = drain(kept.fetch(0, None).unwrap());

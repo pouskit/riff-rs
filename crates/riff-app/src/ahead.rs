@@ -2,18 +2,81 @@
 //! takes it at the last sample.
 
 use riff_taste::End;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::{App, Effect, SourceEffect};
 use crate::loudness;
 use crate::player::{EndStep, NextStep};
-use crate::stream::{Playable, ResolveError};
+use crate::stream::{self, Playable, Prepared, ResolveError, ResolveOptions};
 use crate::user_data::Track;
 
 /// Time left on the current track from which the following one is asked for.
 const PREPARE_WITHIN: Duration = Duration::from_secs(20);
 /// Time left above which nothing stays prepared.
 const KEEP_WITHIN: f64 = 40.0;
+
+/// Longest a prepared stream is kept.
+const READY_FOR: Duration = Duration::from_secs(3600);
+/// Life its address must have left, in seconds, to be served.
+const EXPIRY_MARGIN: u64 = 600;
+
+/// What "Next", or the next extract of a blind test, would ask for: resolved and opened before it is asked.
+#[derive(Clone)]
+pub(crate) struct Ready {
+  id: u64,
+  track: Track,
+  start: Duration,
+  options: ResolveOptions,
+  /// Playback it was asked behind: one that failed or was used is asked again behind another only.
+  behind: u64,
+  pending: bool,
+  /// `None` while pending, once used, or after a failure.
+  playable: Option<Playable>,
+  expires: Option<u64>,
+  pub(crate) at: Instant,
+}
+
+// A blind test prepares its next extract: nothing of it may reach a log.
+impl std::fmt::Debug for Ready {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Ready")
+  }
+}
+
+impl Ready {
+  /// Same entry, version, cut, quality and network.
+  fn is_for(&self, track: &Track, start: Duration, options: &ResolveOptions) -> bool {
+    track.id == self.track.id
+      && track.url == self.track.url
+      && track.path == self.track.path
+      && track.platform == self.track.platform
+      && track.chosen_video() == self.track.chosen_video()
+      && start == self.start
+      && ResolveOptions {
+        short: false,
+        ..options.clone()
+      } == self.options
+  }
+
+  fn is_fresh(&self) -> bool {
+    let now = SystemTime::now()
+      .duration_since(UNIX_EPOCH)
+      .map_or(0, |since| since.as_secs());
+    self.at.elapsed() < READY_FOR
+      && self
+        .expires
+        .is_none_or(|expires| now.saturating_add(EXPIRY_MARGIN) < expires)
+  }
+}
+
+/// A start asked for, until its first sound.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FirstSound {
+  token: u64,
+  at: Instant,
+  ready: bool,
+  kept: usize,
+}
 
 /// The track prepared behind the current one.
 #[derive(Clone, Debug)]
@@ -174,6 +237,227 @@ impl App {
     effects
   }
 
+  /// What "Next", or the next extract, would ask for, when preparing it helps.
+  pub(crate) fn wanted(&self) -> Option<(Track, Duration, ResolveOptions)> {
+    // Offline, nothing to open. A guest plays what its host says.
+    if self.ui.home.offline || self.jam_is_guest() {
+      return None;
+    }
+    let (next, start) = if self.blind_active() {
+      return None;
+    } else {
+      if self.player.current.is_none()
+        || self.player.repeat
+        || (self.plugins.picks && self.player.shuffle)
+      {
+        return None;
+      }
+      let in_jam = self.jam.is_some();
+      let next = self
+        .player
+        .upcoming(&|track| !in_jam && self.data.is_blocked(track))?;
+      (next.clone(), self.start_of(next))
+    };
+    if next.is_local() || next.is_cached || self.offline_has(&next) {
+      return None;
+    }
+    let Effect::ResolveTrack { track, options, .. } =
+      self.resolve_effect(&next, start, None, false)
+    else {
+      return None;
+    };
+    let options = ResolveOptions {
+      short: false,
+      ..options
+    };
+    Some((*track, start, options))
+  }
+
+  /// Asks for what is wanted, unless it is there or on its way. One preparation at a time.
+  pub(crate) fn prepare_ready(&mut self) -> Option<Effect> {
+    // The engine holds the next track already, or the current one has not been heard long enough.
+    if self.ahead.is_some() || self.player.loading || !self.player.prepare_due() {
+      return None;
+    }
+    if self.ready.as_ref().is_some_and(|ready| ready.pending) {
+      return None;
+    }
+    let (track, start, options) = self.wanted()?;
+    let behind = self.player.track_gen;
+    if self.ready.as_ref().is_some_and(|ready| {
+      ready.is_for(&track, start, &options) && (ready.behind == behind || ready.playable.is_some())
+    }) {
+      return None;
+    }
+    let id = self.next_unique();
+    self.ready = Some(Ready {
+      id,
+      track: track.clone(),
+      start,
+      options: options.clone(),
+      behind,
+      pending: true,
+      playable: None,
+      expires: None,
+      at: Instant::now(),
+    });
+    Some(Effect::Prepare {
+      id,
+      track: Box::new(track),
+      options,
+      start,
+    })
+  }
+
+  pub(crate) fn ready_resolved(
+    &mut self,
+    id: u64,
+    result: Result<Prepared, ResolveError>,
+  ) -> Vec<Effect> {
+    if !self
+      .ready
+      .as_ref()
+      .is_some_and(|ready| ready.pending && ready.id == id)
+    {
+      return Vec::new();
+    }
+    let wanted = self.wanted();
+    let Some(ready) = &mut self.ready else {
+      return Vec::new();
+    };
+    ready.pending = false;
+    if !wanted.is_some_and(|(track, start, options)| ready.is_for(&track, start, &options)) {
+      self.ready = None;
+      return self.prepare_ready().into_iter().collect();
+    }
+    match result {
+      Ok(Prepared { playable, expires }) => {
+        ready.playable = Some(playable);
+        ready.expires = expires;
+        ready.at = Instant::now();
+      }
+      // The reason may name the track: the real attempt reports its own.
+      Err(_) => tracing::warn!("track not prepared"),
+    }
+    Vec::new()
+  }
+
+  /// Drops the bytes of what would no longer be asked for.
+  pub(crate) fn check_ready(&mut self) {
+    // Between two extracts, the next one is what was prepared: nothing to compare with.
+    if self.blind_active()
+      || !self
+        .ready
+        .as_ref()
+        .is_some_and(|ready| ready.playable.is_some())
+    {
+      return;
+    }
+    let wanted = self.wanted();
+    if let Some(ready) = &self.ready
+      && !wanted.is_some_and(|(track, start, options)| ready.is_for(&track, start, &options))
+    {
+      self.ready = None;
+    }
+  }
+
+  /// The prepared stream for this request, a single time.
+  fn take_ready(
+    &mut self,
+    track: &Track,
+    start: Duration,
+    options: &ResolveOptions,
+  ) -> Option<Playable> {
+    let ready = self.ready.as_mut()?;
+    if !ready.is_for(track, start, options) || !ready.is_fresh() {
+      return None;
+    }
+    ready.playable.take()
+  }
+
+  /// Answers at once the requests for a stream that was prepared.
+  pub(crate) fn serve_ready(&mut self, effects: &mut [Effect]) {
+    for effect in effects {
+      let served = match effect {
+        Effect::ResolveTrack {
+          token,
+          track,
+          options,
+          start,
+          crossfade,
+        } => self
+          .take_ready(track, *start, options)
+          .map(|playable| Effect::ServeTrack {
+            token: *token,
+            start: *start,
+            crossfade: *crossfade,
+            source: SourceEffect(playable.source),
+            loudness: playable.loudness,
+          }),
+        Effect::ResolveNext { id, track, options } => self
+          .ahead
+          .as_ref()
+          .filter(|ahead| ahead.id == *id)
+          .map(|ahead| ahead.start)
+          .and_then(|start| self.take_ready(track, start, options))
+          .map(|playable| Effect::ServeNext {
+            id: *id,
+            source: SourceEffect(playable.source),
+            loudness: playable.loudness,
+          }),
+        _ => None,
+      };
+      if let Some(served) = served {
+        *effect = served;
+      }
+    }
+  }
+
+  /// A start without a fade: its first sound is timed.
+  pub(crate) fn await_first_sound(&mut self, effects: &[Effect]) {
+    let at = Instant::now();
+    let found = effects.iter().find_map(|effect| match effect {
+      Effect::ResolveTrack {
+        token,
+        crossfade: None,
+        ..
+      } => Some(FirstSound {
+        token: *token,
+        at,
+        ready: false,
+        kept: 0,
+      }),
+      Effect::ServeTrack {
+        token,
+        crossfade: None,
+        source,
+        ..
+      } => Some(FirstSound {
+        token: *token,
+        at,
+        ready: true,
+        kept: stream::kept_len(&source.0),
+      }),
+      _ => None,
+    });
+    if found.is_some() {
+      self.first_sound = found;
+    }
+  }
+
+  pub(crate) fn log_first_sound(&mut self) {
+    if let Some(first) = self.first_sound.take()
+      && first.token == self.player.token
+    {
+      tracing::info!(
+        ms = u64::try_from(first.at.elapsed().as_millis()).unwrap_or(u64::MAX),
+        ready = first.ready,
+        kept = first.kept,
+        "first sound"
+      );
+    }
+  }
+
   /// The engine has moved to the prepared track by itself: the app follows, or takes it back.
   pub(crate) fn advanced(&mut self, id: u64) -> Vec<Effect> {
     let follows = self.ahead.as_ref().is_some_and(|ahead| {
@@ -223,3 +507,7 @@ impl App {
     effects
   }
 }
+
+#[cfg(test)]
+#[path = "ready_tests.rs"]
+mod tests;

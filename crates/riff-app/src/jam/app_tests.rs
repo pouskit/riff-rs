@@ -435,6 +435,19 @@ fn a_gapless_change_of_the_host_counts_as_a_start() {
 
 // ---- Guest ----
 
+#[test]
+fn a_guest_prepares_no_next_track() {
+  let (mut app, _, _) = guest(&AB, 0, 0, true, Vec::new());
+  loaded(&mut app);
+  let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
+  assert!(app.jam_is_guest());
+  assert!(
+    !effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::Prepare { .. }))
+  );
+}
+
 /// Guest connected: queue a, b; the `entries` set gives `(id, platform)`; `current` is the index played.
 fn guest(
   entries: &[(&str, &str)],
