@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 - **Private listening:** in the "…" menu of the playing track or in Settings, Integrations: what you play stays out of your history, statistics, month figures and recent searches, and is not sent to Last.fm or Discord. It stays on until you switch it off, with an icon in the playback bar.
 - **Listening log:** Riff now notes each listen with its time on your computer (`listen-log.json`, 36 months kept), for the recommendations to come. Never sent; "Clear history" empties it. See `docs/PRIVACY.md`.
+- **Past listens:** the history of a Google Takeout file, and now the listening history of Spotify ("Import from Spotify", "Export files"), enter your listening log with the date and hour of each listen, once even if you import the file twice. Riff asks where you mostly listened when the file does not say. The Spotify files are read on your computer and nothing of them is sent; their IP address and user name are never copied.
 - **Taskbar buttons (Windows):** hovering the icon of Riff in the taskbar shows previous, play or pause, and next under the preview.
 - **Blind test:** "Blind test" on a playlist or on the liked tracks plays 10 extracts of 10 seconds with four answers each, and counts a score. Until the reveal, the bar, Discord, the media controls and the plugins only see "Blind test"; history and statistics are left as they were, and the queue comes back at the end. In a Jam, the host leads: everyone hears the same extract, answers on their own screen and is ranked; a guest with an older Riff hears the extracts but cannot answer.
 - **Karaoke:** "Vocal removal" in the lyrics style panel sets how much of the voice is taken away, from 30 to 100 % (90 by default).
@@ -47,7 +48,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
-- **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
+-- **Next track at once:** "Next", and each extract of a blind test but the first, start almost without a wait: Riff opens the following track ahead, once you have heard 5 seconds of the current one (about 0.5 MB).
+ **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
 - **Daily Mixes** have their own home row and are filled from the YouTube Music radios read to group their artists.
 - A song without a radio now gets the radio of its artist. The Deezer recommendation engine is gone: Deezer no longer receives anything for recommendations or radio. Plugins keep `vibe`, answered from YouTube Music radios.
 - **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
