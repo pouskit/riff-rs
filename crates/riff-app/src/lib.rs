@@ -31,6 +31,7 @@ pub mod library_search;
 pub mod link;
 pub mod list_actions;
 pub mod list_keys;
+pub mod listen_log;
 pub mod listen_months;
 pub mod listen_stats;
 pub mod loudness;

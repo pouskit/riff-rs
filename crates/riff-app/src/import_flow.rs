@@ -265,6 +265,10 @@ impl App {
         | Effect::CloseListenStats(_)
         | Effect::WriteListenMonths(..)
         | Effect::CloseListenMonths(_)
+        | Effect::ReadListenLog(_)
+        | Effect::WriteListenLog(_)
+        | Effect::ReplaceListenLog(_)
+        | Effect::CloseListenLog(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),
@@ -284,6 +288,8 @@ impl App {
     effects.extend(self.sync_track_sound());
     effects.extend(self.startup_proxy());
     effects.extend(self.start_home());
+    // Before the resume: it seeds from the history as the last session left it.
+    effects.extend(self.read_listen_log());
     // After the first screen: any network translation never starts earlier.
     if self.settings.ui_lang != "en" {
       effects.push(Effect::LoadLanguage(self.settings.ui_lang.clone()));

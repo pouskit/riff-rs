@@ -33,6 +33,9 @@ pub struct Stat {
   pub first: i64,
   pub last: i64,
   pub last_skip: i64,
+  /// Its listens came from an imported history: not heard on this computer.
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  pub imported: bool,
 }
 
 impl Stat {
@@ -86,6 +89,7 @@ impl Stat {
       first: date("first"),
       last: date("last"),
       last_skip: date("lastSkip"),
+      imported: entry.get("imported").and_then(Value::as_bool) == Some(true),
     })
   }
 
@@ -166,6 +170,7 @@ impl ListenStats {
         stat.plays = heard.plays;
         stat.first = heard.first;
         stat.last = stat.last.max(heard.last);
+        stat.imported = true;
       }
     }
     self.trim();
@@ -400,6 +405,15 @@ impl Listen {
     }
     sound.idle_end = idle;
     sound.muted = muted;
+  }
+
+  /// What sounded so far, still open.
+  #[must_use]
+  pub fn sounding(&self) -> Option<Heard> {
+    self.sound.as_ref().map(|sound| Heard {
+      kept: self.kept,
+      ..sound.clone()
+    })
   }
 
   /// What sounded, given once: a sound after it opens another.

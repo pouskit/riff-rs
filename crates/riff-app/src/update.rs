@@ -1002,13 +1002,19 @@ impl App {
   fn clear_listening(&mut self) -> Vec<Effect> {
     self.stats = ListenStats::default();
     self.months = ListenMonths::default();
+    // What sounded of the current song is forgotten: the rest of it is another listen.
     if let Some(listen) = &mut self.listen {
       listen.counted = false;
+      listen.close();
     }
     if self.screen == Screen::Listening {
       self.refresh_listening();
     }
-    vec![self.stats_write(), self.months_write()]
+    vec![
+      self.stats_write(),
+      self.months_write(),
+      self.clear_listen_log(),
+    ]
   }
 
   /// Figures of the "Your listening" page. Each row takes the saved copy of its track when there is one, for its
@@ -1173,10 +1179,10 @@ impl App {
   }
 
   /// Hook: a playback that sounded is over, counted or not. Never the masked track of a blind test.
-  fn listen_closed(&mut self, _heard: Box<Heard>, _end: End) -> Vec<Effect> {
+  fn listen_closed(&mut self, heard: Box<Heard>, end: End) -> Vec<Effect> {
     #[cfg(test)]
-    self.told.push(Told::Closed(_heard, _end));
-    Vec::new()
+    self.told.push(Told::Closed(heard.clone(), end));
+    self.log_listen(&heard, end)
   }
 
   /// Ends the listen being measured, told once and only if it sounded. `end`: the reason, unless the track was

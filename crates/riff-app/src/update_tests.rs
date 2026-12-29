@@ -4502,10 +4502,10 @@ fn the_end_of_a_trim_loops_back_to_its_start_in_repeat_mode() {
     effects,
     vec![
       Effect::AudioSeek(Duration::from_secs(5)),
-      Effect::SaveResumePosition(ResumePosition::new(
-        "ytmusic:a".into(),
-        Duration::from_secs(5)
-      )),
+      Effect::SaveResumePosition(ResumePosition {
+        open: app.open_listen(),
+        ..ResumePosition::new("ytmusic:a".into(), Duration::from_secs(5))
+      }),
     ]
   );
   assert_eq!(current_id(&app), "a");

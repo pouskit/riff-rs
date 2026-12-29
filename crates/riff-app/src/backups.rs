@@ -3,6 +3,7 @@
 
 use crate::app::{App, Effect};
 use crate::i18n::I18n;
+use crate::listen_log::{self, ListenLog, Parsed};
 use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, ListenStats};
 use crate::settings::NativeSettings;
@@ -11,10 +12,11 @@ use crate::widgets::toast::ToastKind;
 use jiff::ZonedDateTime;
 use jiff::civil::{Date, DateTime};
 use riff_core::backup::{self, Daily, Entry, Files, ReadError, Reason};
-use riff_core::persist::{CURRENT_VERSION, Store, parse_object};
+use riff_core::persist::{self, CURRENT_VERSION, Store, parse_object};
 use serde_json::{Map, Value};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The daily copy of this session.
 pub(crate) static DAILY: Daily = Daily::new();
@@ -33,6 +35,21 @@ pub struct Snapshot {
   pub settings: NativeSettings,
   pub stats: ListenStats,
   pub months: ListenMonths,
+  /// `None` until read: the file says it then.
+  pub log: Option<Arc<ListenLog>>,
+}
+
+/// `files` with those of the listening log that only the disk holds: the archive, and the log not read yet.
+fn with_log(dir: &Path, mut files: Files) -> Files {
+  for name in [backup::LOG, backup::LOG_ARCHIVE] {
+    if files.iter().any(|(held, _)| *held == name) {
+      continue;
+    }
+    if let persist::Read::Bytes(bytes) = persist::read(&dir.join(name), persist::MAX_FILE_BYTES) {
+      files.push((name, bytes));
+    }
+  }
+  files
 }
 
 impl Snapshot {
@@ -48,6 +65,9 @@ impl Snapshot {
     }
     files.push((backup::STATS, self.stats.to_json()));
     files.push((backup::MONTHS, self.months.to_json()));
+    if let Some(log) = &self.log {
+      files.push((backup::LOG, log.to_json()));
+    }
     files
   }
 }
@@ -66,6 +86,9 @@ pub struct Restored {
   pub settings: Option<NativeSettings>,
   pub stats: Option<ListenStats>,
   pub months: Option<ListenMonths>,
+  /// `None`: the copy has no log, the current one stays.
+  pub log: Option<ListenLog>,
+  pub archive: Option<Vec<u8>>,
 }
 
 pub const UNREADABLE: &str = "This backup can't be read";
@@ -102,9 +125,24 @@ pub fn copy_before_import(dir: &Path, current: &Snapshot) -> bool {
   made(backup::create(
     dir,
     Reason::Import,
-    current.files(),
+    with_log(dir, current.files()),
     &ZonedDateTime::now(),
   ))
+}
+
+/// A log file of a copy, readable by this version.
+fn log_file<'a>(
+  files: &'a Files,
+  name: &str,
+) -> Result<Option<(&'a [u8], ListenLog)>, &'static str> {
+  let Some((_, bytes)) = files.iter().find(|(file, _)| *file == name) else {
+    return Ok(None);
+  };
+  match listen_log::parse(bytes) {
+    Some(Parsed::Log(log)) => Ok(Some((bytes, log))),
+    Some(Parsed::Newer) => Err(NEWER),
+    None => Err(UNREADABLE),
+  }
 }
 
 /// A file of a copy as an object this version can read.
@@ -134,6 +172,8 @@ impl Restored {
         .map(|map| ListenStats::from_map(&map)),
       months: object(files, backup::MONTHS, listen_months::VERSION)?
         .map(|map| ListenMonths::from_map(&map)),
+      log: log_file(files, backup::LOG)?.map(|(_, log)| log),
+      archive: log_file(files, backup::LOG_ARCHIVE)?.map(|(bytes, _)| bytes.to_vec()),
     })
   }
 }
@@ -174,7 +214,7 @@ pub fn restore(job: &RestoreJob) -> Result<Restored, &'static str> {
   backup::create(
     &job.dir,
     Reason::Restore,
-    current.files(),
+    with_log(&job.dir, current.files()),
     &ZonedDateTime::now(),
   )
   .map_err(failed)?;
@@ -216,6 +256,7 @@ impl App {
       settings: self.settings.clone(),
       stats: self.stats.clone(),
       months: self.months.clone(),
+      log: self.journal.read_log(),
     }
   }
 
@@ -292,6 +333,9 @@ impl App {
     }
     if let Some(months) = restored.months {
       self.months = months;
+    }
+    if let Some(log) = restored.log {
+      effects.push(self.restore_listen_log(log, restored.archive));
     }
     // It points into the history that was replaced.
     self.history_added = None;

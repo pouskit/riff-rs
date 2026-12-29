@@ -6,6 +6,7 @@
 //! celle de l'utilisateur.
 
 use crate::app::{App, Effect, Message};
+use crate::listen_log::OpenListen;
 use crate::player::{Asked, NextStep, PlayerState};
 use crate::user_data::Track;
 use riff_audio::Event as AudioEvent;
@@ -147,6 +148,13 @@ pub struct ResumePosition {
   pub version: u32,
   pub track: String,
   pub position_ms: u64,
+  /// The listen heard now, for a stop that closes nothing.
+  #[serde(
+    default,
+    skip_serializing_if = "Option::is_none",
+    deserialize_with = "or_default"
+  )]
+  pub open: Option<OpenListen>,
 }
 
 impl ResumePosition {
@@ -156,6 +164,7 @@ impl ResumePosition {
       version: FORMAT,
       track,
       position_ms: u64::try_from(at.as_millis()).unwrap_or(u64::MAX),
+      open: None,
     }
   }
 }
@@ -364,6 +373,31 @@ pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
   })
 }
 
+/// The listen the last session left open in `dir`.
+#[must_use]
+pub fn open_listen(dir: &Path) -> Option<OpenListen> {
+  read_versioned::<ResumePosition>(&dir.join(POSITION_FILE))?.open
+}
+
+/// Empties the open listen of the position file: the one that started at `start`, or whatever it is.
+pub fn drop_open(dir: &Path, start: Option<i64>) {
+  let _io = KEEPER.get().map(|keeper| lock(&keeper.io));
+  let path = dir.join(POSITION_FILE);
+  let Some(mut position) = read_versioned::<ResumePosition>(&path) else {
+    return;
+  };
+  let meant = position
+    .open
+    .as_ref()
+    .is_some_and(|open| start.is_none_or(|start| start == open.start_ms));
+  if meant {
+    position.open = None;
+    if let Err(err) = write_json(&path, &position) {
+      tracing::warn!(error = %err, "writing the playback state");
+    }
+  }
+}
+
 /// Writes `value` without ever leaving a half-written file.
 fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
   riff_core::persist::write_atomic(path, &serde_json::to_vec(value)?)
@@ -512,6 +546,8 @@ pub struct ResumeTracker {
   /// Token and position of the last saved position.
   position: Option<(u64, Duration)>,
   was_playing: bool,
+  /// The last saved position carries an open listen.
+  open_saved: bool,
   /// Position to restart the restored track at, until the resume has started.
   armed: Option<Duration>,
   missing: bool,
@@ -528,6 +564,7 @@ impl Default for ResumeTracker {
       token: 0,
       position: None,
       was_playing: false,
+      open_saved: false,
       armed: None,
       missing: false,
       pending: None,
@@ -754,14 +791,32 @@ impl App {
       }
       _ => watch.tick,
     };
-    if due && let Some(track) = &self.player.current {
+    // A listen that was closed or forgotten leaves the file without waiting for the position to move.
+    let closed = self.resume.open_saved && !self.sounding();
+    if (due || closed)
+      && let Some(save) = self.position_save(at)
+    {
       self.resume.position = Some((token, at));
-      saves.push(Effect::SaveResumePosition(ResumePosition::new(
-        track.canonical_id(&self.data.platform),
-        at,
-      )));
+      saves.push(save);
     }
     saves
+  }
+
+  /// The position write of the current track at `at`, with the listen still open.
+  fn position_save(&mut self, at: Duration) -> Option<Effect> {
+    let track = self.player.current.as_ref()?;
+    let mut position = ResumePosition::new(track.canonical_id(&self.data.platform), at);
+    position.open = self.open_listen();
+    self.resume.open_saved = position.open.is_some();
+    Some(Effect::SaveResumePosition(position))
+  }
+
+  /// At close, the open listen leaves the position file before the window goes.
+  pub(crate) fn forget_open_listen(&mut self) -> Option<Effect> {
+    if !self.resume.open_saved || self.jam.is_some() || self.blind_active() {
+      return None;
+    }
+    self.position_save(self.resume_position())
   }
 }
 

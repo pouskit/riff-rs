@@ -21,8 +21,10 @@ pub const USER_DATA: &str = "user-data.json";
 pub const SETTINGS: &str = "native-settings.json";
 pub const STATS: &str = "listen-stats.json";
 pub const MONTHS: &str = "listen-months.json";
+pub const LOG: &str = "listen-log.json";
+pub const LOG_ARCHIVE: &str = "listen-log-archive.json";
 /// The only files a copy holds, in the order they are stored.
-pub const FILES: [&str; 4] = [USER_DATA, SETTINGS, STATS, MONTHS];
+pub const FILES: [&str; 6] = [USER_DATA, SETTINGS, STATS, MONTHS, LOG, LOG_ARCHIVE];
 
 const EXTENSION: &str = ".riffbackup";
 /// Local time at the start of a name: sorts like the dates.
