@@ -22,6 +22,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# The recommendation engine stays fast in tests: they build years of listening.
+[profile.dev.package.riff-taste]
+opt-level = 3
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
