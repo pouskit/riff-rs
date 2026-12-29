@@ -364,18 +364,20 @@ fn refresh_reads_the_account_row_and_falls_back_on_the_local_one() {
   assert_eq!(mixes.source.as_deref(), Some("account"));
   assert_eq!(mixes.tracks.len(), 19, "a blocked song is left out");
   assert!(!app.ui.home.songs_busy);
-  assert!(app.generate_song_mixes(false).is_empty(), "kept all day");
+  app.generate_song_mixes(false);
+  assert!(!app.ui.home.songs_busy, "kept all day");
 
   app.data.add_favorites(&[song(VIDEO)], 1);
   let token = refresh(&mut app);
-  let effects = send(
+  send(
     &mut app,
     ManageMessage::YtmMixesRead(token, Err(PageError::TimedOut)),
   );
-  assert!(
-    effects
-      .iter()
-      .any(|effect| matches!(effect, Effect::GenerateSongMixes(_)))
+  assert!(app.ui.home.songs_busy, "the engine takes over");
+  let asked = app.ui.home.songs_asked.as_ref();
+  assert_eq!(
+    asked.map(|asked| asked.token),
+    Some(app.ui.home.songs_token)
   );
 }
 

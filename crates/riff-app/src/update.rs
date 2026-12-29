@@ -14,8 +14,9 @@ use crate::daily_mixes::{self, MIX_MIN_TRACKS};
 use crate::prefs::{Category, DAILY_MIXES, FOR_YOU};
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
-use crate::song_mixes::{self, SONG_MIX_MIN};
+use crate::song_mixes::{self, NOTHING_YET, SONG_MIX_MIN};
 use crate::stream::{self, Playable, ResolveError, ResolveOptions};
+use crate::taste;
 use crate::theme::{icons, tokens};
 use crate::track_sort;
 use crate::ui::{
@@ -24,8 +25,8 @@ use crate::ui::{
 };
 use crate::undo::Undo;
 use crate::user_data::{
-  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SavedAlbum, SongMixes, SortMode, Track,
-  UserData, is_youtube_id,
+  AlbumKind, DailyMix, DailyMixes, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum,
+  SongMixes, SortMode, Track, UserData, is_youtube_id,
 };
 use crate::widgets::list_focus::RowKey;
 use crate::widgets::menu::{Menu, MenuItem};
@@ -36,7 +37,7 @@ use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
-use riff_taste::{End, Origin};
+use riff_taste::{End, Origin, Usage};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -1028,6 +1029,12 @@ impl App {
     ];
     effects.extend(self.neighbours_clear());
     effects.push(self.taste_clear());
+    // The engine forgot the question of "For you" too: nothing will answer it.
+    let asked = self.ui.home.songs_asked.take();
+    if asked.is_some_and(|asked| asked.token == self.ui.home.songs_token) {
+      self.ui.home.songs_busy = false;
+      self.ui.home.radio_wanted = false;
+    }
     effects
   }
 
@@ -2301,12 +2308,13 @@ impl App {
       self.ui.home.radio_wanted = true;
       return Vec::new();
     }
-    let effects = self.generate_song_mixes(true);
-    self.ui.home.radio_wanted = !effects.is_empty();
-    if effects.is_empty() && !self.ui.home.offline && self.home_section_shown(FOR_YOU) {
-      return vec![toast_effect("Save at least 5 tracks to tune For you")];
+    self.generate_song_mixes(true);
+    self.ui.home.radio_wanted = self.ui.home.songs_busy;
+    // The section is there, so the engine failed.
+    if !self.ui.home.songs_busy && self.home_section_shown(FOR_YOU) {
+      return vec![toast_effect("Couldn't load recommendations")];
     }
-    effects
+    Vec::new()
   }
 
   /// After the first screen: home, without network before.
@@ -2351,7 +2359,7 @@ impl App {
   pub(crate) fn home_loads(&mut self) -> Vec<Effect> {
     let mut effects = self.trending_loads();
     effects.extend(self.generate_mixes(false));
-    effects.extend(self.generate_song_mixes(false));
+    self.generate_song_mixes(false);
     effects
   }
 
@@ -3214,42 +3222,45 @@ impl App {
       .is_some_and(|current| blocked(&self.data, current))
   }
 
-  /// The "For you" row, once a day and on refresh: background radios of six known songs.
-  pub(crate) fn generate_song_mixes(&mut self, refresh: bool) -> Vec<Effect> {
-    if !self.home_section_shown(FOR_YOU) || self.ui.home.songs_busy || self.ui.home.offline {
-      return Vec::new();
+  /// The "For you" row, once a day, on refresh and while it is empty: asked of the engine, on this computer.
+  pub(crate) fn generate_song_mixes(&mut self, refresh: bool) {
+    if !self.home_section_shown(FOR_YOU) || self.ui.home.songs_busy {
+      return;
     }
     let today = self.today();
     let current = self.data.song_mixes.as_ref().filter(|mixes| {
       mixes.day.as_deref() == Some(today.as_str()) && mixes.tracks.len() >= SONG_MIX_MIN
     });
     if current.is_some() && !refresh {
-      return Vec::new();
+      return;
     }
     let count = current.map_or(0, |mixes| mixes.refresh.saturating_add(1));
-    let now = self.clock.ms();
-    let avoid = self.data.wave_avoid(now);
-    let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
-    let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
-    // Nothing to ask for the picked artists (blocked since): their card comes back.
-    self.ui.home.starter.failed = seeds.is_empty() && !self.data.starter_artists.is_empty();
-    if seeds.is_empty() {
-      return Vec::new();
+    let wanted = taste::Wanted {
+      places: SONG_MIX_MAX,
+      usage: Usage::Home,
+      songs: taste::Songs::New,
+      hidden: Vec::new(),
+      discover: self.data.discovery,
+      draw: u32::try_from(count).unwrap_or_default(),
+    };
+    let asked = self.ask_taste(taste::FOR_YOU, wanted);
+    // No engine: the card of the picked artists comes back.
+    self.ui.home.starter.failed = !asked && !self.data.starter_artists.is_empty();
+    if !asked {
+      return;
     }
     self.ui.home.songs_busy = true;
     self.ui.home.songs_token += 1;
-    vec![Effect::GenerateSongMixes(Box::new(song_mixes::Job {
+    self.ui.home.songs_asked = Some(song_mixes::Asked {
       token: self.ui.home.songs_token,
       day: today,
       refresh: count,
-      seeds,
-      avoid,
-      rules,
-    }))]
+      quiet: false,
+    });
   }
 
   /// A reply for an older request, another day, or too few songs changes nothing.
-  fn song_mixes_ready(&mut self, token: u64, mut mixes: SongMixes) -> Vec<Effect> {
+  pub(crate) fn song_mixes_ready(&mut self, token: u64, mut mixes: SongMixes) -> Vec<Effect> {
     if token != self.ui.home.songs_token {
       return Vec::new();
     }
@@ -3260,7 +3271,11 @@ impl App {
     if mixes.day.as_deref() != Some(self.today().as_str()) || mixes.tracks.len() < SONG_MIX_MIN {
       let picked = !self.data.starter_artists.is_empty();
       self.ui.home.starter.failed = picked;
-      if (wanted && self.song_tracks().is_empty()) || (picked && self.starter_card_shown()) {
+      let nothing = wanted && self.song_tracks().is_empty();
+      if nothing && mixes.source.as_deref() == Some(SOURCE_TASTE) {
+        return vec![toast_effect(NOTHING_YET)];
+      }
+      if nothing || (picked && self.starter_card_shown()) {
         return vec![toast_effect("Couldn't load recommendations")];
       }
       return Vec::new();
@@ -3284,7 +3299,7 @@ impl App {
   }
 
   /// End of a home request. After a network return, the last one asks again for what is still missing.
-  fn home_settled(&mut self) -> Vec<Effect> {
+  pub(crate) fn home_settled(&mut self) -> Vec<Effect> {
     let home = &mut self.ui.home;
     if !home.reload || home.trending_loading || home.mixes_busy || home.songs_busy {
       return Vec::new();
@@ -3697,7 +3712,10 @@ impl App {
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
     match screen {
-      Screen::Home if self.ui.home.started => vec![Effect::CheckNetwork],
+      Screen::Home if self.ui.home.started => {
+        self.retry_for_you();
+        vec![Effect::CheckNetwork]
+      }
       Screen::Explore => {
         self.explore_opened();
         let mut effects = vec![Effect::CheckNetwork];
@@ -4254,13 +4272,13 @@ Platform: {}
       // `#btn-regen-mixes`: new mixes, then a new "For you" row, if none is running.
       UiMessage::HomeRefresh => {
         let mut effects = vec![Effect::CheckNetwork];
-        if self.ui.home.offline {
-          return effects;
+        // "For you" is drawn here: it needs no network.
+        if !self.ui.home.offline {
+          effects.extend(self.generate_mixes(true));
         }
-        effects.extend(self.generate_mixes(true));
         match self.ytm_song_mixes() {
           Some(effect) => effects.push(effect),
-          None => effects.extend(self.generate_song_mixes(true)),
+          None => self.generate_song_mixes(true),
         }
         effects
       }
