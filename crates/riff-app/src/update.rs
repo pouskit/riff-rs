@@ -653,6 +653,7 @@ impl App {
       .is_none_or(|listen| listen.generation != self.player.track_gen)
     {
       self.listen = Some(self.new_listen());
+      self.taste_started();
     }
     let mut effects = ended;
     effects.extend([self.data_changed(), self.state_effect(false)]);
@@ -1026,6 +1027,7 @@ impl App {
       self.clear_listen_log(),
     ];
     effects.extend(self.neighbours_clear());
+    effects.push(self.taste_clear());
     effects
   }
 

@@ -7,6 +7,7 @@ use crate::listen_log::{self, ListenLog, Parsed};
 use crate::listen_months::{self, ListenMonths};
 use crate::listen_stats::{self, ListenStats};
 use crate::settings::NativeSettings;
+use crate::taste;
 use crate::user_data::UserData;
 use crate::widgets::toast::ToastKind;
 use jiff::ZonedDateTime;
@@ -37,11 +38,14 @@ pub struct Snapshot {
   pub months: ListenMonths,
   /// `None` until read: the file says it then.
   pub log: Option<Arc<ListenLog>>,
+  /// The same.
+  pub taste: Option<taste::Saved>,
 }
 
-/// `files` with those of the listening log that only the disk holds: the archive, and the log not read yet.
+/// `files` with those that only the disk holds: the archive of the listening log, the log and the taste not read
+/// yet.
 fn with_log(dir: &Path, mut files: Files) -> Files {
-  for name in [backup::LOG, backup::LOG_ARCHIVE] {
+  for name in [backup::TASTE, backup::LOG, backup::LOG_ARCHIVE] {
     if files.iter().any(|(held, _)| *held == name) {
       continue;
     }
@@ -65,6 +69,9 @@ impl Snapshot {
     }
     files.push((backup::STATS, self.stats.to_json()));
     files.push((backup::MONTHS, self.months.to_json()));
+    if let Some(taste) = &self.taste {
+      files.push((backup::TASTE, taste.to_json()));
+    }
     if let Some(log) = &self.log {
       files.push((backup::LOG, log.to_json()));
     }
@@ -89,6 +96,8 @@ pub struct Restored {
   /// `None`: the copy has no log, the current one stays.
   pub log: Option<ListenLog>,
   pub archive: Option<Vec<u8>>,
+  /// `None`: not in the copy, or unreadable, which keeps nothing else from coming back.
+  pub taste: Option<taste::Saved>,
 }
 
 pub const UNREADABLE: &str = "This backup can't be read";
@@ -174,6 +183,10 @@ impl Restored {
         .map(|map| ListenMonths::from_map(&map)),
       log: log_file(files, backup::LOG)?.map(|(_, log)| log),
       archive: log_file(files, backup::LOG_ARCHIVE)?.map(|(bytes, _)| bytes.to_vec()),
+      taste: object(files, backup::TASTE, taste::VERSION)
+        .ok()
+        .flatten()
+        .map(|map| taste::Saved::from_map(&map)),
     })
   }
 }
@@ -257,6 +270,7 @@ impl App {
       stats: self.stats.clone(),
       months: self.months.clone(),
       log: self.journal.read_log(),
+      taste: self.taste.saved(),
     }
   }
 
@@ -338,6 +352,10 @@ impl App {
     if let Some(log) = restored.log {
       effects.push(self.restore_listen_log(log, restored.archive));
     }
+    if let Some(taste) = restored.taste {
+      self.taste_restored(taste);
+    }
+    self.taste_replaced();
     // The statistics it would give back were replaced.
     if let Some(listen) = &mut self.listen {
       listen.stat_before = None;

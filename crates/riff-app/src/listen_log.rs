@@ -30,7 +30,7 @@ pub const ARCHIVE_NAME: &str = backup::LOG_ARCHIVE;
 const VERSION: u64 = 1;
 pub const MAX_LISTENS: usize = 200_000;
 const MAX_TEXT: usize = 300;
-const MAX_KEY: usize = 600;
+pub(crate) const MAX_KEY: usize = 600;
 /// Two files fit beside the library in a backup, and each is read back under the limit of a file.
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const DAY_MS: i64 = 86_400_000;
@@ -1242,6 +1242,7 @@ impl App {
       return Vec::new();
     }
     self.settings.private_listening = on;
+    self.taste_private();
     let over = self
       .listen
       .as_ref()
@@ -1327,8 +1328,10 @@ impl App {
       unread.waiting.push((listen, info));
       return Vec::new();
     }
+    let start_ms = listen.start.ms;
     Arc::make_mut(&mut self.journal.log).push(listen, info);
     self.journal.touched = true;
+    self.taste_heard(start_ms);
     vec![self.write_listen_log(None)]
   }
 
@@ -1344,6 +1347,7 @@ impl App {
     );
     self.journal.clearing = Some(job.clone());
     self.journal.touched = true;
+    self.taste_hold();
     Effect::ReplaceListenLog(Box::new(job))
   }
 
@@ -1352,6 +1356,7 @@ impl App {
     self.journal.log = Arc::new(log);
     self.journal.unread = None;
     self.journal.touched = true;
+    self.taste_hold();
     Effect::ReplaceListenLog(Box::new(ReplaceJob::restore(
       riff_core::paths::resolve_data_dir(),
       Arc::clone(&self.journal.log),
