@@ -26,7 +26,16 @@ const DEPENDENCIES: [&str; 16] = [
 ];
 
 /// The parts of `std` its sources may name: none reaches a file, the network, a process or the time.
-const STD: [&str; 6] = ["array", "cmp", "collections", "fmt", "iter", "sync::Arc"];
+const STD: [&str; 8] = [
+  "array",
+  "borrow::Cow",
+  "cmp",
+  "collections",
+  "fmt",
+  "iter",
+  "mem",
+  "sync::Arc",
+];
 
 fn read(path: &Path) -> String {
   std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
