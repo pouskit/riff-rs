@@ -767,6 +767,8 @@ pub struct DailyMixes {
 
 /// Songs a mix row holds at most.
 pub const SONG_MIX_MAX: usize = 24;
+/// `source` of a "For you" row found by the recommendation engine, without any request.
+pub const SOURCE_TASTE: &str = "taste";
 
 /// The "For you" row of `day`. riff-rs-specific key, omitted while absent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -777,7 +779,7 @@ pub struct SongMixes {
     skip_serializing_if = "Option::is_none"
   )]
   pub day: Option<String>,
-  /// Who built the row: `local`.
+  /// Who built the row: `taste`, `account`, or `local` for the radios of a few songs.
   #[serde(
     default,
     deserialize_with = "de_string",

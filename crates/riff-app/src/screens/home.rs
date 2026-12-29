@@ -20,7 +20,7 @@ use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
 use crate::ui_ids::named;
 use crate::update::mix_summary;
-use crate::user_data::{DailyMix, SavedAlbum, Track};
+use crate::user_data::{DailyMix, SOURCE_TASTE, SavedAlbum, Track};
 use crate::visuals::state::bezier_ease;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
@@ -173,7 +173,8 @@ fn shown_songs(app: &App) -> &[Track] {
 /// Covers of the "For you" thumbnails, shown small: decoded at row size, not card size.
 pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
   if app.home_section_shown(FOR_YOU) {
-    out.extend(shown_songs(app).iter().filter_map(Track::thumb_url));
+    let songs = shown_songs(app).iter();
+    out.extend(songs.filter_map(|track| tile_cover(app, HomeRow::Songs, track)));
   }
 }
 
@@ -1425,6 +1426,18 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
 }
 
 /// One song of a grid: its rank in a chart, small cover, title and artist.
+/// Cover of a song tile. The songs Riff finds by itself ask for nothing: what is not on the disk stays blank.
+fn tile_cover(app: &App, row_id: HomeRow, track: &Track) -> Option<String> {
+  let mixes = app.data.song_mixes.as_ref();
+  let proposed = row_id == HomeRow::Songs
+    && mixes.is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE));
+  if proposed {
+    app.quiet_cover_of(track)
+  } else {
+    track.thumb_url()
+  }
+}
+
 fn song_tile<'a>(
   app: &App,
   roles: Roles,
@@ -1435,8 +1448,7 @@ fn song_tile<'a>(
   let key = (row_id, index);
   let hovered = app.ui.home.hover == Some(key);
   let radius = border::Radius::from(metrics::GRID_RADIUS);
-  let cover: Element<'a, Message> = track
-    .thumb_url()
+  let cover: Element<'a, Message> = tile_cover(app, row_id, track)
     .and_then(|url| app.images.get(&ImageKey::new(&url, SIZE_ROW)))
     .map_or_else(
       || flat(SONG_COVER, SONG_COVER, roles.high, radius, None),

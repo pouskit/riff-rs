@@ -1,5 +1,6 @@
 //! "For you" home row without an account: what the radios of six known songs (the seeds) bring that is new.
 
+use crate::app::{App, Effect};
 use crate::library::{autoplay_artists, normalize_artist_name};
 use crate::listen_stats::ListenStats;
 use crate::user_data::{SONG_MIX_MAX, SongMixes, StarterArtist, Track, UserData, is_youtube_id};
@@ -427,6 +428,13 @@ pub fn columns<'a>(
     }
   }
   out
+}
+
+impl App {
+  /// The engine has answered the "For you" row, or never will.
+  pub(crate) const fn for_you_answered(&self, _answered: bool) -> Vec<Effect> {
+    Vec::new()
+  }
 }
 
 #[cfg(test)]

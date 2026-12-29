@@ -161,8 +161,19 @@ fn nudge(app: &mut App) -> Vec<Effect> {
 }
 
 fn ask(app: &mut App) -> Vec<Effect> {
-  app.ask_taste(ROW, 5, Usage::Home, false);
+  app.ask_taste(ROW, wanted(5, Songs::Known));
   nudge(app)
+}
+
+fn wanted(places: usize, songs: Songs) -> Wanted {
+  Wanted {
+    places,
+    usage: Usage::Home,
+    songs,
+    hidden: Vec::new(),
+    discover: false,
+    draw: 0,
+  }
 }
 
 fn list(app: &App) -> Vec<SongId> {
@@ -225,7 +236,7 @@ fn the_engine_is_built_once_both_files_are_read_whichever_comes_first() {
   let dir = TempDir::new("taste-start");
   for log_first in [true, false] {
     let mut app = unread();
-    app.ask_taste(ROW, 5, Usage::Home, false);
+    app.ask_taste(ROW, wanted(5, Songs::Known));
     assert!(job(nudge(&mut app), &dir).is_none());
     let (first, second) = if log_first {
       let first = log_read(&mut app, log());
@@ -401,13 +412,68 @@ fn an_answer_older_than_the_last_question_is_dropped() {
   let effects = ask(&mut app);
   settle(&mut app, effects, &dir);
   let first = list(&app);
-  app.ask_taste(ROW, 3, Usage::Home, false);
+  app.ask_taste(ROW, wanted(3, Songs::Known));
   let old = job(nudge(&mut app), &dir).unwrap();
-  app.ask_taste(ROW, 7, Usage::Home, false);
+  app.ask_taste(ROW, wanted(7, Songs::Known));
   let new = job(done(&mut app, old), &dir).expect("the last question");
   assert_eq!(list(&app), first, "the last list stays until then");
   done(&mut app, new);
   assert_eq!(list(&app).len(), 7);
+}
+
+#[test]
+fn what_a_row_already_shows_is_left_out_of_its_answer() {
+  let dir = TempDir::new("taste-hidden");
+  let mut app = app(&dir);
+  let effects = ask(&mut app);
+  settle(&mut app, effects, &dir);
+  let first = list(&app);
+  app.ask_taste(
+    ROW,
+    Wanted {
+      hidden: first.clone(),
+      ..wanted(5, Songs::Known)
+    },
+  );
+  let effects = nudge(&mut app);
+  settle(&mut app, effects, &dir);
+  assert_eq!(list(&app).len(), 5);
+  assert!(first.iter().all(|id| !list(&app).contains(id)));
+}
+
+#[test]
+fn a_refresh_is_another_draw() {
+  let dir = TempDir::new("taste-refresh");
+  let mut app = app(&dir);
+  let drawn = |app: &mut App, draw: u32| {
+    app.ask_taste(
+      ROW,
+      Wanted {
+        draw,
+        ..wanted(12, Songs::Known)
+      },
+    );
+    let effects = nudge(app);
+    settle(app, effects, &dir);
+    list(app)
+  };
+  let first = drawn(&mut app, 0);
+  assert_eq!(drawn(&mut app, 0), first);
+  assert_ne!(drawn(&mut app, 1), first);
+}
+
+#[test]
+fn no_question_is_taken_that_nothing_would_answer() {
+  let dir = TempDir::new("taste-unanswered");
+  let mut app = app(&dir);
+  app.settings.home_wave = false;
+  assert!(!app.ask_taste(ROW, wanted(5, Songs::Known)));
+  app.settings.home_wave = true;
+  assert!(app.ask_taste(ROW, wanted(5, Songs::Known)));
+  app.taste.panics = MAX_PANICS;
+  assert!(!app.ask_taste(ROW, wanted(5, Songs::Known)));
+  assert_eq!(app.taste.give_up(), [ROW]);
+  assert!(app.taste.give_up().is_empty(), "told once");
 }
 
 #[test]
@@ -422,7 +488,7 @@ fn what_is_cleared_during_a_task_never_comes_back() {
     hear(&mut app, 150);
     let running = job(next(&mut app), &dir).expect("a listen to learn");
     let held = running.engine.clone();
-    app.ask_taste(ROW, 5, Usage::Home, false);
+    app.ask_taste(ROW, wanted(5, Songs::Known));
     let effects = app.update(Message::Ui(message));
     let written = write(&effects).expect("a write at once");
     assert_eq!(written.saved, Saved::default());
@@ -876,7 +942,7 @@ fn a_page_received_later_brings_its_songs() {
   let event = riff_core::events::CoreEvent::Neighbours(Arc::new(panel));
   let effects = app.update(Message::Core(event));
   assert!(job_of(effects).is_none(), "with the next task");
-  app.ask_taste(ROW, 5, Usage::Home, true);
+  app.ask_taste(ROW, wanted(5, Songs::New));
   let job = job(nudge(&mut app), &dir).unwrap();
   assert_eq!(rebuilds(&job), 0);
   done(&mut app, job);
@@ -885,7 +951,7 @@ fn a_page_received_later_brings_its_songs() {
   assert_eq!(found, [id(101), id(102), id(103)]);
   // The same once built again.
   app.data.toggle_favorite(&track(90), NOW_MS);
-  app.ask_taste(ROW, 5, Usage::Home, true);
+  app.ask_taste(ROW, wanted(5, Songs::New));
   let effects = nudge(&mut app);
   settle(&mut app, effects, &dir);
   let mut found = list(&app);

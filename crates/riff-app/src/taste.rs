@@ -48,6 +48,34 @@ const FRIDAY_OFF: [&str; 14] = [
 
 /// Names a list: each has its own question and its own last answer.
 pub type Row = &'static str;
+/// The row of the moment, on the home.
+pub const NOW: Row = "now";
+/// The "For you" row.
+pub const FOR_YOU: Row = "for_you";
+/// What follows a list, and the endless radio of "For you".
+pub const NEXT: Row = "next";
+
+/// Which songs a row holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Songs {
+  Known,
+  /// Never heard.
+  New,
+}
+
+/// What a row asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wanted {
+  pub places: usize,
+  pub usage: Usage,
+  pub songs: Songs,
+  /// Already on the screen or in the queue: left out.
+  pub hidden: Vec<SongId>,
+  /// Among the new songs, only those of artists never heard.
+  pub discover: bool,
+  /// With the day, which draw: a "Refresh" asks for another one.
+  pub draw: u32,
+}
 
 /// A song proposed, with what the engine says of it.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,8 +301,6 @@ pub struct Question {
   current: Option<SongId>,
   hidden: Vec<SongId>,
   playable: Option<HashSet<SongId>>,
-  refreshes: u32,
-  discover: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -331,7 +357,7 @@ fn line(track: &Track, platform: &str) -> Line {
 }
 
 /// The id of a track, as the listening log writes it.
-fn song_id(track: &Track, platform: &str) -> SongId {
+pub(crate) fn song_id(track: &Track, platform: &str) -> SongId {
   let id = track.canonical_id(platform);
   let end = id.char_indices().nth(MAX_KEY).map(|(end, _)| end);
   SongId::new(end.and_then(|end| id.get(..end)).unwrap_or(&id))
@@ -509,13 +535,12 @@ impl Question {
       usage: self.wanted.usage,
       playable: self.playable.as_ref(),
       hidden: &self.hidden,
-      refreshes: self.refreshes,
-      discover: self.discover,
+      refreshes: self.wanted.draw,
+      discover: self.wanted.discover,
     };
-    if self.wanted.fresh {
-      engine.fresh(&now, self.wanted.places)
-    } else {
-      engine.known(&now, self.wanted.places)
+    match self.wanted.songs {
+      Songs::Known => engine.known(&now, self.wanted.places),
+      Songs::New => engine.fresh(&now, self.wanted.places),
     }
   }
 }
@@ -606,13 +631,6 @@ fn follow(order: Order, held: &mut Option<Mind>, done: &mut Done) {
   }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Wanted {
-  places: usize,
-  usage: Usage,
-  fresh: bool,
-}
-
 #[derive(Debug, Clone, Default)]
 struct RowState {
   /// Of the last question: an answer to an older one is dropped.
@@ -654,8 +672,6 @@ pub struct Taste {
   /// The row the current song was started from.
   row: Vec<SongId>,
   panics: u8,
-  /// "Refresh" of the day: another draw.
-  pub refreshes: u32,
 }
 
 impl Default for Taste {
@@ -679,7 +695,6 @@ impl Default for Taste {
       written_at: None,
       row: Vec::new(),
       panics: 0,
-      refreshes: 0,
     }
   }
 }
@@ -693,7 +708,7 @@ impl Taste {
     self.needed = true;
     self.built = None;
     for row in self.rows.values_mut() {
-      row.waiting = row.waiting.or(row.asked.take());
+      row.waiting = row.waiting.take().or(row.asked.take());
     }
   }
 
@@ -732,6 +747,15 @@ impl Taste {
     })
   }
 
+  /// The rows still waiting, which nothing will answer.
+  fn give_up(&mut self) -> Vec<Row> {
+    let waiting = self.rows.iter_mut().filter_map(|(row, state)| {
+      let waited = state.waiting.take().is_some() | state.asked.take().is_some();
+      waited.then_some(*row)
+    });
+    waiting.collect()
+  }
+
   fn tell(&mut self, order: Order) {
     // The engine to come is built from what this would tell.
     if self.needed && !self.busy {
@@ -747,20 +771,27 @@ impl Taste {
 }
 
 impl App {
-  /// One question for `row`: its answer comes later in [`App::taste_list`], which keeps the last one until then.
-  /// `fresh`: songs never heard, rather than known ones.
-  pub fn ask_taste(&mut self, row: Row, places: usize, usage: Usage, fresh: bool) {
-    if !self.settings.home_wave {
-      return;
+  /// One question for `row`: its answer comes later in [`App::taste_list`], which keeps the last one until then, and
+  /// [`App::taste_answered`] is told. `false`: no answer will come, the recommendations are off or their engine failed.
+  pub fn ask_taste(&mut self, row: Row, wanted: Wanted) -> bool {
+    if !self.settings.home_wave || self.taste.panics >= MAX_PANICS {
+      return false;
     }
     let state = self.taste.rows.entry(row).or_default();
     state.number += 1;
     state.asked = None;
-    state.waiting = Some(Wanted {
-      places,
-      usage,
-      fresh,
-    });
+    state.waiting = Some(wanted);
+    true
+  }
+
+  /// The last question of `row` was answered, in [`App::taste_list`]; `false`: it never will be.
+  fn taste_answered(&mut self, row: Row, answered: bool) -> Vec<Effect> {
+    match row {
+      NOW => self.now_answered(answered),
+      FOR_YOU => self.for_you_answered(answered),
+      NEXT => self.next_answered(answered),
+      _ => Vec::new(),
+    }
   }
 
   /// The last answer for `row`.
@@ -1058,7 +1089,7 @@ impl App {
     )
   }
 
-  fn question(&self, row: Row, number: u64, wanted: Wanted) -> Question {
+  fn question(&self, row: Row, number: u64, mut wanted: Wanted) -> Question {
     let now = self.clock.moment();
     let platform = &self.data.platform;
     let told = !self.private()
@@ -1077,6 +1108,7 @@ impl App {
       .chain(self.reserve.lost_ids(now))
       .cloned()
       .chain(missing.map(|track| song_id(track, platform)))
+      .chain(std::mem::take(&mut wanted.hidden))
       .collect();
     Question {
       row,
@@ -1086,19 +1118,29 @@ impl App {
       current: current.map(|track| song_id(track, platform)),
       hidden,
       playable: self.taste_playable(),
-      refreshes: self.taste.refreshes,
-      discover: self.data.discovery,
     }
   }
 
   /// After each message: starts a task if there is something to do and none is under way.
-  pub(crate) fn taste_step(&mut self) -> Option<Effect> {
+  pub(crate) fn taste_step(&mut self) -> Vec<Effect> {
     if !self.settings.home_wave {
+      let waiting = self.taste.give_up();
       if !self.taste.is_resting() {
         self.taste.rest();
       }
-      return None;
+      return self.taste_unanswered(waiting);
     }
+    self.taste_task().into_iter().collect()
+  }
+
+  fn taste_unanswered(&mut self, rows: Vec<Row>) -> Vec<Effect> {
+    let each = rows.into_iter();
+    each
+      .flat_map(|row| self.taste_answered(row, false))
+      .collect()
+  }
+
+  fn taste_task(&mut self) -> Option<Effect> {
     let taste = &self.taste;
     if taste.busy
       || taste.held > 0
@@ -1134,7 +1176,7 @@ impl App {
       .iter_mut()
       .filter_map(|(row, state)| {
         let wanted = state.waiting.take()?;
-        state.asked = Some(wanted);
+        state.asked = Some(wanted.clone());
         Some((*row, state.number, wanted))
       })
       .collect();
@@ -1150,10 +1192,10 @@ impl App {
     })))
   }
 
-  pub(crate) fn taste_done(&mut self, done: Done) -> Option<Effect> {
+  pub(crate) fn taste_done(&mut self, done: Done) -> Vec<Effect> {
     self.taste.busy = false;
     if done.epoch != self.taste.epoch {
-      return None;
+      return Vec::new();
     }
     if done.failed {
       let taste = &mut self.taste;
@@ -1162,8 +1204,10 @@ impl App {
       // Asked again of the engine built once more, not a third time.
       if taste.panics >= MAX_PANICS {
         tracing::warn!("the recommendations stop until the next launch: their engine failed twice");
+        let waiting = taste.give_up();
+        return self.taste_unanswered(waiting);
       }
-      return None;
+      return Vec::new();
     }
     if let Some(saved) = done.saved
       && !self.taste.loaded
@@ -1176,6 +1220,7 @@ impl App {
       self.taste.anew = false;
       self.taste.cleared = false;
     }
+    let mut answered = Vec::new();
     for (row, number, picks) in done.answers {
       let current = |state: &&mut RowState| state.number == number && state.asked.is_some();
       if self.taste.rows.get_mut(row).as_ref().is_some_and(current) {
@@ -1183,13 +1228,18 @@ impl App {
         if let Some(state) = self.taste.rows.get_mut(row) {
           state.asked = None;
           state.list = list;
+          answered.push(row);
         }
       }
     }
+    let mut effects = Vec::new();
     if done.learned || self.taste.dirty {
-      return self.taste_changed();
+      effects.extend(self.taste_changed());
     }
-    None
+    for row in answered {
+      effects.extend(self.taste_answered(row, true));
+    }
+    effects
   }
 
   /// The tracks of these picks: those of the library, else what the reserve and the log tell of a YouTube title.

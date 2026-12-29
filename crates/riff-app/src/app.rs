@@ -1098,7 +1098,7 @@ impl App {
         self.taste_release();
         Vec::new()
       }
-      Message::Taste(done) => self.taste_done(*done).into_iter().collect(),
+      Message::Taste(done) => self.taste_done(*done),
       Message::ListenLogImported(from, done) => self.past_imported(from, done),
       Message::ListenLogRolled(moved) => {
         self.listen_log_rolled(&moved);

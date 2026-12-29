@@ -9,6 +9,7 @@ use crate::screens::Screen;
 use crate::theme::tokens::playlist_detail as hero;
 use crate::user_data::Track;
 use iced::widget::image::Handle;
+use riff_taste::Origin;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -316,6 +317,36 @@ impl App {
       .filter(|url| !url.is_empty() && !is_animated(url))
       .map(str::to_string)
       .or_else(|| track.thumb_url())
+  }
+
+  /// [`App::cover_of`] a song Riff proposes: an online cover shows only if it is on the disk. Asking for it would tell
+  /// its server what Riff proposes, before anyone plays it.
+  #[must_use]
+  pub fn quiet_cover_of(&self, track: &Track) -> Option<String> {
+    let url = self.cover_of(track)?;
+    Some(if crate::offline::is_remote(&url) {
+      crate::images::on_disk(&url)
+    } else {
+      url
+    })
+  }
+
+  /// Cover of place `index` of the queue, quiet for what Riff chose by itself and has not played yet.
+  #[must_use]
+  pub fn queued_cover(&self, index: usize) -> Option<String> {
+    let track = self.player.queue.get(index)?;
+    let asked = self.player.asked_places(index, index + 1).next();
+    let proposed = asked.is_some_and(|asked| {
+      matches!(
+        asked.origin,
+        Origin::Now | Origin::ForYou | Origin::Autoplay
+      )
+    });
+    if proposed && self.player.index != Some(index) {
+      self.quiet_cover_of(track)
+    } else {
+      self.cover_of(track)
+    }
   }
 
   /// Banner of the current track: only the one chosen for it (`riff_track_art`).

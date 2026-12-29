@@ -15,7 +15,6 @@ use crate::theme::tokens::queue as metrics;
 use crate::theme::tokens::sidebar as tabs;
 use crate::ui::{ListId, SidePanel, TrackCommand, UiMessage};
 use crate::ui_ids::{named, named_key};
-use crate::user_data::Track;
 use crate::widgets::button::text_button;
 use crate::widgets::focus::focusable;
 use crate::widgets::list::VirtualList;
@@ -59,21 +58,18 @@ pub fn next_up_cover_urls(app: &App, out: &mut Vec<String>) {
   if app.side_shown() != SidePanel::Next && !app.expanded_shown() {
     return;
   }
-  let upcoming = app.player.up_next();
+  let upcoming = app.player.up_next().len();
+  let first = app.player.queue.len() - upcoming;
   // The list is never taller than the window.
   let height = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
-  let visible = next_up_window(app, height).visible(upcoming.len());
-  out.extend(
-    upcoming[visible]
-      .iter()
-      .filter_map(|track| app.cover_of(track)),
-  );
+  let visible = next_up_window(app, height).visible(upcoming);
+  out.extend(visible.filter_map(|row| app.queued_cover(first + row)));
 }
 
 /// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing.
-fn art<'a>(app: &App, c: Roles, track: &Track) -> Element<'a, Message> {
+fn art<'a>(app: &App, c: Roles, index: usize) -> Element<'a, Message> {
   let handle = app
-    .cover_of(track)
+    .queued_cover(index)
     .and_then(|url| app.images.get(&ImageKey::new(&url, SIZE_ROW)).cloned());
   match handle {
     Some(handle) => image(handle)
@@ -234,7 +230,7 @@ fn entry_row<'a>(
   .width(Fill)
   .clip(true);
   let mut content = Row::new()
-    .push(art(app, c, track))
+    .push(art(app, c, index))
     .push(info)
     .spacing(metrics::ROW_GAP)
     .align_y(Vertical::Center);
@@ -387,6 +383,8 @@ pub(super) fn list<'a>(app: &'a App, c: Roles, titled: bool) -> Element<'a, Mess
 mod tests {
   use super::*;
   use crate::jam::state::{EntryMeta, JamState};
+  use crate::user_data::Track;
+  use riff_taste::Origin;
 
   fn track(index: usize) -> Track {
     Track {
@@ -486,5 +484,27 @@ mod tests {
     app.settings.side_panel = SidePanel::Next;
     next_up_cover_urls(&app, &mut urls);
     assert!((1..60).contains(&urls.len()), "{}", urls.len());
+  }
+
+  #[test]
+  fn the_songs_riff_chose_ask_for_no_cover_before_they_play() {
+    let mut app = playing(5);
+    for (index, track) in app.player.queue.iter_mut().enumerate() {
+      track.thumbnail = Some(format!("https://example.org/{index}.jpg"));
+    }
+    let web = |app: &App, index| app.queued_cover(index).unwrap().starts_with("https://");
+    assert!((0..5).all(|index| web(&app, index)));
+    for origin in [Origin::Now, Origin::ForYou, Origin::Autoplay] {
+      app.player.came_from(origin);
+      assert!(web(&app, app.player.index.unwrap()), "it plays");
+      let next = app.player.index.unwrap() + 1;
+      assert!(app.queued_cover(next).unwrap().ends_with("&disk=1"));
+      app.player.queue[next].thumbnail = Some("C:\\music\\cover.jpg".to_string());
+      assert_eq!(
+        app.queued_cover(next).as_deref(),
+        Some("C:\\music\\cover.jpg")
+      );
+      app.player.queue[next].thumbnail = Some("https://example.org/1.jpg".to_string());
+    }
   }
 }

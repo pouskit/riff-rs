@@ -1623,7 +1623,7 @@ impl From<ResolveError> for SaveError {
   }
 }
 
-fn is_remote(url: &str) -> bool {
+pub(crate) fn is_remote(url: &str) -> bool {
   url.starts_with("https://") || url.starts_with("http://")
 }
 

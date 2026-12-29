@@ -2,7 +2,7 @@
 //! then by the page of a title whose listen just counted. Never sent anywhere.
 
 use crate::app::{App, Effect, Message};
-use crate::images::{on_disk, peer_cover};
+use crate::images::peer_cover;
 use crate::library::split_artists;
 use crate::ui::ReplyTag;
 use crate::user_data::{Track, YOUTUBE_IDENTITY, is_youtube_id};
@@ -475,10 +475,10 @@ impl Reserve {
     urls
   }
 
-  /// The cover of a title, shown only if it is on the disk.
+  /// The cover of a title, to show by [`crate::app::App::quiet_cover_of`] until it plays.
   #[must_use]
   pub fn cover(&self, id: &SongId) -> Option<String> {
-    trusted(&self.songs.get(id)?.listed.cover).map(on_disk)
+    trusted(&self.songs.get(id)?.listed.cover).map(str::to_string)
   }
 
   pub fn songs(&self) -> impl Iterator<Item = Song> {

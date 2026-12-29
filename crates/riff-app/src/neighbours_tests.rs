@@ -387,7 +387,7 @@ fn a_later_description_keeps_what_it_does_not_tell() {
 fn the_cover_of_a_title_is_read_from_the_disk_only() {
   let mut reserve = reserve();
   reserve.receive(&panel(1, 2..3), day(0));
-  let cover = reserve.cover(&id(2)).expect("cover");
+  let cover = crate::images::on_disk(&reserve.cover(&id(2)).expect("cover"));
   assert!(cover.contains("/api/image-proxy?"), "{cover}");
   assert!(cover.ends_with("&disk=1"), "{cover}");
   assert_eq!(
