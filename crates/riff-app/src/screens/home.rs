@@ -14,7 +14,7 @@ use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, SettingsMessage, TRENDING};
-use crate::song_mixes::{FROM_LIBRARY, columns};
+use crate::song_mixes::{FROM_LIBRARY, NOTHING_YET, columns};
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
@@ -1049,7 +1049,10 @@ fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
   } else if app.ui.home.songs_busy {
     big_spinner(roles, app.home_spinner.elapsed(app.now))
   } else {
-    space().into()
+    text(app.i18n.t(NOTHING_YET))
+      .size(tokens::text::SUBTITLE)
+      .color(roles.variant)
+      .into()
   };
   let refresh = tip(
     icon_pill(
