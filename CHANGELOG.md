@@ -48,8 +48,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
--- **Next track at once:** "Next", and each extract of a blind test but the first, start almost without a wait: Riff opens the following track ahead, once you have heard 5 seconds of the current one (about 0.5 MB).
- **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
+- **Next track at once:** "Next", and each extract of a blind test but the first, start almost without a wait: Riff opens the following track ahead, once you have heard 5 seconds of the current one (about 0.5 MB).
+- **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
 - **Daily Mixes** have their own home row and are filled from the YouTube Music radios read to group their artists.
 - A song without a radio now gets the radio of its artist. The Deezer recommendation engine is gone: Deezer no longer receives anything for recommendations or radio. Plugins keep `vibe`, answered from YouTube Music radios.
 - **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
