@@ -16,7 +16,8 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::thread;
 use std::time::Duration;
 
 /// Version of both files: another number is not read.
@@ -38,6 +39,9 @@ pub const RETRY_DELAYS: [Duration; 6] = [
 ];
 /// Launch without a window: if opening the window has not started the resume after this delay, it starts on its own.
 pub const START_FALLBACK: Duration = Duration::from_secs(3);
+/// Longest wait for the disk of the resumed track. A silent network share holds the call for some 20 s on Windows,
+/// and it is made before the window opens.
+const FILE_CHECK_LIMIT: Duration = Duration::from_millis(500);
 /// Free keys of [`Track`] useful for re-reading and display; the others are not kept.
 const KEPT_EXTRA: [&str; 12] = [
   crate::user_data::CHOSEN_VIDEO,
@@ -268,6 +272,21 @@ fn read_versioned<T: DeserializeOwned>(path: &Path) -> Option<T> {
     .ok()
 }
 
+/// Answer of `check`, made on its own thread; `None` past `limit`.
+fn answer_within<T: Send + 'static>(
+  limit: Duration,
+  check: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+  let (answer, asked) = mpsc::channel();
+  thread::Builder::new()
+    .name("riff-file-check".into())
+    .spawn(move || {
+      let _ = answer.send(check());
+    })
+    .ok()?;
+  asked.recv_timeout(limit).ok()
+}
+
 /// Reads the state saved in `dir`. `platform`: default platform of the canonical IDs.
 #[must_use]
 pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
@@ -285,7 +304,11 @@ pub fn load(dir: &Path, platform: &str) -> Option<Restore> {
     })
     .unwrap_or_default();
   let missing = state.current.as_ref().is_some_and(|track| {
-    track.is_local() && crate::stream::local_path(track).is_none_or(|path| !path.is_file())
+    // A disk too slow to answer is not a missing file: playback tries it, off this thread.
+    track.is_local()
+      && crate::stream::local_path(track).is_none_or(|path| {
+        answer_within(FILE_CHECK_LIMIT, move || !path.is_file()).unwrap_or(false)
+      })
   });
   Some(Restore {
     state,
@@ -1047,6 +1070,18 @@ mod tests {
     let before = signature(&app.player);
     app.player.radio_seed = Some(track("seed"));
     assert_ne!(signature(&app.player), before);
+  }
+
+  #[test]
+  fn a_disk_that_does_not_answer_is_not_waited_for() {
+    let started = std::time::Instant::now();
+    let slow = answer_within(Duration::from_millis(50), || {
+      thread::sleep(Duration::from_secs(2));
+      true
+    });
+    assert_eq!(slow, None);
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(answer_within(Duration::from_secs(5), || 7), Some(7));
   }
 
   #[test]

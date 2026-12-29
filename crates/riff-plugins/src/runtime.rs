@@ -544,15 +544,21 @@ impl Plugin {
   }
 }
 
-/// Pauses before each new rename attempt after `PermissionDenied` (antivirus on Windows). Same rule as
+/// Pauses before each new attempt to rename a file held by another program (antivirus on Windows). Same rule as
 /// `riff_core::persist::rename_retry`, copied so that the sandbox stays alone.
 const RENAME_RETRY_MS: [u64; 3] = [20, 50, 100];
+
+/// Windows answers "access denied" or, when the source is held, a sharing (32) or lock (33) violation.
+fn is_held(err: &io::Error) -> bool {
+  err.kind() == io::ErrorKind::PermissionDenied
+    || (cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33)))
+}
 
 fn retry_denied(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
   let mut delays = RENAME_RETRY_MS.iter();
   loop {
     match op() {
-      Err(err) if err.kind() == io::ErrorKind::PermissionDenied => match delays.next() {
+      Err(err) if is_held(&err) => match delays.next() {
         Some(ms) => thread::sleep(Duration::from_millis(*ms)),
         None => return Err(err),
       },
@@ -876,6 +882,9 @@ mod tests {
     assert_eq!(retried(usize::MAX, denied), (4, Err(denied)));
     let other = io::ErrorKind::NotFound;
     assert_eq!(retried(usize::MAX, other), (1, Err(other)));
+    for code in [32, 33] {
+      assert_eq!(is_held(&io::Error::from_raw_os_error(code)), cfg!(windows));
+    }
   }
 
   #[test]

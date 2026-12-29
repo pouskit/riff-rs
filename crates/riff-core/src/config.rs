@@ -1,20 +1,19 @@
 //! Configuration files and startup.
 
 use crate::paths::{config_path, configured_data_dir, resolve_data_dir, startup_path};
-use crate::persist::update_object;
-use serde_json::{Map, Value, json};
+use crate::persist::{parse_object, update_object};
+use serde_json::{Map, Value};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Root object of a JSON file, empty if it is missing or invalid.
+fn read_object(path: &Path) -> Value {
+  let object = fs::read(path).ok().and_then(|bytes| parse_object(&bytes));
+  Value::Object(object.unwrap_or_default())
+}
 
 pub fn read_config() -> Value {
-  let path = config_path();
-  if let Ok(raw) = fs::read_to_string(path)
-    && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
-    && parsed.is_object()
-  {
-    return parsed;
-  }
-  json!({})
+  read_object(&config_path())
 }
 
 /// Read-modify-write of `config.json`, see [`update_object`].
@@ -117,13 +116,7 @@ pub fn set_yt_dlp_auto_update(enabled: bool) {
 }
 
 pub fn read_startup_config() -> Value {
-  if let Ok(raw) = fs::read_to_string(startup_path())
-    && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
-    && parsed.is_object()
-  {
-    return parsed;
-  }
-  json!({})
+  read_object(&startup_path())
 }
 
 pub fn write_startup_config(patch: &Map<String, Value>) -> bool {
@@ -133,4 +126,33 @@ pub fn write_startup_config(patch: &Map<String, Value>) -> bool {
     }
   })
   .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+  use serde_json::json;
+
+  #[test]
+  fn a_bom_does_not_hide_the_settings_and_anything_else_reads_as_empty() {
+    let dir = TempDir::new("config");
+    let path = dir.join("config.json");
+    assert_eq!(read_object(&path), json!({}), "missing");
+    for (content, expected) in [
+      (
+        &b"\xEF\xBB\xBF{\"downloadDir\":\"D:/Music\"}"[..],
+        json!({ "downloadDir": "D:/Music" }),
+      ),
+      (
+        b"{\"downloadDir\":\"D:/Music\"}",
+        json!({ "downloadDir": "D:/Music" }),
+      ),
+      (b"[1]", json!({})),
+      (b"{ broken", json!({})),
+    ] {
+      fs::write(&path, content).unwrap();
+      assert_eq!(read_object(&path), expected);
+    }
+  }
 }

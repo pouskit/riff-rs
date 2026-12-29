@@ -672,7 +672,11 @@ const MAX_PLAYLISTS_BYTES: u64 = 64 * 1024 * 1024;
 pub fn read_playlists_file(path: &std::path::Path) -> Result<String, String> {
   let bytes =
     crate::images::read_capped(path, MAX_PLAYLISTS_BYTES).map_err(|err| err.to_string())?;
-  let text = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+  let mut text = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+  // Notepad and PowerShell can write a BOM, which `serde_json` refuses.
+  if text.starts_with('\u{feff}') {
+    text.drain(..'\u{feff}'.len_utf8());
+  }
   if too_many_values(&text) {
     return Err("file over the size limit".to_string());
   }

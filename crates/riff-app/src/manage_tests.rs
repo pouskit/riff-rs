@@ -342,6 +342,15 @@ fn a_json_file_of_playlists_is_read_in_both_forms() {
 }
 
 #[test]
+fn a_playlists_file_with_a_bom_is_read() {
+  let dir = crate::test_temp::TempDir::new("playlists-bom");
+  let path = dir.join("playlists.json");
+  std::fs::write(&path, "\u{feff}[{ \"id\": \"a\", \"name\": \"A\" }]").unwrap();
+  let text = read_playlists_file(&path).unwrap();
+  assert_eq!(playlists_from_json(&text).len(), 1);
+}
+
+#[test]
 fn importing_a_json_file_creates_its_playlists() {
   let mut app = app();
   let raw = r#"[{ "id": "a", "name": "A", "tracks": [{ "id": "t", "title": "T" }] }]"#.to_string();

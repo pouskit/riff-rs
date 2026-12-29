@@ -201,7 +201,7 @@ pub fn write_capped(path: &Path, text: &str) -> Result<(), EditorError> {
     .and_then(|()| file.sync_all())
     .map_err(EditorError::io)?;
   drop(file);
-  fs::rename(&tmp, path).map_err(EditorError::io)
+  riff_core::persist::rename_retry(&tmp, path).map_err(EditorError::io)
 }
 
 /// Writes a new theme under `base`, or `base-2`, `base-3`…: the first missing file.
