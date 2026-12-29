@@ -1316,6 +1316,7 @@
  "Your Last.fm history is hidden. Log out and connect again.": "Votre historique Last.fm est masqué. Déconnectez-vous puis reconnectez-vous.",
  "Your Last.fm session ended. Log out and connect again.": "Votre session Last.fm a expiré. Déconnectez-vous puis reconnectez-vous.",
  "Last.fm could not be read. Try again later.": "Last.fm n'a pas pu être lu. Réessayez plus tard.",
+ "Last.fm stopped answering. Click again to go on from where it stopped.": "Last.fm ne répond plus. Cliquez à nouveau pour reprendre là où la lecture s'est arrêtée.",
  "Imported {count} listens.": "{count} écoutes importées.",
  "Too many listens (1,000,000 at most)": "Trop d'écoutes (1 000 000 au plus)",
  "Riff could not write your listening history. It was left as it was.": "Riff n'a pas pu écrire votre historique d'écoute. Il est resté tel quel.",

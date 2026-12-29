@@ -275,6 +275,56 @@ fn a_refusal_says_what_to_do_and_keeps_nothing() {
 }
 
 #[test]
+fn a_read_cut_short_goes_on_from_its_page() {
+  let dir = TempDir::new("lastfm-cut");
+  let mut app = app();
+  let refused = json!({ "success": false, "code": 29, "listens": [] });
+  let (token, first) = start(&mut app);
+  let next = reply(
+    &mut app,
+    token,
+    page(1, 3, &[scrobble("Aube", NOW_S - 300)]),
+  );
+  let (token, _) = asked(&next).expect("the second page");
+  assert!(reply(&mut app, token, refused.clone()).is_empty());
+  assert!(app.ui.manage.lastfm.read.is_none());
+  assert!(
+    matches!(&app.ui.manage.lastfm.history, Progress::Failed(said) if said.contains("go on"))
+  );
+
+  app.clock = Clock::fixed(NOW_MS + DAY, 60);
+  let (again, body) = start(&mut app);
+  assert_ne!(again, token);
+  assert_eq!(
+    (&body["page"], &body["to"]),
+    (&json!(2), &first["to"]),
+    "the pages have not moved"
+  );
+  let next = reply(
+    &mut app,
+    again,
+    page(2, 3, &[scrobble("Midi", NOW_S - 600)]),
+  );
+  let (token, _) = asked(&next).expect("the third page");
+  let job = import_of(reply(
+    &mut app,
+    token,
+    page(3, 3, &[scrobble("Soir", NOW_S - 900)]),
+  ));
+  finish(&mut app, job.expect("an import"), &dir);
+  assert_eq!(rows(&dir).len(), 3);
+
+  // Cancelled or signed out, nothing is left to go on from.
+  let mut app = self::app();
+  let (token, _) = start(&mut app);
+  let next = reply(&mut app, token, page(1, 3, &[scrobble("Aube", 5)]));
+  let (token, _) = asked(&next).expect("the second page");
+  reply(&mut app, token, refused);
+  send(&mut app, ManageMessage::LastfmLogout);
+  assert!(app.ui.manage.lastfm.cut.is_none());
+}
+
+#[test]
 fn logging_out_while_reading_drops_the_read_and_the_import_under_way() {
   let dir = TempDir::new("lastfm-logout");
   let mut app = app();

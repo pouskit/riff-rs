@@ -34,6 +34,7 @@ const LASTFM_PAGES_MAX: u64 = 1_000;
 const LASTFM_HIDDEN: &str = "Your Last.fm history is hidden. Log out and connect again.";
 const LASTFM_ENDED: &str = "Your Last.fm session ended. Log out and connect again.";
 const LASTFM_UNREACHABLE: &str = "Last.fm could not be read. Try again later.";
+const LASTFM_CUT: &str = "Last.fm stopped answering. Click again to go on from where it stopped.";
 /// Interval for reading the installation state.
 pub const TOOLS_POLL: Duration = Duration::from_millis(500);
 /// Where ffmpeg has no download (macOS).
@@ -354,6 +355,8 @@ pub struct LastfmUi {
   pub read: Option<LastfmRead>,
   /// Of the last read asked for: an answer to another one is dropped.
   pub read_token: u64,
+  /// A read by hand that Last.fm cut short, to go on from the page it had reached.
+  pub cut: Option<LastfmRead>,
   /// What the last read asked for by hand gave.
   pub history: Progress,
   /// When a daily read last failed, in ms.
@@ -2036,7 +2039,14 @@ impl App {
       self.ui.manage.lastfm.history = Progress::Failed(refused.to_string());
       return Vec::new();
     }
-    self.ui.manage.lastfm.history = Progress::Idle;
+    let lastfm = &mut self.ui.manage.lastfm;
+    lastfm.history = Progress::Idle;
+    if let Some(cut) = lastfm.cut.take() {
+      let from = cut.from;
+      lastfm.read_token += 1;
+      lastfm.read = Some(cut);
+      return vec![self.lastfm_page(from)];
+    }
     vec![self.lastfm_start(0, false)]
   }
 
@@ -2120,13 +2130,20 @@ impl App {
 
   fn lastfm_refused(&mut self, code: Option<i64>) {
     let lastfm = &mut self.ui.manage.lastfm;
-    if lastfm.read.take().is_some_and(|read| read.silent) {
+    let Some(read) = lastfm.read.take() else {
+      return;
+    };
+    if read.silent {
       lastfm.failed_ms = self.clock.ms();
       return;
     }
     let said = match code {
       Some(17) => LASTFM_HIDDEN,
       Some(9) => LASTFM_ENDED,
+      _ if read.page > 1 => {
+        lastfm.cut = Some(read);
+        LASTFM_CUT
+      }
       _ => LASTFM_UNREACHABLE,
     };
     lastfm.history = Progress::Failed(said.to_string());
@@ -2188,6 +2205,7 @@ impl App {
   pub(crate) fn lastfm_stop_reading(&mut self) {
     let lastfm = &mut self.ui.manage.lastfm;
     lastfm.read = None;
+    lastfm.cut = None;
     lastfm.read_token += 1;
     lastfm.history = Progress::Idle;
   }

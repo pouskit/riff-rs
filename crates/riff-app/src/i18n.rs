@@ -1329,6 +1329,7 @@ pub const UI_KEYS: &[&str] = &[
   "Your Last.fm history is hidden. Log out and connect again.",
   "Your Last.fm session ended. Log out and connect again.",
   "Last.fm could not be read. Try again later.",
+  "Last.fm stopped answering. Click again to go on from where it stopped.",
   "Imported {count} listens.",
   "Too many listens (1,000,000 at most)",
   "Riff could not write your listening history. It was left as it was.",
