@@ -369,6 +369,7 @@ pub struct ListeningView {
   pub period: crate::listen_months::Period,
   pub minutes: u64,
   pub plays: u64,
+  pub learned: crate::reasons::Learned,
   /// Top tracks, the rows of `ListId::Listening`, and the listens of each.
   pub tracks: Vec<Track>,
   pub track_plays: Vec<u64>,
@@ -629,6 +630,10 @@ pub enum TrackCommand {
   BlockArtist,
   OpenArtist(String),
   ChooseVersion,
+  /// "Why this song?" of a song proposed in this row.
+  Why(crate::taste::Row),
+  NotNow,
+  Less,
 }
 
 /// Result of the autoplay preparation: the radio of the last track of the queue.
@@ -1028,6 +1033,8 @@ pub enum UiMessage {
   ListeningPeriod(crate::listen_months::Period),
   /// "Clear" of the "Your listening" page, once confirmed.
   ClearListening,
+  /// A song turned away may be proposed again.
+  ProposeAgain(riff_taste::SongId),
   ClearQueue,
   // Playlists.
   OpenPlaylist(String),
@@ -1211,6 +1218,7 @@ pub struct Ui {
   pub radio_loading: bool,
   pub radio_waiting: bool,
   pub next: crate::what_follows::Next,
+  pub mix: crate::shuffle::Mix,
   /// Fade to apply when autoplay or radio has found the next track.
   pub waiting_crossfade: Option<u32>,
   pub local_rescanned: bool,

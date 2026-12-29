@@ -7,6 +7,7 @@ mod card;
 mod engine;
 mod facts;
 mod fresh;
+mod habits;
 mod learn;
 mod list;
 mod listen;
@@ -20,6 +21,7 @@ mod worth;
 
 pub use engine::Engine;
 pub use facts::{Facts, Now, Owned, Pick, Usage, Why, WorldId};
+pub use habits::Routine;
 
 pub use list::spread;
 pub use listen::{Device, DeviceId, DeviceKind, End, Listen, Moment, Origin, Source, Total};

@@ -32,6 +32,15 @@ pub struct Mixes {
   pub worlds: Vec<WorldMix>,
 }
 
+impl Mixes {
+  /// Every song of every mix, in their order.
+  pub fn picks(&self) -> impl Iterator<Item = &Pick> {
+    let lists = [&self.moment, &self.repeat, &self.again];
+    let worlds = self.worlds.iter().map(|world| &world.picks);
+    lists.into_iter().chain(worlds).flatten()
+  }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldMix {
   pub world: WorldId,

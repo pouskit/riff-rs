@@ -1,9 +1,10 @@
 //! Playback queue and transport, no I/O (`playTrack`, `playNext`, `playPrev`, audio element events).
 
+use crate::taste::song_id;
 use crate::track_sort;
 use crate::user_data::Track;
-use riff_taste::Origin;
-use std::collections::HashSet;
+use riff_taste::{Origin, SongId};
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Threshold past which `previous` restarts the track (`playPrev`).
@@ -103,6 +104,43 @@ struct Place {
   asked: Asked,
 }
 
+/// What the recommendations last said of the songs, for the shuffle.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Notes {
+  of: HashMap<SongId, f64>,
+  /// The default platform of the ids.
+  platform: String,
+}
+
+/// A draw without replacement in proportion to `e^(note / 2)` (`note / 2` plus a Gumbel noise, the best first), as
+/// places in `notes`. No note: the median one. `-inf`: after all the others. `uniform` gives numbers of `(0, 1)`.
+fn weighted_order(notes: &[Option<f64>], uniform: &mut dyn FnMut() -> f64) -> Vec<usize> {
+  let mut known: Vec<f64> = notes.iter().flatten().copied().collect();
+  known.retain(|note| note.is_finite());
+  known.sort_unstable_by(f64::total_cmp);
+  let middle = [known.len().saturating_sub(1) / 2, known.len() / 2].map(|at| known.get(at));
+  let median = match middle {
+    [Some(&low), Some(&high)] => f64::midpoint(low, high),
+    _ => 0.0,
+  };
+  let mut keys: Vec<(bool, f64, usize)> = notes
+    .iter()
+    .enumerate()
+    .map(|(at, &note)| {
+      let gumbel = -(-uniform().ln()).ln();
+      match note {
+        Some(f64::NEG_INFINITY) => (false, gumbel, at),
+        _ => {
+          let note = note.filter(|note| note.is_finite()).unwrap_or(median);
+          (true, note / 2.0 + gumbel, at)
+        }
+      }
+    })
+    .collect();
+  keys.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.total_cmp(&a.1)));
+  keys.into_iter().map(|(_, _, at)| at).collect()
+}
+
 /// What [`PlayerState::clear_queue`] took, for [`PlayerState::restore_queue`].
 #[derive(Debug, Clone)]
 pub struct SavedQueue {
@@ -192,6 +230,9 @@ pub struct PlayerState {
   prepared: bool,
   /// Track preloaded for the current one.
   preloaded: Option<Track>,
+  notes: Notes,
+  /// The shuffle has just mixed what follows: see [`PlayerState::take_fresh_mix`].
+  fresh_mix: bool,
   rng: u64,
 }
 
@@ -230,6 +271,8 @@ impl PlayerState {
       crossfade_triggered: false,
       prepared: false,
       preloaded: None,
+      notes: Notes::default(),
+      fresh_mix: false,
       rng: seed | 1,
     }
   }
@@ -248,6 +291,64 @@ impl PlayerState {
       let other = self.random_below(index + 1);
       list.swap(index, other);
     }
+  }
+
+  /// The notes the next draws go by; one that says nothing (NaN, `+inf`) is left out.
+  pub fn set_notes(&mut self, mut notes: HashMap<SongId, f64>, platform: &str) {
+    notes.retain(|_, note| note.is_finite() || *note == f64::NEG_INFINITY);
+    self.notes = Notes {
+      of: notes,
+      platform: platform.to_string(),
+    };
+  }
+
+  /// The recommendations are off: the draws are plain chance again.
+  pub(crate) fn forget_notes(&mut self) {
+    if !self.notes.of.is_empty() {
+      self.notes = Notes::default();
+    }
+  }
+
+  fn note_of(&self, index: usize) -> Option<f64> {
+    if self.notes.of.is_empty() {
+      return None;
+    }
+    let id = song_id(self.queue.get(index)?, &self.notes.platform);
+    self.notes.of.get(&id).copied()
+  }
+
+  /// Shuffles these places of the queue, by the notes when some of them have one.
+  fn draw(&mut self, places: &mut [usize]) {
+    let notes: Vec<Option<f64>> = places.iter().map(|&at| self.note_of(at)).collect();
+    if notes.iter().all(Option::is_none) {
+      self.shuffle_list(places);
+      return;
+    }
+    let steps = 1 << 30;
+    let order = weighted_order(&notes, &mut || {
+      (self.random_below(steps) as f64 + 0.5) / steps as f64
+    });
+    let drawn: Vec<usize> = order
+      .iter()
+      .filter_map(|&at| places.get(at).copied())
+      .collect();
+    places.copy_from_slice(&drawn);
+  }
+
+  /// Draws again what follows the current track and the tracks added by hand.
+  pub(crate) fn redraw(&mut self) {
+    self.repair();
+    let start = self.after_current() + self.pending_manual();
+    let mut order: Vec<usize> = (0..self.queue.len()).collect();
+    if let Some(rest) = order.get_mut(start..) {
+      self.draw(rest);
+    }
+    self.reorder(order);
+  }
+
+  /// `true` once after the shuffle was turned on or a list started in shuffle, with something left to draw.
+  pub(crate) const fn take_fresh_mix(&mut self) -> bool {
+    std::mem::replace(&mut self.fresh_mix, false)
   }
 
   fn record_played(&mut self, index: usize) {
@@ -297,6 +398,7 @@ impl PlayerState {
   fn reset_order(&mut self) {
     self.places.clear();
     self.reordered = None;
+    self.fresh_mix = false;
     self.repair();
   }
 
@@ -383,6 +485,7 @@ impl PlayerState {
     self.repair();
     let len = self.queue.len();
     if !on {
+      self.fresh_mix = false;
       let mut order: Vec<usize> = (0..len).collect();
       order.sort_by_key(|&at| self.places.get(at).map(|place| place.rank));
       self.reorder(order);
@@ -403,6 +506,7 @@ impl PlayerState {
     let mut rest: Vec<usize> = (0..len)
       .filter(|at| !heard.contains(at) && current != Some(*at) && !waiting.contains(at))
       .collect();
+    self.fresh_mix = rest.len() > 1;
     self.shuffle_list(&mut rest);
     order.extend(rest);
     self.reorder(order);
@@ -615,6 +719,7 @@ impl PlayerState {
       let mut order: Vec<usize> = (0..self.queue.len()).filter(|&at| at != index).collect();
       self.shuffle_list(&mut order);
       order.insert(0, index);
+      self.fresh_mix = order.len() > 2;
       self.reorder(order);
       self.reordered = None;
     }
@@ -750,8 +855,8 @@ impl PlayerState {
     let len = self.queue.len();
     let mut order: Vec<usize> = (0..len).collect();
     let (older, recent) = order.split_at_mut(len - len / 2);
-    self.shuffle_list(older);
-    self.shuffle_list(recent);
+    self.draw(older);
+    self.draw(recent);
     self.reorder(order);
   }
 
@@ -2026,5 +2131,211 @@ mod tests {
     player.set_shuffle(false);
     player.next(&none, false);
     assert_eq!(player.queue.len(), 4);
+  }
+
+  /// Twenty tracks in shuffle, the last one of the list current.
+  fn mixed(seed: u64, notes: &[(usize, f64)]) -> PlayerState {
+    let list: Vec<Track> = (0..20).map(|n| track(&n.to_string())).collect();
+    let mut player = PlayerState::new(seed);
+    player.shuffle = true;
+    player.play_list(list[19].clone(), list, 19, P);
+    noted(&mut player, notes);
+    player
+  }
+
+  fn noted(player: &mut PlayerState, notes: &[(usize, f64)]) {
+    let notes = notes
+      .iter()
+      .map(|&(n, note)| (song_id(&track(&n.to_string()), P), note));
+    player.set_notes(notes.collect(), P);
+  }
+
+  fn place_of(player: &PlayerState, n: usize) -> usize {
+    let id = n.to_string();
+    let ids = queue_ids(player);
+    ids.iter().position(|&at| at == id).unwrap()
+  }
+
+  fn spread() -> Vec<(usize, f64)> {
+    (0..20).map(|n| (n, n as f64 / 4.0 - 2.5)).collect()
+  }
+
+  #[test]
+  fn every_track_plays_once_a_round_whatever_the_notes() {
+    let mut player = mixed(7, &spread());
+    player.redraw();
+    let mut heard = vec![player.current.as_ref().unwrap().id.clone().unwrap()];
+    for _ in 0..19 {
+      heard.push(played(&player.next(&none, false)).to_string());
+    }
+    for _ in 0..4 {
+      heard.sort_unstable();
+      heard.dedup();
+      assert_eq!(heard.len(), 20);
+      heard = (0..20)
+        .map(|_| played(&player.next(&none, false)).to_string())
+        .collect();
+    }
+  }
+
+  #[test]
+  fn a_well_noted_track_comes_early_far_more_often_than_a_badly_noted_one() {
+    let (mut good, mut bad) = (0, 0);
+    for seed in 0..200 {
+      let mut player = mixed(seed * 2 + 1, &[(0, 3.0), (1, -3.0), (2, 0.0)]);
+      player.redraw();
+      good += u32::from(place_of(&player, 0) <= 5);
+      bad += u32::from(place_of(&player, 1) <= 5);
+    }
+    assert!(good > 100 && bad < 30, "{good} {bad}");
+  }
+
+  #[test]
+  fn tracks_heard_a_moment_ago_come_last_in_any_order() {
+    let mut orders = HashSet::new();
+    for seed in 0..50 {
+      let gone = [(2, f64::NEG_INFINITY), (3, f64::NEG_INFINITY), (4, -8.0)];
+      let mut player = mixed(seed * 2 + 1, &gone);
+      player.redraw();
+      let last = queue_ids(&player)[18..].join(" ");
+      assert!(last == "2 3" || last == "3 2", "{last}");
+      orders.insert(last);
+    }
+    assert_eq!(orders.len(), 2);
+  }
+
+  #[test]
+  fn without_any_note_of_the_queue_the_draw_is_the_plain_one() {
+    let mut player = mixed(42, &[(77, 3.0)]);
+    let mut plain = player.clone();
+    player.redraw();
+    let mut rest: Vec<String> = queue_ids(&plain)[1..]
+      .iter()
+      .map(ToString::to_string)
+      .collect();
+    plain.shuffle_list(&mut rest);
+    assert_eq!(queue_ids(&player)[1..], rest);
+  }
+
+  #[test]
+  fn a_redraw_keeps_the_heard_and_the_added_tracks_and_the_original_order() {
+    let mut player = mixed(5, &spread());
+    player.next(&none, false);
+    player.next(&none, false);
+    player.insert_next(vec![track("x")]);
+    let before: Vec<String> = queue_ids(&player)[..4]
+      .iter()
+      .map(ToString::to_string)
+      .collect();
+    let history = player.queue_history.clone();
+    player.redraw();
+    assert_eq!(queue_ids(&player)[..4], before);
+    assert_eq!((player.index, player.pending_manual()), (Some(2), 1));
+    assert_eq!(player.queue_history, history);
+    assert!(player.take_reorder().is_some());
+    player.set_shuffle(false);
+    let original: Vec<&str> = queue_ids(&player)
+      .into_iter()
+      .filter(|&id| id != "x")
+      .collect();
+    let list: Vec<String> = (0..20).map(|n| n.to_string()).collect();
+    assert_eq!(original, list);
+  }
+
+  #[test]
+  fn a_noted_round_brings_no_track_back_before_half_of_the_queue() {
+    let notes: Vec<(usize, f64)> = (0..20)
+      .map(|n| (n, if n < 10 { 6.0 } else { -6.0 }))
+      .collect();
+    let mut player = mixed(9, &notes);
+    let mut heard = vec![player.current.as_ref().unwrap().id.clone().unwrap()];
+    for _ in 0..100 {
+      heard.push(played(&player.next(&none, false)).to_string());
+    }
+    for (at, id) in heard.iter().enumerate() {
+      let next = heard.iter().skip(at + 1).position(|other| other == id);
+      assert!(next.is_none_or(|gap| gap + 1 >= 10), "{id} at {at}");
+    }
+  }
+
+  #[test]
+  fn notes_as_spread_as_real_ones_still_leave_two_mixes_different() {
+    let list: Vec<Track> = (0..201).map(|n| track(&n.to_string())).collect();
+    let mut player = PlayerState::new(11);
+    // Normal notes of standard deviation 1.75 (Box-Muller).
+    let mut uniform = || (player.random_below(1_000_000) as f64 + 0.5) / 1e6;
+    let notes: Vec<(usize, f64)> = (0..200)
+      .map(|n| {
+        let radius = (-2.0 * uniform().ln()).sqrt();
+        (n, 1.75 * radius * (std::f64::consts::TAU * uniform()).cos())
+      })
+      .collect();
+    player.shuffle = true;
+    player.play_list(list[200].clone(), list, 200, P);
+    noted(&mut player, &notes);
+    let mut top = || -> HashSet<String> {
+      player.redraw();
+      let ids = queue_ids(&player);
+      ids[1..21].iter().map(ToString::to_string).collect()
+    };
+    let common: usize = (0..50).map(|_| top().intersection(&top()).count()).sum();
+    // Twenty by fifty: between 15 and 35 %.
+    assert!((150..=350).contains(&common), "{common}");
+  }
+
+  #[test]
+  fn hostile_notes_and_lengths_still_give_a_permutation() {
+    let mut random = PlayerState::new(3);
+    let mut uniform = || (random.random_below(1000) as f64 + 0.5) / 1000.0;
+    let odd = [
+      f64::NAN,
+      f64::INFINITY,
+      f64::NEG_INFINITY,
+      f64::MAX,
+      f64::MIN,
+    ];
+    for len in [0, 1, 2, 5000] {
+      let notes: Vec<Option<f64>> = (0..len).map(|n| odd.get(n % 7).copied()).collect();
+      let mut order = weighted_order(&notes, &mut uniform);
+      order.sort_unstable();
+      assert!(order.iter().copied().eq(0..len));
+    }
+    let mut player = mixed(3, &[(0, f64::NAN), (1, f64::INFINITY)]);
+    let mut plain = player.clone();
+    plain.set_notes(HashMap::new(), P);
+    player.redraw();
+    plain.redraw();
+    assert_eq!(queue_ids(&player), queue_ids(&plain), "as good as absent");
+    let mut empty = PlayerState::new(1);
+    empty.redraw();
+    let mut single = playing(&["a"], 0);
+    single.redraw();
+    assert_eq!(queue_ids(&single), ["a"]);
+  }
+
+  #[test]
+  fn what_follows_is_fresh_only_after_the_shuffle_mixed_it() {
+    let mut player = playing(&EIGHT, 0);
+    assert!(!player.take_fresh_mix());
+    player.set_shuffle(true);
+    assert!(player.take_fresh_mix());
+    assert!(!player.take_fresh_mix());
+    let list = tracks(&EIGHT);
+    player.play_list(list[2].clone(), list.clone(), 2, P);
+    assert!(player.take_fresh_mix());
+    player.play_list(list[2].clone(), list.clone(), 2, P);
+    player.set_shuffle(false);
+    assert!(!player.take_fresh_mix());
+    player.set_shuffle(true);
+    player.restore(list.clone(), Some(0), Some(list[0].clone()));
+    assert!(!player.take_fresh_mix());
+    player.restore_order(true, &[], 0);
+    player.mirror_shuffle(false);
+    player.mirror_shuffle(true);
+    player.mirror_queue(list, Some(0));
+    assert!(!player.take_fresh_mix());
+    let mut single = playing(&["a", "b"], 0);
+    single.set_shuffle(true);
+    assert!(!single.take_fresh_mix(), "nothing to draw");
   }
 }

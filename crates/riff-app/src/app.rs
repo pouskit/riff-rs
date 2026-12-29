@@ -959,6 +959,7 @@ impl App {
     self
       .offline
       .settle_memo(self.data_generation, self.ui.playlist_id.as_deref());
+    self.shuffle_step();
     effects.extend(self.taste_step());
     self.suspend_writes(effects)
   }
@@ -1719,7 +1720,6 @@ impl App {
         | Message::ToastHover(..)
         | Message::Core(_)
         | Message::Neighbours(_)
-        | Message::Taste(_)
         | Message::WindowFocused(_)
         | Message::Ui(
           UiMessage::PanelMoved

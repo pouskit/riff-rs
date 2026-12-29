@@ -243,6 +243,25 @@ fn a_late_answer_waits_for_the_next_visit() {
 }
 
 #[test]
+fn cards_of_another_part_of_the_day_are_replaced_even_read() {
+  let dir = TempDir::new("mixes-outdated");
+  let mut app = app();
+  launched(&mut app, &dir);
+  assert_eq!(mixes(&app)[0].title.as_deref(), Some("Morning mix"));
+  // The answer of the afternoon takes more than the 0.7 s of an opening.
+  app.clock = Clock::fixed(NOW_MS + 6 * HOUR, 60);
+  app.mixes_ask();
+  let effects = app.update(Message::CloseMenu);
+  settle(&mut app, effects, &dir);
+  assert_eq!(app.screen, Screen::Home);
+  assert!(
+    mixes(&app)
+      .iter()
+      .all(|mix| mix.title.as_deref() != Some("Morning mix"))
+  );
+}
+
+#[test]
 fn a_part_of_the_day_that_changed_asks_for_the_mixes_again() {
   let dir = TempDir::new("mixes-moment");
   let mut app = app();
@@ -304,46 +323,55 @@ fn answer(range: std::ops::Range<usize>) -> Mixes {
   }
 }
 
+/// The engine answers these mixes.
+fn take(app: &mut App, answer: &Mixes) {
+  let list = app.proposals(answer.picks().cloned().collect());
+  app.taste_give(MIXES, list);
+  let _ = app.mixes_take(answer);
+}
+
 #[test]
 fn what_is_blocked_while_the_engine_works_is_left_out() {
   let mut app = app();
   app.data.toggle_block_track(&track(1));
   app.data.toggle_block_artist("Painter 2");
-  let _ = app.mixes_take(&answer(0..12));
+  take(&mut app, &answer(0..12));
   let tracks = &mixes(&app)[0].tracks;
   assert_eq!(tracks.len(), 9);
   assert!(tracks.iter().all(|one| !app.data.is_blocked(one)));
   assert!(!mixes(&app)[0].artists.contains(&"Painter 2".to_string()));
   // Too few left is no mix.
   app.screen = Screen::Library;
-  let _ = app.mixes_take(&answer(0..9));
+  take(&mut app, &answer(0..9));
   assert!(mixes(&app).is_empty());
 }
 
 #[test]
-fn a_block_takes_songs_out_of_the_mixes_shown_and_waiting() {
-  let mut app = app();
-  let _ = app.mixes_take(&answer(10..20));
-  app.clock = Clock::fixed(NOW_MS + HOUR, 60);
-  let _ = app.mixes_take(&answer(20..30));
-  for n in [10, 20] {
-    app.update(Message::Ui(UiMessage::Track(
-      Box::new(track(n)),
-      TrackCommand::BlockTrack,
-    )));
+fn a_block_or_a_refusal_takes_songs_out_of_the_mixes_shown_and_waiting() {
+  for command in [TrackCommand::BlockTrack, TrackCommand::Less] {
+    let mut app = app();
+    take(&mut app, &answer(10..20));
+    app.clock = Clock::fixed(NOW_MS + HOUR, 60);
+    take(&mut app, &answer(20..30));
+    for n in [10, 20] {
+      app.update(Message::Ui(UiMessage::Track(
+        Box::new(track(n)),
+        command.clone(),
+      )));
+    }
+    assert_eq!(mixes(&app)[0].tracks.len(), 9);
+    assert_eq!(mix_covers(&mixes(&app)[0]).len(), 4);
+    let _ = app.mixes_home_shown();
+    assert_eq!(mixes(&app)[0].tracks.len(), 9);
+    assert_eq!(mixes(&app)[0].tracks[0].id, track(21).id);
   }
-  assert_eq!(mixes(&app)[0].tracks.len(), 9);
-  assert_eq!(mix_covers(&mixes(&app)[0]).len(), 4);
-  let _ = app.mixes_home_shown();
-  assert_eq!(mixes(&app)[0].tracks.len(), 9);
-  assert_eq!(mixes(&app)[0].tracks[0].id, track(21).id);
 }
 
 #[test]
 fn the_cards_are_named_in_the_language_shown() {
   let mut app = app();
   app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
-  let _ = app.mixes_take(&answer(0..10));
+  take(&mut app, &answer(0..10));
   // The file keeps the English title.
   assert_eq!(mixes(&app)[0].title.as_deref(), Some("On repeat"));
   let (album, _, _) = app.mix_album(0).expect("mix");

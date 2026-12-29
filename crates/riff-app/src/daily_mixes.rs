@@ -28,6 +28,8 @@ const CARD_ARTISTS: usize = 3;
 /// Kept in a mix: the covers of its card, and whether its world has no lyrics.
 const MOSAIC: &str = "mosaic";
 const NO_LYRICS: &str = "noLyrics";
+/// Id of the mix of the part of the day.
+const MOMENT: &str = "mix-moment";
 
 /// The name a world was given, and its songs, by which it is known again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +200,16 @@ pub(crate) fn mix_covers(mix: &DailyMix) -> Vec<String> {
   covers.take(4).map(quiet_url).collect()
 }
 
+/// Takes songs out of a mix.
+pub(crate) fn mix_without(mix: &mut DailyMix, gone: impl Fn(&Track) -> bool) {
+  let before = mix.tracks.len();
+  mix.tracks.retain(|track| !gone(track));
+  // The covers of the card may be those of what just left.
+  if mix.tracks.len() != before {
+    mix.extra.remove(MOSAIC);
+  }
+}
+
 /// Whether the card says the mix has no lyrics.
 pub(crate) fn without_lyrics(mix: &DailyMix) -> bool {
   mix.extra.get(NO_LYRICS) == Some(&Value::Bool(true))
@@ -314,11 +326,20 @@ impl App {
         .daily_mixes
         .as_ref()
         .is_some_and(|shown| !shown.mixes.is_empty());
+    // The cards of another day or of another part of it are wrong, read or not.
+    let outdated = self.data.daily_mixes.as_ref().is_some_and(|shown| {
+      let moment = |all: &DailyMixes| {
+        let mut mixes = all.mixes.iter();
+        let found = mixes.find(|mix| mix.id.as_deref() == Some(MOMENT));
+        found.and_then(|mix| mix.title.clone())
+      };
+      shown.day != mixes.day || moment(shown).is_some_and(|title| Some(title) != moment(&mixes))
+    });
     let row = &mut self.ui.home.mixes;
     let soon = row
       .opened
       .is_some_and(|at| (0..crate::now_row::SOON_MS).contains(&now.saturating_sub(at)));
-    if std::mem::take(&mut row.forced) || soon || !watched {
+    if std::mem::take(&mut row.forced) || soon || outdated || !watched {
       row.next = None;
       effects.extend(self.mixes_show(mixes));
     } else {
@@ -337,14 +358,10 @@ impl App {
 
   /// The cards of an answer, named, with their tracks; what was learned of the names is kept.
   fn mixes_built(&mut self, answer: &Mixes) -> (DailyMixes, Vec<Effect>) {
-    let lists = [&answer.moment, &answer.repeat, &answer.again];
-    let worlds = answer.worlds.iter().map(|world| &world.picks);
-    let picks: Vec<Pick> = lists.into_iter().chain(worlds).flatten().cloned().collect();
-    // One pass over the library for all the mixes.
     let tracks: HashMap<SongId, Track> = self
-      .proposals(picks)
-      .into_iter()
-      .map(|one| (one.pick.song, one.track))
+      .taste_list(MIXES)
+      .iter()
+      .map(|one| (one.pick.song.clone(), one.track.clone()))
       .collect();
     let slot = self
       .ui
@@ -361,7 +378,7 @@ impl App {
     };
     let mut mixes = Vec::new();
     for (id, title, picks) in [
-      ("mix-moment", moment, &answer.moment),
+      (MOMENT, moment, &answer.moment),
       ("mix-repeat", "On repeat", &answer.repeat),
       ("mix-again", "Rediscover", &answer.again),
     ] {
@@ -499,21 +516,22 @@ impl App {
       .collect()
   }
 
+  /// The mixes shown, then those that wait for the next visit.
+  pub(crate) fn every_mixes(&mut self) -> impl Iterator<Item = &mut DailyMixes> {
+    let next = &mut self.ui.home.mixes.next;
+    self.data.daily_mixes.iter_mut().chain(next)
+  }
+
   /// Blocked songs and artists leave at once; a mix too short goes.
   pub(crate) fn mixes_purge(&mut self) {
     let mut shown = self.data.daily_mixes.take();
     let mut next = self.ui.home.mixes.next.take();
     for mixes in shown.iter_mut().chain(&mut next) {
       for mix in &mut mixes.mixes {
-        let before = mix.tracks.len();
-        mix.tracks.retain(|track| !self.data.is_blocked(track));
+        mix_without(mix, |track| self.data.is_blocked(track));
         mix
           .artists
           .retain(|name| !self.data.is_artist_blocked(name));
-        // The covers of the card may be those of what just left.
-        if mix.tracks.len() != before {
-          mix.extra.remove(MOSAIC);
-        }
       }
       mixes.mixes.retain(|mix| mix.tracks.len() >= MIX_MIN_TRACKS);
     }
