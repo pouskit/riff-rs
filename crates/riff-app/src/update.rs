@@ -1686,14 +1686,16 @@ impl App {
         effects.extend(self.jam_guest_position(position));
         effects.extend(self.prepare_ahead());
         effects.extend(self.prepare_ready());
-        // What is prepared needs no prefetch. In shuffle, a plugin that picks leaves the next track unknown.
-        if self.wanted().is_none() && !(self.plugins.picks && self.player.shuffle) {
+        // In shuffle, a plugin that picks leaves the next track unknown.
+        if !(self.plugins.picks && self.player.shuffle) {
           let data = &self.data;
           let in_jam = self.jam.is_some();
           if let Some(next) = self
             .player
             .preload(&|track| !in_jam && data.is_blocked(track))
             .filter(|next| !next.is_local() && !next.is_cached && !self.offline_has(next))
+            // What is prepared needs no prefetch.
+            .filter(|_| self.wanted().is_none())
           {
             effects.push(prefetch_effect(&next, &self.data.platform));
           }

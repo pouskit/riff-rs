@@ -244,7 +244,7 @@ impl App {
       return None;
     }
     let (next, start) = if self.blind_active() {
-      return None;
+      self.blind_upcoming()?
     } else {
       if self.player.current.is_none()
         || self.player.repeat
@@ -275,8 +275,12 @@ impl App {
 
   /// Asks for what is wanted, unless it is there or on its way. One preparation at a time.
   pub(crate) fn prepare_ready(&mut self) -> Option<Effect> {
-    // The engine holds the next track already, or the current one has not been heard long enough.
-    if self.ahead.is_some() || self.player.loading || !self.player.prepare_due() {
+    // The engine holds the next track already, or the current one has not been heard long enough. A blind test
+    // prepares as soon as its extract is heard.
+    if self.ahead.is_some()
+      || self.player.loading
+      || !(self.blind_active() || self.player.prepare_due())
+    {
       return None;
     }
     if self.ready.as_ref().is_some_and(|ready| ready.pending) {
@@ -285,7 +289,8 @@ impl App {
     let (track, start, options) = self.wanted()?;
     let behind = self.player.track_gen;
     if self.ready.as_ref().is_some_and(|ready| {
-      ready.is_for(&track, start, &options) && (ready.behind == behind || ready.playable.is_some())
+      ready.is_for(&track, start, &options)
+        && (ready.behind == behind || (ready.playable.is_some() && ready.is_fresh()))
     }) {
       return None;
     }

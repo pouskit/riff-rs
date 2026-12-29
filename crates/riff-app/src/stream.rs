@@ -1003,6 +1003,14 @@ impl KeptFetcher {
   }
 }
 
+impl Drop for KeptFetcher {
+  fn drop(&mut self) {
+    // An opening that failed leaves a reader whose thread holds `kept`: neither would ever end.
+    let recording = lock_kept(&self.kept).recording.take();
+    drop(recording);
+  }
+}
+
 impl RangeFetcher for KeptFetcher {
   fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>> {
     let total = end.unwrap_or(self.total).min(self.total);
@@ -1111,10 +1119,16 @@ impl Served {
     Ok(())
   }
 
-  /// Only the passage is read further than the opening: its rest is asked for before it is needed.
+  /// The rest is asked for before it is needed. Only the passage is expected to be read to its end: another
+  /// block waits for less than its slack to be left, which the opening never reaches.
   fn ask_ahead(&mut self) {
+    let lead = if self.passage {
+      KEPT_LEAD
+    } else {
+      KEPT_SLACK / 4
+    };
     // A thread that cannot start now is asked for again at the junction, which reports it.
-    if self.passage && self.head.len() <= KEPT_LEAD {
+    if self.head.len() <= lead {
       let _ = self.open_rest();
     }
   }
@@ -1126,7 +1140,7 @@ impl Served {
     let (passage, start) = (self.passage, self.block);
     lock_kept(&self.kept)
       .blocks
-      .retain(|block| !passage && block.start != start);
+      .retain(|block| !passage && (block.passage || block.start != start));
   }
 }
 
@@ -2224,6 +2238,29 @@ mod tests {
   }
 
   #[test]
+  fn a_listening_that_goes_on_in_another_block_asks_its_rest_in_time() {
+    let runtime = mt_runtime();
+    let data = noise(300_000);
+    let asked = Asked::default();
+    let kept = kept_over(data, 100_000, 16_384, &runtime, &asked);
+    opening(&kept, 100_000, 2_000);
+    kept.finish();
+    asked.lock().unwrap().clear();
+    let end = 700 + KEPT_SLACK;
+    let mut header = kept.fetch(0, None).unwrap();
+    let mut out = vec![0u8; end - KEPT_SLACK / 4];
+    header.read_exact(&mut out).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.lock().unwrap().is_empty() && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = asked.lock().unwrap().first().copied();
+    assert_eq!(first, Some((end as u64, end as u64 + 16_384)));
+    out.extend(drain(header).0);
+    assert!(out == data);
+  }
+
+  #[test]
   fn a_title_shorter_than_the_budget_is_kept_whole() {
     let runtime = mt_runtime();
     let data = noise(50_000);
@@ -2316,6 +2353,22 @@ mod tests {
     assert!(without >= 2, "{without}");
     assert_eq!(with, 0);
     assert!(decode(&source) == decode(&Source::from(data.to_vec())));
+  }
+
+  #[test]
+  fn dropping_an_unfinished_recording_ends_its_producer() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let kept = kept_over(noise(100_000), KEPT_BYTES, 4_096, &runtime, &asked);
+    let mut reader = kept.fetch(0, None).unwrap();
+    reader.read_exact(&mut [0u8; 10]).unwrap();
+    drop(reader);
+    drop(kept);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&asked) > 1 && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(Arc::strong_count(&asked), 1);
   }
 
   #[test]
