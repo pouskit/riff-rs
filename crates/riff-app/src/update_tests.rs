@@ -404,6 +404,8 @@ fn the_next_track_is_prefetched_after_five_seconds() {
   let mut app = app();
   play_first(&mut app);
   loaded(&mut app);
+  // What is prepared (`ready_tests`) takes the place of the prefetch: repeating prepares nothing.
+  player(&mut app, PlayerMessage::ToggleRepeat);
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
   assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/prefetch", query, .. } if query.contains(&("id".to_string(), "b".to_string())))));
 }
@@ -7271,6 +7273,7 @@ fn in_shuffle_next_up_says_what_plays_over_several_rounds() {
 fn in_shuffle_the_next_track_is_prefetched_and_again_when_it_changes() {
   let mut app = queue_app(&EIGHT);
   player(&mut app, PlayerMessage::ToggleShuffle);
+  player(&mut app, PlayerMessage::ToggleRepeat);
   let at = |app: &mut App, secs: u64| {
     prefetched(&audio(app, AudioEvent::Position(Duration::from_secs(secs))))
   };
