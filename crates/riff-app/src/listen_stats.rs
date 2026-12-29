@@ -267,6 +267,8 @@ pub struct Heard {
   pub until_ms: i64,
   /// Seconds of the track heard.
   pub seconds: f64,
+  /// Length of the track as the engine measured it, 0 when unknown: the one of the metadata may be a default of 180 s.
+  pub duration: f64,
 }
 
 /// The playback being measured. One per `Player::track_gen`: resolving the stream again keeps it, a repeat of the
@@ -334,7 +336,7 @@ impl Listen {
   }
 
   /// `seconds` of the track were just heard, up to `now`.
-  pub fn sounded(&mut self, track: &Track, seconds: f64, now: Moment) {
+  pub fn sounded(&mut self, track: &Track, seconds: f64, duration: f64, now: Moment) {
     if seconds <= 0.0 {
       return;
     }
@@ -346,10 +348,15 @@ impl Listen {
       },
       until_ms: now.ms,
       seconds: 0.0,
+      duration: 0.0,
     });
     // A clock set back does not end a listen before its start.
     sound.until_ms = sound.until_ms.max(now.ms);
     sound.seconds += seconds;
+    // A stream resolved again may not know its length any more.
+    if duration > 0.0 {
+      sound.duration = duration;
+    }
   }
 
   /// What sounded, given once: a sound after it opens another.

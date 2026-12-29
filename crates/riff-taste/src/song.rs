@@ -48,6 +48,8 @@ pub struct Song {
   pub title: String,
   /// As shown, without the ` - Topic` of YouTube.
   pub artist: String,
+  /// Each artist alone, the main one first, as the application splits the text above: "A, B & C" is not an artist.
+  pub artists: Vec<String>,
   pub album: Option<String>,
   pub seconds: Option<u32>,
   pub year: Option<u16>,
@@ -66,20 +68,21 @@ pub struct Page {
 
 impl Page {
   /// `at_ms`: when the page was received. YouTube puts the song itself first: it is not its own neighbour, and a
-  /// song listed twice keeps its best rank.
+  /// song listed twice keeps its best rank. `None` when nothing is listed beside it: a changed page of YouTube reads
+  /// as an empty list without an error, and keeping it would forbid any new request for 90 days.
   #[must_use]
-  pub fn new(song: SongId, at_ms: i64, listed: impl IntoIterator<Item = SongId>) -> Self {
+  pub fn new(song: SongId, at_ms: i64, listed: impl IntoIterator<Item = SongId>) -> Option<Self> {
     let mut seen = HashSet::from([song.clone()]);
-    let neighbours = listed
+    let neighbours: Vec<SongId> = listed
       .into_iter()
       .filter(|id| seen.insert(id.clone()))
       .take(MAX_NEIGHBOURS)
       .collect();
-    Self {
+    (!neighbours.is_empty()).then_some(Self {
       song,
       at_ms,
       neighbours,
-    }
+    })
   }
 
   #[must_use]
