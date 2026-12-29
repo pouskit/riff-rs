@@ -34,7 +34,8 @@ const DEFAULT_NICKNAME: &str = "User";
 const DEFAULT_CATEGORY: &str = "appearance";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
 /// Home sections, in the order of `DEFAULT_HOME_ORDER`.
-pub const DEFAULT_HOME_ORDER: [&str; 5] = [
+pub const DEFAULT_HOME_ORDER: [&str; 6] = [
+  "sp-now-sec",
   "sp-made-sec",
   "sp-songs-sec",
   "sp-quick-sec",
@@ -681,12 +682,12 @@ fn home_order_from(raw: Option<&str>) -> Vec<String> {
   )
 }
 
-/// Known sections once each, the missing ones at the end. An order left at the former default follows the new one,
-/// where "Daily Mixes" comes after "For you".
+/// Known sections once each, the missing ones at the end, but "Right now" first. An order left at a former default
+/// follows the new one, where "Daily Mixes" comes after "For you".
 fn completed_home_order(saved: Vec<String>) -> Vec<String> {
   let former = DEFAULT_HOME_ORDER
     .iter()
-    .filter(|id| **id != "sp-songs-sec");
+    .filter(|id| !["sp-now-sec", "sp-songs-sec"].contains(id));
   let mut order: Vec<String> = Vec::new();
   if !saved.iter().map(String::as_str).eq(former.copied()) {
     for id in saved {
@@ -694,6 +695,9 @@ fn completed_home_order(saved: Vec<String>) -> Vec<String> {
         order.push(id);
       }
     }
+  }
+  if !order.iter().any(|known| known == "sp-now-sec") {
+    order.insert(0, "sp-now-sec".to_string());
   }
   for id in DEFAULT_HOME_ORDER {
     if !order.iter().any(|known| known == id) {
@@ -1172,7 +1176,23 @@ mod tests {
     let former = r#"["sp-made-sec","sp-quick-sec","sp-trend-sec","sp-artists-sec"]"#;
     assert_eq!(home_order_from(Some(former)), DEFAULT_HOME_ORDER);
     let custom = r#"["sp-artists-sec","sp-made-sec","sp-quick-sec","sp-trend-sec"]"#;
-    assert_eq!(home_order_from(Some(custom))[4], "sp-songs-sec");
+    assert_eq!(home_order_from(Some(custom))[5], "sp-songs-sec");
+  }
+
+  #[test]
+  fn the_row_of_the_moment_comes_first_in_an_order_saved_without_it() {
+    let former = r#"["sp-made-sec","sp-songs-sec","sp-quick-sec","sp-trend-sec","sp-artists-sec"]"#;
+    assert_eq!(home_order_from(Some(former)), DEFAULT_HOME_ORDER);
+    let custom = r#"["sp-artists-sec","sp-songs-sec","sp-made-sec","sp-quick-sec","sp-trend-sec"]"#;
+    assert_eq!(
+      home_order_from(Some(custom))[..3],
+      ["sp-now-sec", "sp-artists-sec", "sp-songs-sec"]
+    );
+    let moved = r#"["sp-made-sec","sp-now-sec"]"#;
+    assert_eq!(
+      home_order_from(Some(moved))[..2],
+      ["sp-made-sec", "sp-now-sec"]
+    );
   }
 
   #[test]
@@ -1197,6 +1217,7 @@ mod tests {
     assert_eq!(
       settings.home_order,
       [
+        "sp-now-sec",
         "sp-trend-sec",
         "sp-made-sec",
         "sp-songs-sec",

@@ -43,6 +43,8 @@ pub enum ListId {
   SongMixes,
   /// Top tracks of the "Your listening" page.
   Listening,
+  /// The row of the moment, on the home.
+  Now,
 }
 
 impl ListId {
@@ -64,6 +66,7 @@ impl ListId {
       Self::Pinned => "list-pinned",
       Self::SongMixes => "list-song-mixes",
       Self::Listening => "list-listening",
+      Self::Now => "list-now",
     }
   }
 
@@ -85,6 +88,7 @@ impl ListId {
       Self::Pinned => "keys-pinned",
       Self::SongMixes => "keys-song-mixes",
       Self::Listening => "keys-listening",
+      Self::Now => "keys-now",
     }
   }
 
@@ -268,6 +272,7 @@ pub enum HomeRow {
   Artists,
   Releases,
   Songs,
+  Now,
   /// The songs of the charts, on the Explore page.
   Chart,
 }
@@ -283,6 +288,7 @@ impl HomeRow {
       Self::Artists => "home-artists",
       Self::Releases => "home-releases",
       Self::Songs => "home-songs",
+      Self::Now => "home-now",
       Self::Chart => "explore-chart",
     }
   }
@@ -298,6 +304,7 @@ impl HomeRow {
       Self::Releases => Some(3),
       Self::Songs => Some(4),
       Self::Chart => Some(5),
+      Self::Now => Some(6),
     }
   }
 }
@@ -317,7 +324,7 @@ pub struct HomeState {
   /// Cover lift on hover: `transform 180ms ease` of `.sp-card-cover`, one track per card.
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
   /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
-  pub scroll: [f32; 6],
+  pub scroll: [f32; 7],
   /// No network at all: the online rows are hidden, their data kept.
   pub offline: bool,
   /// Songs of "For you" being fetched; only the reply carrying `songs_token` is taken.
@@ -334,6 +341,7 @@ pub struct HomeState {
   pub reload: bool,
   /// Card that asks a new listener for artists.
   pub starter: crate::starter::StarterState,
+  pub now: crate::now_row::NowRow,
 }
 
 /// Album page.
@@ -957,6 +965,7 @@ pub enum UiMessage {
   FocusSearch,
   // Accueil.
   HomeRefresh,
+  Now(crate::now_row::NowMessage),
   /// Pointer entered (`true`) or left (`false`) a home card.
   HomeHover(HomeRow, usize, bool),
   /// Scrolled card row (`updateRowFade`).

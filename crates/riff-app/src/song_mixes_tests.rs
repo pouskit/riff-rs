@@ -649,7 +649,7 @@ fn only_local_files_give_those_never_played_even_without_network() {
   let mixes = app.data.song_mixes.as_ref().expect("row");
   assert!(mixes.because.values().all(|reason| reason == FROM_LIBRARY));
   assert_eq!(mixes.because.len(), 11);
-  app.update(Message::Ui(UiMessage::NetworkStatus(false)));
+  send(&mut app, Message::Ui(UiMessage::NetworkStatus(false)), &dir);
   assert!(app.row_plays_offline());
   let effects = refresh(&mut app, &dir);
   assert!(

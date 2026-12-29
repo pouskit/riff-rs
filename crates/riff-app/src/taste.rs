@@ -832,6 +832,7 @@ impl App {
     taste.anew = true;
     // Closed before that, the next launch does it.
     taste.touched = true;
+    self.now_reset();
   }
 
   /// Listens joined the log: the engine is built again from it, and what was learned stays.
@@ -870,6 +871,7 @@ impl App {
     taste.loaded = true;
     taste.touched = true;
     taste.cleared = true;
+    self.now_reset();
     self.taste_write()
   }
 
@@ -1006,6 +1008,12 @@ impl App {
     } else {
       [5, 6]
     }
+  }
+
+  /// Whether the day of the listener is one off, where they are.
+  pub(crate) fn day_off(&self) -> bool {
+    let weekday = self.clock.moment().weekday(TURNS_AT);
+    self.rest_days().contains(&weekday)
   }
 
   /// Everything but the listens that the engine is built from, as one number: when it changes, the engine is stale.

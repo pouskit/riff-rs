@@ -144,6 +144,8 @@ pub enum Message {
   },
   WindowMoved(Point),
   WindowResized(Size),
+  /// The main window gained or lost the focus.
+  WindowFocused(bool),
   WindowRescaled(f32),
   ScaleKnown(f32),
   MaximizedState(bool),
@@ -766,6 +768,8 @@ pub struct App {
   pub artist_motion: crate::motion::ArtistMotion,
   /// Time and date of everything the application writes or decides.
   pub clock: crate::clock::Clock,
+  /// The main window has the focus.
+  pub focused: bool,
   /// Update check ("about").
   pub update: updates::UpdateState,
   pub install: update_install::InstallState,
@@ -849,6 +853,7 @@ impl App {
       bars_motion: crate::motion::BarsMotion::default(),
       artist_motion: crate::motion::ArtistMotion::default(),
       clock: crate::clock::Clock::default(),
+      focused: true,
       update: updates::UpdateState::default(),
       releases_checking: false,
       stats: ListenStats::default(),
@@ -1023,6 +1028,10 @@ impl App {
         self.lyrics.reported_viewport = None;
         self.relayout();
         self.maximized_query()
+      }
+      Message::WindowFocused(focused) => {
+        self.focused = focused;
+        self.now_count()
       }
       Message::WindowRescaled(scale) => {
         self.window.scale = Some(scale);
@@ -1732,6 +1741,7 @@ impl App {
         | Message::Core(_)
         | Message::Neighbours(_)
         | Message::Taste(_)
+        | Message::WindowFocused(_)
         | Message::Ui(
           UiMessage::PanelMoved
             | UiMessage::SidebarDragMoved(_)
@@ -1741,6 +1751,7 @@ impl App {
             | UiMessage::ControlHover(..)
             | UiMessage::SearchScrolled(..)
             | UiMessage::HomeRowScrolled(..)
+            | UiMessage::Now(_)
             | UiMessage::RowEntered(..)
             | UiMessage::RowRested(_)
             | UiMessage::RowLeft(..)
@@ -2581,6 +2592,8 @@ pub fn window_event(event: Event, status: event::Status, id: window::Id) -> Opti
     Event::Window(window::Event::Moved(position)) => for_window(Message::WindowMoved(position)),
     Event::Window(window::Event::Resized(size)) => for_window(Message::WindowResized(size)),
     Event::Window(window::Event::Rescaled(scale)) => for_window(Message::WindowRescaled(scale)),
+    Event::Window(window::Event::Focused) => for_window(Message::WindowFocused(true)),
+    Event::Window(window::Event::Unfocused) => for_window(Message::WindowFocused(false)),
     Event::Window(window::Event::CloseRequested) => for_window(Message::CloseRequested),
     _ => None,
   }

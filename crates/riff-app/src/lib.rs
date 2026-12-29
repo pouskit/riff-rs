@@ -40,7 +40,7 @@ pub mod manage;
 pub mod migrate;
 pub mod motion;
 pub mod neighbours;
-mod now_row;
+pub mod now_row;
 pub mod offline;
 pub mod past_listens;
 pub mod player;

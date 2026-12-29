@@ -18,8 +18,10 @@ const REFERENCE_SCALE: f32 = 105.0;
 pub(crate) const FOR_YOU: &str = "sp-made-sec";
 pub(crate) const DAILY_MIXES: &str = "sp-songs-sec";
 pub(crate) const TRENDING: &str = "sp-trend-sec";
+/// The row of the moment.
+pub(crate) const NOW_SECTION: &str = "sp-now-sec";
 /// Sections of recommendations, the only ones that ask for something.
-const WAVE_SECTIONS: [&str; 3] = [FOR_YOU, DAILY_MIXES, TRENDING];
+const WAVE_SECTIONS: [&str; 4] = [NOW_SECTION, FOR_YOU, DAILY_MIXES, TRENDING];
 
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1348,7 +1350,7 @@ impl App {
       .collect()
   }
 
-  /// `riff_adv_my_wave` off hides the three sections of recommendations at once.
+  /// `riff_adv_my_wave` off hides the four sections of recommendations at once.
   #[must_use]
   pub fn home_section_shown(&self, id: &str) -> bool {
     let settings = &self.settings;
@@ -1408,6 +1410,7 @@ pub fn sidebar_entry_label(id: &str) -> &'static str {
 #[must_use]
 pub fn home_section_label(id: &str) -> &'static str {
   match id {
+    "sp-now-sec" => "Right now",
     "sp-made-sec" => "For you",
     "sp-songs-sec" => "Daily Mixes",
     "sp-quick-sec" => "Jump back in",
@@ -1814,6 +1817,7 @@ mod tests {
     show(&mut app, TRENDING, false);
     assert!(app.settings.home_wave);
     assert_eq!(app.settings.home_hidden, [FOR_YOU, TRENDING]);
+    show(&mut app, NOW_SECTION, false);
     show(&mut app, DAILY_MIXES, false);
     assert!(!app.settings.home_wave && app.settings.home_hidden.is_empty());
     // A profile with `My Wave` off, from Riff or from an older version, starts here.
@@ -2298,7 +2302,7 @@ mod tests {
   #[test]
   fn dragging_reorders_the_home_sections_and_saves() {
     let mut app = app();
-    send(&mut app, SettingsMessage::OrderPress(OrderList::Home, 4));
+    send(&mut app, SettingsMessage::OrderPress(OrderList::Home, 5));
     let effects = send(&mut app, SettingsMessage::OrderEnter(OrderList::Home, 0));
     assert_eq!(app.settings.home_order[0], "sp-artists-sec");
     assert!(saved(&effects));
@@ -2310,7 +2314,7 @@ mod tests {
   #[test]
   fn a_section_can_be_turned_off() {
     let mut app = app();
-    assert_eq!(app.home_sections().len(), 5);
+    assert_eq!(app.home_sections().len(), 6);
     show(&mut app, "sp-quick-sec", false);
     assert!(!app.settings.home_recent);
     show(&mut app, "sp-artists-sec", false);

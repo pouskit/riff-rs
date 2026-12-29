@@ -206,6 +206,7 @@ impl App {
       ListId::ArtistVideos => self.ui.artist.visible_videos(),
       ListId::Trending => self.ui.home.trending.len(),
       ListId::Recent => self.recent_tracks().len(),
+      ListId::Now => self.ui.home.now.list.tracks.len(),
       ListId::Pinned => self.data.sidebar_pinned_tracks.len(),
       ListId::SongMixes => self.song_tracks().len(),
       ListId::Listening => self.ui.listening.tracks.len(),
@@ -244,6 +245,7 @@ impl App {
       ListId::ArtistVideos => self.ui.artist.videos.get(index),
       ListId::Trending => self.ui.home.trending.get(index),
       ListId::Recent => self.recent_tracks().get(index).copied(),
+      ListId::Now => self.ui.home.now.list.tracks.get(index),
       ListId::Pinned => self.data.sidebar_pinned_tracks.get(index),
       ListId::SongMixes => self.song_tracks().get(index),
       ListId::Listening => self.ui.listening.tracks.get(index),
@@ -457,6 +459,9 @@ impl App {
     self.replace_queue(track, queue, start, scope);
     if list == ListId::Album && self.ui.album.is_mix() {
       self.player.came_from(Origin::Mix);
+    }
+    if list == ListId::Now {
+      self.player.came_from(Origin::Now);
     }
     self.player.asked.picked = true;
     self.start_current(None)
@@ -2360,6 +2365,7 @@ impl App {
       .collect();
     effects.push(Effect::CheckNetwork);
     effects.extend(self.home_loads());
+    self.now_ask();
     effects.extend(self.lastfm_daily());
     if self.screen == Screen::Explore {
       self.explore_opened();
@@ -3203,6 +3209,7 @@ impl App {
       .chain(&mut ui.album.tracks)
       .chain(&mut ui.artist.tracks)
       .chain(&mut ui.artist.videos)
+      .chain(ui.home.now.tracks_mut())
       .for_each(apply);
     effects.push(self.data_changed());
     let current = self
@@ -3345,6 +3352,7 @@ impl App {
 
   /// Removes from the home lists ("For you", trends, daily mixes) what the block has just excluded.
   fn purge_blocked_from_home(&mut self) {
+    self.now_purge();
     let data = &self.data;
     self
       .ui
@@ -3724,6 +3732,9 @@ impl App {
   /// When "My files" opens: blocklist, re-reading of missing metadata.
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
+    if screen == Screen::Home {
+      self.now_home_shown();
+    }
     match screen {
       Screen::Home if self.ui.home.started => {
         self.retry_for_you();
@@ -4303,7 +4314,11 @@ Platform: {}
       UiMessage::CheckNetwork => vec![Effect::CheckNetwork],
       UiMessage::NetworkStatus(online) => {
         let returned = online && self.ui.home.offline;
+        let changed = online == self.ui.home.offline;
         self.ui.home.offline = !online;
+        if changed && self.ui.home.started {
+          self.now_force();
+        }
         let mut effects = self.tools_network_known(online);
         if returned && self.ui.home.started {
           let home = &mut self.ui.home;
@@ -4335,6 +4350,7 @@ Platform: {}
         }
         Vec::new()
       }
+      UiMessage::Now(message) => self.now_message(message),
       UiMessage::HomeRowScrolled(row, offset) => {
         if let Some(slot) = row.index() {
           self.ui.home.scroll[slot] = offset;
@@ -5217,6 +5233,7 @@ Platform: {}
         self.ui.artist.tracks.iter_mut().for_each(&apply);
         self.ui.artist.videos.iter_mut().for_each(&apply);
         self.ui.listening.tracks.iter_mut().for_each(&apply);
+        self.ui.home.now.tracks_mut().for_each(&apply);
         if let Some(current) = &mut self.player.current {
           apply(current);
         }
