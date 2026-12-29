@@ -7,7 +7,7 @@ use super::{
 use crate::app::{App, Effect};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
-use crate::listen_months::{MonthKey, Period};
+use crate::listen_months::Period;
 use crate::screens::listening::{empty_key, period_label, plays_label};
 use crate::screens::share_card::lines_offset;
 use crate::ui::Modal;
@@ -140,7 +140,9 @@ impl App {
         view.period == Period::AllTime && view.minutes > 0,
       ),
       // "This month" would mean nothing once the image is sent.
-      period: MonthKey::now()
+      period: self
+        .clock
+        .month()
         .and_then(|now| view.period.dates(now, &self.i18n))
         .unwrap_or_else(|| self.i18n.t(period_label(view.period))),
       minutes: self.i18n.number(view.minutes),
@@ -588,7 +590,7 @@ mod tests {
   #[test]
   fn the_recap_shows_five_tracks_of_the_shown_period() {
     let mut app = playing(track("a", None));
-    let now = MonthKey::now().expect("clock between 2000 and 2100");
+    let now = app.clock.month().expect("clock between 2000 and 2100");
     for id in 0..7 {
       let heard = track(&id.to_string(), None);
       for _ in 0..=id {

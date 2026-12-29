@@ -28,6 +28,7 @@ required-features = ["ui-ids"]
 riff-audio = { path = "../riff-audio" }
 riff-core = { path = "../riff-core" }
 riff-plugins = { path = "../riff-plugins" }
+riff-taste = { path = "../riff-taste" }
 bytemuck = { version = "1", features = ["derive"] }
 bytes = "1"
 iced = { version = "=0.14.0", default-features = false, features = [

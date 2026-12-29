@@ -373,7 +373,8 @@ impl App {
 
   /// JSON file of a playlist, of the liked tracks or of an album, whose tracks are `album_tracks`.
   fn export_list(&mut self, list: &ListRef, album_tracks: &[Track]) -> Vec<Effect> {
-    let exported_at = jiff::Timestamp::now()
+    let exported_at = jiff::Timestamp::from_millisecond(self.clock.ms())
+      .unwrap_or_default()
       .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
       .to_string();
     let (name, content) = match list {

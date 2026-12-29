@@ -80,6 +80,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Listening figures after a Jam:** the first track played after leaving a Jam as a guest is counted; it was taken for the last track of the Jam. A track masked by a blind test is never counted, even when the next one is late.
 - **Windows without the Visual C++ runtime:** Riff starts. It asked for `VCRUNTIME140.dll`, which a fresh Windows does not have; the runtime is now part of the executable.
 - **Unplugged screen (Windows):** a window, or the mini lyrics, left on a screen that is no longer there opens on the main one, instead of out of reach.
 - **Launch with a sleeping network drive:** the window opens at once when the last track played is on a network share that does not answer. It could take some 20 seconds.

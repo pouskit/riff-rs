@@ -5,8 +5,8 @@ use crate::app::{App, Effect, Message, SourceEffect, playback_reset};
 use crate::blind_test::{BlindMessage, is_masked};
 use crate::jam::protocol::Op;
 use crate::library::{self, FAVORITES_SCOPE};
-use crate::listen_months::{self, ListenMonths, MonthKey, Period};
-use crate::listen_stats::{self, Listen, ListenStats};
+use crate::listen_months::{self, ListenMonths, Period};
+use crate::listen_stats::{self, Heard, Listen, ListenStats};
 use crate::loudness;
 use crate::player::{EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
@@ -35,7 +35,8 @@ use riff_core::discovery::{LikedWorks, base_track_key};
 use riff_core::services::shared_list::SharedList;
 use riff_core::services::ytm_items::{is_artist_id, is_collection_id};
 use riff_core::services::ytm_radio::is_video_id;
-use riff_core::util::{get_track_normalized_key, now_millis, strip_youtube_topic};
+use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
+use riff_taste::End;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -65,8 +66,13 @@ pub(crate) const RADIO_ID: &str = "radioId";
 pub const DEFAULT_SIDEBAR_ORDER: [&str; 5] =
   ["discover", "favorites", "albums", "local", "history"];
 
-pub(crate) fn now_ms() -> i64 {
-  now_millis() as i64
+/// What [`App::listen_counted`] and [`App::listen_closed`] were told.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Told {
+  /// Id of the track.
+  Counted(String),
+  Closed(Box<Heard>, End),
 }
 
 pub(crate) fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -410,7 +416,7 @@ impl App {
       return self.jam_divert(op).unwrap_or_default();
     }
     if list == ListId::Search {
-      self.data.record_search_track(&track, now_ms());
+      self.data.record_search_track(&track, self.clock.ms());
     }
     self.ui.search.history_open = false;
     if list == ListId::Queue {
@@ -550,14 +556,24 @@ impl App {
     let Some(mut track) = self.player.current.clone() else {
       return Vec::new();
     };
+    // Another playback, not the same one resolved again.
+    let mut ended = if self
+      .listen
+      .as_ref()
+      .is_some_and(|listen| listen.generation != self.player.track_gen)
+    {
+      self.close_listen(End::Other)
+    } else {
+      Vec::new()
+    };
     // Something else than the masked track ends the game. A guest's game is ended by the host alone.
-    let mut ended = Vec::new();
     if self.blind_active() {
       if is_masked(&track) {
-        return self.blind_begin(playing);
+        ended.extend(self.blind_begin(playing));
+        return ended;
       }
       if !self.jam_is_guest() {
-        ended = self.blind_abort();
+        ended.extend(self.blind_abort());
       }
     }
     // What plays now was chosen over the "For you" still being asked.
@@ -588,7 +604,7 @@ impl App {
     self.ui.radio_waiting = false;
     // A blocked track played in another's jam does not enter the history.
     if self.jam.is_none() || !self.data.is_blocked(&track) {
-      let older = self.data.record_played(&track, now_ms());
+      let older = self.data.record_played(&track, self.clock.ms());
       self.history_added = Some((self.player.track_gen, older));
     }
     // `playTrack` calls back `renderHistoryView` when the history is shown.
@@ -778,11 +794,12 @@ impl App {
       })
       .replace("{title}", self.i18n.name(track.title_text()));
     let toast = toast_effect_kind(&message, ToastKind::Error);
-    let forgotten = self.forget_unplayed(&track);
+    let mut left = self.close_listen(End::Error);
+    left.extend(self.forget_unplayed(&track));
     if self.jam_is_guest() {
       // The host decides what comes next. Its toast comes last: it names the track.
       let mut effects = self.jam_resolve_failed();
-      effects.extend(forgotten);
+      effects.extend(left);
       effects.push(toast);
       return effects;
     }
@@ -807,7 +824,7 @@ impl App {
     if effects.is_empty() && crossfade.is_some() {
       effects.push(Effect::AudioPause);
     }
-    effects.extend(forgotten);
+    effects.extend(left);
     effects.insert(0, toast);
     effects
   }
@@ -833,6 +850,7 @@ impl App {
     if crossfade.is_some() {
       effects.push(Effect::AudioPause);
     }
+    effects.extend(self.close_listen(End::Error));
     effects
   }
 
@@ -961,7 +979,7 @@ impl App {
   pub(crate) fn refresh_listening(&mut self) {
     let summary = match self.ui.listening.period {
       Period::AllTime => listen_months::all_time(&self.stats),
-      period => self.months.summary(period, MonthKey::now()),
+      period => self.months.summary(period, self.clock.month()),
     };
     let platform = self.platform();
     let mut saved: HashMap<String, Option<&Track>> = summary
@@ -1007,13 +1025,14 @@ impl App {
     view.artists = summary.artists;
   }
 
-  /// A blocked track played in another's jam leaves no trace.
+  /// A blocked track played in another's jam leaves no trace, nor the mask of a blind test, which stays on
+  /// a guest's player between the end of the game and the next track.
   fn counted_track(&self) -> Option<Track> {
     self
       .player
       .current
       .clone()
-      .filter(|track| self.jam.is_none() || !self.data.is_blocked(track))
+      .filter(|track| !is_masked(track) && (self.jam.is_none() || !self.data.is_blocked(track)))
   }
 
   /// Time actually heard: the listen counts once it passes the threshold.
@@ -1022,43 +1041,90 @@ impl App {
       return Vec::new();
     };
     let generation = self.player.track_gen;
+    let mut effects = Vec::new();
     if self
       .listen
       .as_ref()
       .is_none_or(|listen| listen.generation != generation)
     {
+      effects = self.close_listen(End::Other);
       self.listen = Some(Listen::new(generation));
     }
+    let now = self.clock.moment();
     let Some(listen) = self.listen.as_mut() else {
-      return Vec::new();
+      return effects;
     };
     let before = listen.heard();
     let qualified = listen.tick(position, duration);
     let (heard, counted) = (listen.heard(), listen.counted);
+    listen.sounded(&track, heard - before, now);
     if qualified {
       let platform = self.platform();
-      self.stats.record_play(&track, &platform, now_ms());
-      let mut effects = vec![self.stats_write()];
-      if let Some(month) = MonthKey::now() {
+      self.stats.record_play(&track, &platform, now.ms);
+      effects.push(self.stats_write());
+      if let Some(month) = self.clock.month() {
         self.months.record_play(&track, &platform, heard, month);
         effects.push(self.months_write());
       }
       if self.screen == Screen::Listening {
         self.refresh_listening();
       }
+      effects.extend(self.listen_counted(&track));
       return effects;
     }
     // Written with the next counted listen or at close, never at each position.
     if counted
       && heard > before
-      && let Some(month) = MonthKey::now()
+      && let Some(month) = self.clock.month()
     {
       let platform = self.platform();
       self
         .months
         .add_seconds(&track, &platform, heard - before, month);
     }
+    effects
+  }
+
+  /// Hook: the listen of `_track`, playing now, has just counted.
+  fn listen_counted(&mut self, _track: &Track) -> Vec<Effect> {
+    #[cfg(test)]
+    self
+      .told
+      .push(Told::Counted(_track.id.clone().unwrap_or_default()));
     Vec::new()
+  }
+
+  /// Hook: a playback that sounded is over, counted or not. Never the masked track of a blind test.
+  fn listen_closed(&mut self, _heard: Box<Heard>, _end: End) -> Vec<Effect> {
+    #[cfg(test)]
+    self.told.push(Told::Closed(_heard, _end));
+    Vec::new()
+  }
+
+  /// Ends the listen being measured, told once and only if it sounded. `end`: the reason, unless the track was
+  /// already being left for another one.
+  pub(crate) fn close_listen(&mut self, end: End) -> Vec<Effect> {
+    let Some(listen) = &mut self.listen else {
+      return Vec::new();
+    };
+    let end = if self.playback.error.is_some() {
+      End::Error
+    } else if matches!(end, End::Other | End::Stop) {
+      listen.leaving.unwrap_or(end)
+    } else {
+      end
+    };
+    match listen.close() {
+      Some(heard) => self.listen_closed(Box::new(heard), end),
+      None => Vec::new(),
+    }
+  }
+
+  /// Why the track is about to be left, before what replaces it is known. `None`: it goes on.
+  fn leave_listen(&mut self, why: Option<End>) {
+    if let Some(listen) = &mut self.listen {
+      listen.leaving = why;
+    }
   }
 
   /// "Next" asked by the user before the listen counted. Not in a jam, not on a playback error, and not on a track
@@ -1076,17 +1142,18 @@ impl App {
     })?;
     listen.done = true;
     let platform = self.platform();
-    self.stats.record_skip(&track, &platform, now_ms());
+    self.stats.record_skip(&track, &platform, self.clock.ms());
     Some(self.stats_write())
   }
 
   pub(crate) fn go_next(&mut self, natural: bool, crossfade: Option<u32>) -> Vec<Effect> {
+    self.leave_listen(Some(if natural { End::Ended } else { End::Next }));
     if !natural
       && self.player.my_wave
       && self.playback.position < WAVE_SKIP_BEFORE
       && let Some(track) = self.player.current.clone()
     {
-      self.data.record_wave_skip(&track, now_ms());
+      self.data.record_wave_skip(&track, self.clock.ms());
     }
     if let Some(effects) = self.plugin_pick(crossfade) {
       return effects;
@@ -1142,7 +1209,7 @@ impl App {
       return Vec::new();
     };
     self.ui.autoplay_loading = true;
-    let avoid = self.data.wave_avoid(now_ms());
+    let avoid = self.data.wave_avoid(self.clock.ms());
     let body = self.radio_body(&seed, None, &avoid);
     vec![Effect::PrepareAutoplay {
       seed: Box::new(seed),
@@ -1323,7 +1390,7 @@ impl App {
     self.ui.radio_loading = true;
     let tag = ReplyTag::RadioRefill(self.player.radio_gen);
     if let Some(seed) = &self.player.radio_seed {
-      let avoid = self.data.wave_avoid(now_ms());
+      let avoid = self.data.wave_avoid(self.clock.ms());
       let body = self.radio_body(seed, self.player.radio_continuation.as_deref(), &avoid);
       return vec![post_json(tag, "/api/radio", &body)];
     }
@@ -1450,6 +1517,7 @@ impl App {
       return None;
     }
     if self.sleep_at_end() {
+      self.leave_listen(Some(End::Ended));
       return Some(self.sleep_stop());
     }
     if self.player.repeat {
@@ -1658,7 +1726,12 @@ impl App {
   /// What the end of `track`, the current one, asks for.
   pub(crate) fn end_step(&mut self, track: &Track, step: EndStep) -> Vec<Effect> {
     let duration = self.duration_secs();
-    match step {
+    // The rest of a cut stream belongs to the same listen.
+    let mut effects = match step {
+      EndStep::Recover(_) => Vec::new(),
+      EndStep::Restart | EndStep::Next => self.close_listen(End::Ended),
+    };
+    effects.extend(match step {
       EndStep::Restart | EndStep::Next if self.sleep_at_end() => self.sleep_stop(),
       // For a jam guest, the host decides what comes next.
       EndStep::Restart | EndStep::Next if self.jam_is_guest() => {
@@ -1691,7 +1764,8 @@ impl App {
         self.playback.is_playing = false;
         self.go_next(true, None)
       }
-    }
+    });
+    effects
   }
 
   /// No output device: pause, without resolving the stream again (Riff: `pauseSmooth`
@@ -1959,6 +2033,7 @@ impl App {
             let mut effects = self
               .ask_yt_dlp_to_play(&reason, start)
               .unwrap_or_else(|| vec![toast_effect_kind(&reason, ToastKind::Error)]);
+            effects.extend(self.close_listen(End::Error));
             effects.extend(self.jam_resolve_failed());
             effects
           }
@@ -2024,14 +2099,24 @@ impl App {
         None => self.playback.position,
         Some(_) => Duration::ZERO,
       };
+      let mut effects = self.close_listen(if self.playback.duration.is_some() {
+        End::Ended
+      } else {
+        End::Stop
+      });
       self.listen = None;
       // Marks the track as loading: without it, the engine would play while the bar says paused.
       self.player.restart_current();
-      return if at.is_zero() {
+      effects.extend(if at.is_zero() {
         self.start_current(None)
       } else {
         self.start_current_at(at)
-      };
+      });
+      return effects;
+    }
+    // "Next" led nowhere: the same listen goes on.
+    if !self.ui.radio_waiting && !self.ui.autoplay_waiting {
+      self.leave_listen(None);
     }
     self.playback.is_playing = true;
     vec![Effect::AudioPlay, self.state_effect(true)]
@@ -2147,7 +2232,7 @@ impl App {
   /// The body of `/api/vibe` for the endless "For you". The discovery mode counts only while its button, in "For
   /// you", is shown.
   fn vibe_body(&self) -> Value {
-    let mut body = self.data.vibe_payload(12, false, now_ms());
+    let mut body = self.data.vibe_payload(12, false, self.clock.ms());
     if !self.home_section_shown(FOR_YOU)
       && let Some(fields) = body.as_object_mut()
     {
@@ -2163,7 +2248,7 @@ impl App {
 
   /// Launch and timer trigger: only when a check is due.
   pub(crate) fn release_check_tick(&mut self) -> Vec<Effect> {
-    if self.release_check_wanted() && self.data.release_check_due(now_ms()) {
+    if self.release_check_wanted() && self.data.release_check_due(self.clock.ms()) {
       self.start_release_check()
     } else {
       Vec::new()
@@ -2175,7 +2260,7 @@ impl App {
     if !self.settings.release_check || self.releases_checking {
       return Vec::new();
     }
-    let Some(body) = self.data.release_request(now_ms()) else {
+    let Some(body) = self.data.release_request(self.clock.ms()) else {
       return Vec::new();
     };
     self.releases_checking = true;
@@ -2184,7 +2269,7 @@ impl App {
 
   fn releases_reply(&mut self, result: Result<Value, String>) -> Vec<Effect> {
     self.releases_checking = false;
-    let now = now_ms();
+    let now = self.clock.ms();
     let found = match result {
       Ok(response) => self.data.apply_releases(&response, now),
       Err(_) => {
@@ -2208,7 +2293,8 @@ impl App {
   }
 
   pub(crate) fn today(&self) -> String {
-    library::local_day(now_ms(), self.utc_offset_minutes)
+    let now = self.clock.moment();
+    library::local_day(now.ms, i64::from(now.offset_minutes))
   }
 
   /// `generateDailyMixes`.
@@ -2225,12 +2311,12 @@ impl App {
     if (cached && !refresh) || self.ui.home.mixes_busy {
       return Vec::new();
     }
-    let profile = self.data.taste_profile(40, now_ms());
+    let profile = self.data.taste_profile(40, self.clock.ms());
     let artists = daily_mixes::rank_artists(&profile);
     if artists.is_empty() {
       return Vec::new();
     }
-    let avoid = self.data.wave_avoid(now_ms());
+    let avoid = self.data.wave_avoid(self.clock.ms());
     let job = daily_mixes::Job {
       artists,
       rules: song_mixes::Rules::new(&self.data, &self.stats, &avoid),
@@ -2360,7 +2446,7 @@ impl App {
     }
     let name = self.ui.album.album.title.clone().unwrap_or_default();
     let tracks = self.ui.album.tracks.clone();
-    let now = now_ms();
+    let now = self.clock.ms();
     let unique = self.next_unique();
     let Some(id) = self.data.create_playlist(&name, tracks, now, unique) else {
       return Vec::new();
@@ -2762,7 +2848,7 @@ impl App {
     if matches!(command, TrackCommand::Share) {
       self.adopt_chosen_video(&mut track);
     }
-    let now = now_ms();
+    let now = self.clock.ms();
     match command {
       TrackCommand::ToggleFavorite => {
         let liked = self.data.toggle_favorite(&track, now);
@@ -3002,7 +3088,7 @@ impl App {
       return Vec::new();
     }
     let count = current.map_or(0, |mixes| mixes.refresh.saturating_add(1));
-    let now = now_ms();
+    let now = self.clock.ms();
     let avoid = self.data.wave_avoid(now);
     let rules = song_mixes::Rules::new(&self.data, &self.stats, &avoid);
     let seeds = song_mixes::choose_seeds(&self.data, &self.stats, &rules, &today, count, now);
@@ -3784,7 +3870,7 @@ impl App {
       }
       UiMessage::SelectionToFavorites => {
         let tracks = self.selected_tracks();
-        let added = self.data.add_favorites(&tracks, now_ms());
+        let added = self.data.add_favorites(&tracks, self.clock.ms());
         self.clear_selection();
         vec![
           self.data_changed(),
@@ -4010,7 +4096,7 @@ Platform: {}
       UiMessage::OpenSearchArtist(hit) => {
         self
           .data
-          .record_search_artist(&hit.name, hit.avatar, false, now_ms());
+          .record_search_artist(&hit.name, hit.avatar, false, self.clock.ms());
         let mut effects = vec![self.data_changed()];
         effects.extend(self.show_artist(&hit.name, Some(hit.id)));
         effects
@@ -4743,7 +4829,7 @@ Platform: {}
         let Some(track) = entry.track else {
           return Vec::new();
         };
-        self.data.record_search_track(&track, now_ms());
+        self.data.record_search_track(&track, self.clock.ms());
         if self.jam.is_some() {
           return self.jam_play_now(vec![track]);
         }
@@ -4759,7 +4845,7 @@ Platform: {}
           .unwrap_or(false);
         self
           .data
-          .record_search_artist(&name, entry.thumb, verified, now_ms());
+          .record_search_artist(&name, entry.thumb, verified, self.clock.ms());
         let mut effects = vec![self.data_changed()];
         effects.extend(self.open_artist(&name));
         effects
@@ -4841,7 +4927,7 @@ Platform: {}
       album.artist.as_deref(),
       &tracks,
       like,
-      now_ms(),
+      self.clock.ms(),
     );
     let (text, kind) = if like {
       ("Glad you like this mix!", ToastKind::Success)
@@ -4911,7 +4997,7 @@ Platform: {}
     };
     match modal {
       Modal::CreatePlaylist { name, tracks } => {
-        let now = now_ms();
+        let now = self.clock.ms();
         let unique = self.next_unique();
         let Some(id) = self.data.create_playlist(&name, tracks, now, unique) else {
           return Vec::new();
@@ -4926,7 +5012,9 @@ Platform: {}
         title,
         artist,
       } => {
-        self.data.rename_track(&track, &title, &artist, now_ms());
+        self
+          .data
+          .rename_track(&track, &title, &artist, self.clock.ms());
         let platform = self.platform();
         let (new_title, new_artist) = (title.trim().to_string(), artist.trim().to_string());
         let apply = |entry: &mut Track| {
@@ -4983,7 +5071,7 @@ Platform: {}
     let Some(Modal::AddToPlaylist { tracks }) = self.ui.modal.clone() else {
       return Vec::new();
     };
-    self.data.add_to_playlist(id, &tracks, now_ms());
+    self.data.add_to_playlist(id, &tracks, self.clock.ms());
     let name = self
       .data
       .playlist(id)

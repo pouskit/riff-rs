@@ -16,9 +16,11 @@ use crate::player::PlayerState;
 use crate::settings::NativeSettings;
 use crate::stream::{ResolveOptions, stream_info_query};
 use crate::ui::{ListId, PlayerMessage, TrackCommand, UiMessage};
+use crate::update::Told;
 use crate::user_data::{Track, UserData};
 use crate::window::PersistedWindowState;
 use riff_audio::Event as AudioEvent;
+use riff_taste::End;
 use std::time::{Duration, Instant};
 
 fn track(id: &str) -> Track {
@@ -3053,4 +3055,43 @@ fn each_member_of_a_jam_keeps_their_own_vocals_until_the_next_track() {
   );
   assert_eq!(current_id(&app), "b");
   assert!(effects.contains(&Effect::AudioVocals(false)), "{effects:?}");
+}
+
+/// Track and end of each closed listen.
+fn closed(app: &App) -> Vec<(&str, End)> {
+  app
+    .told
+    .iter()
+    .filter_map(|told| match told {
+      Told::Closed(heard, end) => Some((heard.track.id.as_deref().unwrap_or(""), *end)),
+      Told::Counted(_) => None,
+    })
+    .collect()
+}
+
+fn hear(app: &mut App) {
+  loaded(app);
+  for second in 0..=40 {
+    audio(app, AudioEvent::Position(Duration::from_secs(second)));
+  }
+}
+
+#[test]
+fn the_track_played_after_a_jam_is_a_listen_of_its_own() {
+  let (mut app, _, _) = guest_on(base_app(vec![track("x")]), &AB, 0, 0, true);
+  hear(&mut app);
+  event(&mut app, JamEvent::Ended(EndCause::HostEnded));
+  assert_eq!(closed(&app), [("a", End::Stop)]);
+  app.update(Message::Ui(UiMessage::RowActivated(ListId::Favorites, 0)));
+  hear(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(closed(&app), [("a", End::Stop), ("x", End::Next)]);
+  let mut counted: Vec<(&str, u64)> = app
+    .stats
+    .tracks
+    .values()
+    .map(|stat| (stat.id.as_str(), stat.plays))
+    .collect();
+  counted.sort_unstable();
+  assert_eq!(counted, [("a", 1), ("x", 1)]);
 }

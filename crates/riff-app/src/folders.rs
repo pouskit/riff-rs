@@ -389,7 +389,7 @@ impl App {
     if self.data.playlist(playlist).is_none() {
       return self.dismiss_modal().unwrap_or_default();
     }
-    let now = crate::update::now_ms();
+    let now = self.clock.ms();
     let unique = self.next_unique();
     match self.data.create_folder(name, now, unique) {
       Some(id) => self.file_playlist(playlist, Some(&id)),

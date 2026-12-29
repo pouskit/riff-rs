@@ -9,7 +9,6 @@ use crate::rules::{
 use crate::ui::{ListId, Modal};
 use crate::undo::Undo;
 use crate::user_data::Playlist;
-use riff_core::util::now_millis;
 use serde_json::Value;
 
 /// One line of the editor.
@@ -299,7 +298,7 @@ impl App {
   fn count_draft(&mut self) {
     if let Some(Modal::Rules(draft)) = &mut self.ui.modal {
       let reserve = Reserve::new(&self.data, &self.stats);
-      draft.matches = reserve.pick(&draft.built(), now_millis() as i64).len();
+      draft.matches = reserve.pick(&draft.built(), self.clock.ms()).len();
     }
   }
 
@@ -315,7 +314,7 @@ impl App {
       let unique = self.next_unique();
       self
         .data
-        .create_playlist(&name, Vec::new(), now_millis() as i64, unique)
+        .create_playlist(&name, Vec::new(), self.clock.ms(), unique)
     });
     let mut effects = self.dismiss_modal().unwrap_or_default();
     let Some(id) = id else {
@@ -341,7 +340,7 @@ impl App {
 
   /// The smart playlist becomes an ordinary one holding its tracks of the moment.
   fn convert_rules(&mut self, id: String) -> Vec<Effect> {
-    let now = now_millis() as i64;
+    let now = self.clock.ms();
     let Some(playlist) = self.data.playlist_mut(&id) else {
       return Vec::new();
     };
@@ -372,7 +371,7 @@ impl App {
   pub(crate) fn refresh_rule_lists(&mut self) -> Vec<Effect> {
     let any = self.data.playlists.iter().any(|list| list.rules.is_some());
     self.rules_print = any.then(|| ReservePrint::of(&self.data));
-    let moved = rules::refresh(&mut self.data, &self.stats, now_millis() as i64);
+    let moved = rules::refresh(&mut self.data, &self.stats, self.clock.ms());
     if moved.is_empty() {
       return Vec::new();
     }

@@ -946,7 +946,7 @@ impl App {
         let unique = self.next_unique();
         let id = self
           .data
-          .create_playlist(name, tracks, now_millis() as i64, unique);
+          .create_playlist(name, tracks, self.clock.ms(), unique);
         if let Some(cover) = cover.filter(|cover| !cover.is_empty())
           && id.is_some()
           && let Some(playlist) = self
@@ -1130,12 +1130,13 @@ impl App {
       return Vec::new();
     }
     let key = track.canonical_id(&self.data.platform);
-    let step = self
-      .ui
-      .manage
-      .lastfm
-      .scrobble
-      .tick(&key, position, duration, now_millis() / 1000);
+    let step =
+      self
+        .ui
+        .manage
+        .lastfm
+        .scrobble
+        .tick(&key, position, duration, self.clock.ms() as u64 / 1000);
     let mut effects = Vec::new();
     if step.now_playing {
       effects.push(post(
@@ -1233,7 +1234,7 @@ impl App {
     entries.extend(self.data.to_legacy_entries());
     entries.extend(self.settings.to_legacy_entries());
     entries.retain(|key, _| !ACCOUNT_LOCAL_KEYS.contains(&key.as_str()));
-    json!({ "app": "Riff", "version": "1.0", "exportedAt": now_millis(), "localStorage": entries })
+    json!({ "app": "Riff", "version": "1.0", "exportedAt": self.clock.ms(), "localStorage": entries })
   }
 
   /// The proxy the settings ask for is not the one in use: a restart applies it.

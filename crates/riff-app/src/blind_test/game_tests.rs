@@ -8,11 +8,13 @@ use crate::settings::NativeSettings;
 use crate::stream::{Playable, ResolveError};
 use crate::system::bridge;
 use crate::ui::{PlayerMessage, SidePanel, TrackCommand};
+use crate::update::Told;
 use crate::user_data::{Playlist, UserData};
 use crate::window::PersistedWindowState;
 use iced_test::selector::Candidate;
 use riff_audio::Source as AudioSource;
 use riff_plugins::{HostRequest, HostResponse};
+use riff_taste::End;
 
 /// Names found nowhere else in the app.
 const NAMES: [(&str, &str); 6] = [
@@ -674,4 +676,26 @@ fn the_title_of_the_bar_and_its_artist_line_go_back_to_the_game() {
     app.update(Message::Ui(message));
     assert_eq!(app.screen, Screen::BlindTest);
   }
+}
+
+#[test]
+fn a_masked_track_is_never_told_as_a_listen() {
+  let mut app = listening(6);
+  position(&mut app, 43.0);
+  start(&mut app);
+  let before = app.told.clone();
+  let [Told::Closed(heard, End::Other)] = before.as_slice() else {
+    panic!("{before:?}");
+  };
+  assert_eq!(heard.track.id.as_deref(), Some("earlier0000"));
+  sound(&mut app);
+  for second in 1..=9 {
+    super::tests::heard(&mut app, f64::from(second));
+  }
+  app.blind_finish();
+  app.update(Message::CloseStateKnown {
+    is_maximized: false,
+    is_full_screen: false,
+  });
+  assert_eq!(app.told, before);
 }

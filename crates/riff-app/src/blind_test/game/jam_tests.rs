@@ -611,3 +611,21 @@ fn a_hostile_host_is_bounded_and_cleaned() {
   assert_eq!((cover, next), (None, None));
   assert!(scores.len() == MAX_PARTICIPANTS && scores[0].name.chars().count() <= MAX_NAME_CHARS);
 }
+
+#[test]
+fn a_guest_left_on_the_masked_track_hears_no_listen() {
+  let (mut host, effects) = host();
+  let mut guest = joined(state_of(&effects).unwrap());
+  relay(&mut guest, &effects);
+  everyone_hears(&mut host, &mut guest);
+  let told = guest.told.clone();
+  // The game is over, the track that follows it is late.
+  let end = BlindWire::End { scores: Vec::new() };
+  event(&mut guest, JamEvent::Blind(end));
+  assert!(!guest.blind_active());
+  for second in 100..=140 {
+    position(&mut guest, f64::from(second));
+  }
+  assert_eq!(guest.told, told);
+  assert!(guest.stats.tracks.is_empty());
+}

@@ -19,6 +19,7 @@ use crate::update::{toast_effect, toast_effect_kind};
 use crate::user_data::Track;
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
+use riff_taste::End;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -799,18 +800,18 @@ impl App {
   /// Resolution failure. Host: tries the next track, three times at most in a row. Guest: tells the host.
   pub(crate) fn jam_resolve_failed(&mut self) -> Vec<Effect> {
     let uid = self.jam_known_uid();
-    let Some(jam) = self.jam.as_mut() else {
+    if self.jam.is_none() {
       return Vec::new();
-    };
-    if jam.is_host() {
-      if jam.failures >= 3 {
-        return Vec::new();
-      }
-      jam.failures += 1;
-      return self.go_next(false, None);
     }
-    let mut effects =
-      vec![self.jam_toast("Couldn't play this track, waiting for the next one", &[])];
+    let mut effects = self.close_listen(End::Error);
+    if let Some(jam) = self.jam.as_mut().filter(|jam| jam.is_host()) {
+      if jam.failures < 3 {
+        jam.failures += 1;
+        effects.extend(self.go_next(false, None));
+      }
+      return effects;
+    }
+    effects.push(self.jam_toast("Couldn't play this track, waiting for the next one", &[]));
     if let Some(uid) = uid {
       effects.push(Effect::JamSend(JamOut::Report { uid }));
     }
@@ -1384,11 +1385,15 @@ impl App {
       effects.extend(self.move_sound_to(personal, false));
     }
     if let Some(saved) = jam.saved.take() {
+      effects.extend(self.close_listen(End::Stop));
       let token = self.player.token.max(saved.player.token) + 1;
+      // The next track must not take the number of one heard in the jam: their listens would be one.
+      let track_gen = self.player.track_gen.max(saved.player.track_gen) + 1;
       let radio_gen = self.player.radio_gen.max(saved.player.radio_gen) + 1;
       let crossfade = self.player.crossfade;
       self.player = saved.player;
       self.player.token = token;
+      self.player.track_gen = track_gen;
       self.player.radio_gen = radio_gen;
       self.player.loading = false;
       self.player.crossfade = crossfade;
