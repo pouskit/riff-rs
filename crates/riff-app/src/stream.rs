@@ -798,6 +798,9 @@ impl RangeFetcher for CoreRangeFetcher {
 
 /// Bytes a prepared track keeps in memory.
 const KEPT_BYTES: usize = 512 << 10;
+/// Most an opening may take beyond that. A passage in the middle of a track, such as an extract of a blind test, is
+/// reached from the start of the file, fragment by fragment: all of it is asked for again, about 1 MB a minute.
+const KEPT_OPENING: usize = 4 << 20;
 /// Read past what the opening used, on every request but the last: a voice may read a little further.
 const KEPT_SLACK: usize = 64 << 10;
 /// Kept bytes left under which the rest of the passage is asked for, so that it is there when they run out.
@@ -813,6 +816,8 @@ struct Taken {
 
 struct Recording {
   taken: Vec<Taken>,
+  /// Bytes to hold in the end, unless the opening alone took more.
+  budget: usize,
   /// Budget left.
   left: usize,
   /// Reader of the latest request the voice has dropped, with the index of its bytes.
@@ -871,7 +876,8 @@ impl KeptFetcher {
     let kept = Arc::new(Mutex::new(Kept {
       recording: Some(Recording {
         taken: Vec::new(),
-        left: budget,
+        budget,
+        left: budget.max(KEPT_OPENING),
         tail: None,
         unranged: false,
       }),
@@ -936,12 +942,18 @@ impl KeptFetcher {
     }
   }
 
-  /// End of the opening played for nothing: the budget left goes to the passage, then nothing more is recorded.
+  /// End of the opening played for nothing: the budget left, a quarter of it at least, goes to the passage, then
+  /// nothing more is recorded.
   pub(crate) fn finish(&self) {
     let passage = lock_kept(&self.kept)
       .recording
-      .as_ref()
-      .and_then(|recording| recording.tail.as_ref().map(|(index, _)| *index));
+      .as_mut()
+      .and_then(|recording| {
+        let used = recording.taken.iter().map(|taken| taken.bytes.len()).sum();
+        let budget = recording.budget;
+        recording.left = budget.saturating_sub(used).max(budget / 4);
+        recording.tail.as_ref().map(|(index, _)| *index)
+      });
     self.extend(usize::MAX);
     let mut kept = lock_kept(&self.kept);
     let Some(recording) = kept.recording.take() else {
@@ -2169,6 +2181,38 @@ mod tests {
     kept.fetch(0, None).unwrap().read_exact(&mut piece).unwrap();
     let mut passage = kept.fetch(at, None).unwrap();
     passage.read_exact(&mut vec![0u8; len]).unwrap();
+  }
+
+  #[test]
+  fn a_passage_reached_from_the_start_of_the_file_is_kept_whole() {
+    let runtime = mt_runtime();
+    let data = noise(600_000);
+    let budget = 100_000;
+    let asked = Asked::default();
+    let kept = kept_over(data, budget, 16_384, &runtime, &asked);
+    let read = 400_000;
+    let opening = || {
+      let mut bytes = vec![0u8; read];
+      let mut reader = kept.fetch(0, None).unwrap();
+      reader.read_exact(&mut bytes).unwrap();
+      assert!(bytes == data[..read]);
+      reader
+    };
+    drop(opening());
+    kept.finish();
+    assert_eq!(kept.kept_len(), read + budget / 4);
+    let before = asked.lock().unwrap().len();
+    let mut rest = opening();
+    let again = asked.lock().unwrap()[before..].to_vec();
+    assert!(
+      again
+        .iter()
+        .all(|range| range.0 >= (read + budget / 4) as u64),
+      "{again:?}"
+    );
+    let mut end = Vec::new();
+    rest.read_to_end(&mut end).unwrap();
+    assert!(end == data[read..]);
   }
 
   #[test]
