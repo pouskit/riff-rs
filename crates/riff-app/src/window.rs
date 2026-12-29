@@ -21,6 +21,8 @@ const TASK_BAR_HEIGHT: f32 = 48.0;
 const GRIP: f32 = 6.0;
 pub const BAR_HEIGHT: f32 = 36.0;
 pub const BAR_BUTTON_WIDTH: f32 = 32.0;
+/// Ends of the title bar that do not count as a hold on the window, in physical pixels.
+const TITLE_BAR_EDGE: i32 = 80;
 /// Position Windows gives a minimized window.
 pub const MINIMIZED_POSITION: f32 = -30000.0;
 /// Compact window mode (`toggle-mini-window` in Riff): size on entry and minimum.
@@ -93,6 +95,34 @@ impl WindowBounds {
       y: (position.y * scale).round() as i32,
       width: (size.width * scale).round() as u32,
       height: (size.height * scale).round() as u32,
+    }
+  }
+
+  /// `[left, top, right, bottom]` of what must be on a screen for the window to be moved by hand: the title bar,
+  /// without its edges.
+  #[must_use]
+  pub fn title_bar(self) -> [i32; 4] {
+    let width = i32::try_from(self.width).unwrap_or(i32::MAX);
+    let edge = TITLE_BAR_EDGE.min(width / 4);
+    let left = self.x.saturating_add(edge);
+    [
+      left,
+      self.y.saturating_add(GRIP as i32),
+      left.max(self.x.saturating_add(width).saturating_sub(edge)),
+      self.y.saturating_add(BAR_HEIGHT as i32),
+    ]
+  }
+
+  /// Centered in `area`, reduced to fit.
+  #[must_use]
+  pub fn moved_into(self, area: Self) -> Self {
+    let (width, height) = (self.width.min(area.width), self.height.min(area.height));
+    let centered = |start: i32, room: u32| start.saturating_add_unsigned(room / 2);
+    Self {
+      x: centered(area.x, area.width - width),
+      y: centered(area.y, area.height - height),
+      width,
+      height,
     }
   }
 
@@ -926,6 +956,42 @@ mod tests {
       WindowTracker::new(saved).rescale_for_restore(1.5),
       Some((Point::new(200.0, 100.0), Size::new(1000.0, 600.0)))
     );
+  }
+
+  #[test]
+  fn a_lost_window_comes_back_centered_and_fitting() {
+    let bounds = |x, y, width, height| WindowBounds {
+      x,
+      y,
+      width,
+      height,
+    };
+    let area = bounds(0, 0, 1920, 1032);
+    assert_eq!(
+      bounds(4000, 200, 1280, 800).moved_into(area),
+      bounds(320, 116, 1280, 800)
+    );
+    assert_eq!(bounds(-3000, 0, 2560, 1400).moved_into(area), area);
+    let left_of_main = bounds(-1920, 40, 1920, 1000);
+    assert_eq!(
+      bounds(9000, 9000, 920, 500).moved_into(left_of_main),
+      bounds(-1420, 290, 920, 500)
+    );
+  }
+
+  #[test]
+  fn the_hold_on_a_window_is_its_title_bar_without_the_edges() {
+    let bounds = |x, width| WindowBounds {
+      x,
+      y: 50,
+      width,
+      height: 800,
+    };
+    assert_eq!(bounds(100, 1280).title_bar(), [180, 56, 1300, 86]);
+    // The mini lyrics window is narrow.
+    assert_eq!(bounds(-40, 240).title_bar(), [20, 56, 140, 86]);
+    let [left, _, right, _] = bounds(i32::MAX, u32::MAX).title_bar();
+    assert!(left <= right);
   }
 
   #[test]
