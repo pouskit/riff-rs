@@ -48,6 +48,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **"For you" without a request:** the row is now drawn on your computer from what you listen to and the songs listed around it, not from the radios of six of your songs. "Refresh" answers at once; with only files of your own it works without network. Columns say why ("Because you listened to …", "Never played from your library", "More to discover"), and "Discovery mode" also leaves out the artists you have liked. Only a new listener still gets the radios of the artists picked on the home card.
 - **Next track at once:** "Next", and each extract of a blind test but the first, start almost without a wait: Riff opens the following track ahead, once you have heard 5 seconds of the current one (about 0.5 MB).
 - **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
 - **Daily Mixes** have their own home row and are filled from the YouTube Music radios read to group their artists.

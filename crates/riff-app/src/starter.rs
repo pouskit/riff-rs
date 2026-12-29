@@ -205,11 +205,10 @@ impl App {
     self.ui.home.radio_wanted = false;
     self.ui.home.songs_token += 1;
     let mut effects = vec![self.data_changed()];
-    let row = self.generate_song_mixes(false);
-    if row.is_empty() && self.starter_card_shown() {
+    self.generate_song_mixes(false);
+    if !self.ui.home.songs_busy && self.starter_card_shown() {
       effects.push(toast_effect("Couldn't load recommendations"));
     }
-    effects.extend(row);
     effects
   }
 }

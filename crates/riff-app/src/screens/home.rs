@@ -14,7 +14,7 @@ use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
 use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, SettingsMessage, TRENDING};
-use crate::song_mixes::columns;
+use crate::song_mixes::{FROM_LIBRARY, columns};
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
@@ -164,7 +164,8 @@ fn mix_card_cover(mix: &DailyMix) -> Cover {
 
 /// Songs of "For you", when they are shown.
 fn shown_songs(app: &App) -> &[Track] {
-  if app.ui.home.offline {
+  // Without network, the row is shown only if all of it plays.
+  if app.ui.home.offline && !app.row_plays_offline() {
     return &[];
   }
   app.song_tracks()
@@ -1036,10 +1037,13 @@ pub fn trending_spinner_shown(app: &App) -> bool {
 
 fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   // The card of a new listener stands for the empty section.
-  if app.ui.home.offline || app.starter_card_shown() {
+  if app.starter_card_shown() {
     return None;
   }
   let songs = shown_songs(app);
+  if app.ui.home.offline && songs.is_empty() {
+    return None;
+  }
   let body = if !songs.is_empty() {
     for_you_grid(app, roles, songs)
   } else if app.ui.home.songs_busy {
@@ -1616,7 +1620,12 @@ fn reason_header<'a>(app: &App, roles: Roles, artist: Option<&str>) -> Element<'
   } else {
     "Because you listened to {artist}"
   };
-  let whole = app.i18n.t(reason).replace("{artist}", artist);
+  column_header(app.i18n.t(reason).replace("{artist}", artist), roles)
+}
+
+/// One line over a column, cut with the whole of it on hover.
+fn column_header<'a>(whole: String, roles: Roles) -> Element<'a, Message> {
+  let height = tokens::text::SUBTITLE * metrics::TEXT_LINE;
   // Aligned with the covers under it.
   let side = (SONG_HEIGHT - SONG_COVER) / 2.0;
   let shown = ellipsize(
@@ -1639,14 +1648,35 @@ fn reason_header<'a>(app: &App, roles: Roles, artist: Option<&str>) -> Element<'
   if cut { tip(header, whole) } else { header }
 }
 
-/// "For you": columns of the songs found from the same seed, under its artist.
+/// Header of a column of "For you": why the engine proposes it, or the artist of its radio.
+fn for_you_header<'a>(
+  app: &App,
+  roles: Roles,
+  reason: Option<&str>,
+  engine: bool,
+) -> Element<'a, Message> {
+  if !engine {
+    return reason_header(app, roles, reason);
+  }
+  column_header(
+    match reason {
+      None => app.i18n.t("More to discover").to_string(),
+      Some(FROM_LIBRARY) => app.i18n.t("Never played from your library").to_string(),
+      Some(artist) => app
+        .i18n
+        .t("Because you listened to {artist}")
+        .replace("{artist}", artist),
+    },
+    roles,
+  )
+}
+
+/// "For you": columns of the songs of the same reason, under it.
 fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'a, Message> {
-  let columns = app
-    .data
-    .song_mixes
-    .as_ref()
-    .map_or_else(Vec::new, |mixes| columns(songs, &mixes.because));
-  let reasons = columns.iter().any(|(_, reason)| reason.is_some());
+  let mixes = app.data.song_mixes.as_ref();
+  let engine = mixes.is_some_and(|mixes| mixes.source.as_deref() == Some(SOURCE_TASTE));
+  let columns = mixes.map_or_else(Vec::new, |mixes| columns(songs, &mixes.because));
+  let reasons = engine || columns.iter().any(|(_, reason)| reason.is_some());
   let header = if reasons {
     tokens::text::SUBTITLE * metrics::TEXT_LINE + SONG_SPACING
   } else {
@@ -1660,7 +1690,7 @@ fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'
     move |at| {
       let (range, reason) = columns[at].clone();
       Column::new()
-        .push(reasons.then(|| reason_header(app, roles, reason)))
+        .push(reasons.then(|| for_you_header(app, roles, reason, engine)))
         .extend(range.map(|index| {
           let row = (HomeRow::Songs, ListId::SongMixes);
           song_tile(app, roles, row, index, &songs[index])
