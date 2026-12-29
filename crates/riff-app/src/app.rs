@@ -42,6 +42,7 @@ use crate::settings::{self, LegacyStorage, NativeSettings, ThemeMode};
 use crate::share_card::output::{self, ClipboardError};
 use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
+use crate::system::idle::Gestures;
 use crate::system::side::{SystemSide, tray_labels};
 use crate::system::{SystemEvent, autostart, bridge, update_install, updates};
 use crate::theme::file::{self, LoadedTheme};
@@ -573,6 +574,25 @@ pub struct Playback {
   pub resume_on_device: bool,
 }
 
+/// The commands only a person gives: buttons, keys, headset and media keys.
+const fn by_hand(message: &PlayerMessage) -> bool {
+  matches!(
+    message,
+    PlayerMessage::TogglePlay
+      | PlayerMessage::Next
+      | PlayerMessage::Prev
+      | PlayerMessage::ToggleShuffle
+      | PlayerMessage::ToggleRepeat
+      | PlayerMessage::SeekPreview(_)
+      | PlayerMessage::SeekRelease
+      | PlayerMessage::SeekBy(_)
+      | PlayerMessage::Volume(_)
+      | PlayerMessage::VolumeBy(_)
+      | PlayerMessage::ToggleMute
+      | PlayerMessage::PlayMyWave
+  )
+}
+
 /// Application state, testable without a window.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -613,6 +633,10 @@ pub struct App {
   pub(crate) months_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
+  /// When a person last did something.
+  pub(crate) gestures: Gestures,
+  /// The message being applied comes from a terminal command: no gesture.
+  pub(crate) scripted: bool,
   /// What the listening log was told.
   #[cfg(test)]
   pub(crate) told: Vec<crate::update::Told>,
@@ -757,6 +781,12 @@ impl App {
       rules_print: None,
       months: ListenMonths::default(),
       months_touched: false,
+      // A test never asks the system.
+      #[cfg(not(test))]
+      gestures: Gestures::system(),
+      #[cfg(test)]
+      gestures: Gestures::new(Arc::new(crate::system::idle::tests::Fake::default())),
+      scripted: false,
       listen: None,
       #[cfg(test)]
       told: Vec::new(),
@@ -1166,7 +1196,12 @@ impl App {
       Message::Dev(message) => dev::update(self, message),
       Message::Ui(message) => self.update_ui(message),
       Message::Offline(message) => self.offline_message(message),
-      Message::Player(message) => self.update_player(message),
+      Message::Player(message) => {
+        if !self.scripted && by_hand(&message) {
+          self.gestures.command(self.clock.ms());
+        }
+        self.update_player(message)
+      }
       Message::ImageLoaded(key, result) => {
         match result {
           Ok(decoded) => {
@@ -3079,12 +3114,16 @@ impl Program {
         }
         Task::batch(tasks)
       }
-      SystemEvent::Control(control) => Task::batch(
-        bridge::control_messages(control, &self.app)
+      SystemEvent::Control(control) => {
+        // A script or an alarm: it says nothing of who is there.
+        self.app.scripted = true;
+        let tasks: Vec<_> = bridge::control_messages(control, &self.app)
           .into_iter()
           .map(|message| self.update(message))
-          .collect::<Vec<_>>(),
-      ),
+          .collect();
+        self.app.scripted = false;
+        Task::batch(tasks)
+      }
       SystemEvent::ToggleAlwaysOnTop => self.update(Message::ToggleMainAlwaysOnTop),
       SystemEvent::ToggleAutostart => {
         self.system.toggle_autostart();

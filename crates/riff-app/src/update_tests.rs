@@ -10,11 +10,14 @@ use crate::library::FAVORITES_SCOPE;
 use crate::lyrics::tvk::TvkMessage;
 use crate::lyrics::update::LyricsMessage;
 use crate::manage::ManageReply;
+use crate::player::Asked;
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::resume::ResumePosition;
 use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::stream::{Playable, ResolveError};
+use crate::system::idle::Gestures;
+use crate::system::idle::tests::Fake;
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
@@ -30,6 +33,8 @@ use riff_audio::{AudioError, Event as AudioEvent, Source};
 use riff_taste::{End, Moment, Origin};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 fn track(id: &str) -> Track {
@@ -8430,4 +8435,172 @@ fn a_cleared_queue_given_back_after_another_song_keeps_its_origins() {
   app.play_alone(track("z"));
   assert!(!app.player.restore_queue(saved));
   assert_eq!(after_next(&mut app), (Origin::ForYou, false));
+}
+
+/// An app whose sources of gestures are set by the test.
+fn watched() -> (App, Arc<Fake>) {
+  let fake = Arc::new(Fake::default());
+  let mut app = app();
+  app.gestures = Gestures::new(fake.clone());
+  (app, fake)
+}
+
+fn last_heard(app: &App) -> &crate::listen_stats::Heard {
+  let Some(Told::Closed(heard, _)) = app.told.last() else {
+    panic!("{:?}", app.told);
+  };
+  heard
+}
+
+#[test]
+fn a_closed_listen_knows_what_it_was_asked_for_and_who_was_there() {
+  let (mut app, fake) = watched();
+  play_first(&mut app);
+  fake.input(Some(120));
+  hear(&mut app, 0, 0..=5);
+  fake.input(Some(7));
+  hear(&mut app, 6, 6..=25);
+  // Read while it played, not at the end.
+  fake.input(Some(0));
+  at(&mut app, 500);
+  player(&mut app, PlayerMessage::Next);
+  let heard = last_heard(&app);
+  assert_eq!(heard.asked, Asked::picked(Origin::List));
+  assert_eq!(heard.idle_start, Some(120));
+  assert_eq!(heard.idle_end, Some(7));
+  assert!(!heard.muted && !heard.kept);
+}
+
+#[test]
+fn the_gestures_are_read_at_the_first_sound_then_every_ten_seconds_at_most() {
+  let (mut app, fake) = watched();
+  play_first(&mut app);
+  loaded(&mut app);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 0, "nothing sounds yet");
+  hear(&mut app, 0, 0..=1);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 1);
+  hear(&mut app, 2, 2..=31);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 4);
+  // Paused: no position, no reading.
+  player(&mut app, PlayerMessage::TogglePlay);
+  at(&mut app, 4_000);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(fake.reads.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn a_listen_with_the_sound_off_says_so() {
+  let ways: [fn(&mut App); 2] = [
+    |app| drop(player(app, PlayerMessage::ToggleMute)),
+    |app| drop(player(app, PlayerMessage::Volume(0.0))),
+  ];
+  for off in ways {
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    off(&mut app);
+    hear(&mut app, 0, 0..=10);
+    player(&mut app, PlayerMessage::Next);
+    assert!(last_heard(&app).muted);
+  }
+}
+
+#[test]
+fn sharing_or_adding_to_a_playlist_the_song_that_plays_keeps_it() {
+  let share: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::Share),
+    );
+  };
+  let picture: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::ShareImage),
+    );
+  };
+  let add: fn(&mut App) = |app| {
+    let current = app.player.current.clone().unwrap();
+    app.data.playlists.push(Playlist {
+      id: Some("p".to_string()),
+      ..Playlist::default()
+    });
+    ui(
+      app,
+      UiMessage::Track(Box::new(current), TrackCommand::AddToPlaylist),
+    );
+    ui(app, UiMessage::ModalChoose("p".to_string()));
+  };
+  for (name, keep) in [("link", share), ("picture", picture), ("playlist", add)] {
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    hear(&mut app, 0, 0..=10);
+    app.playback.is_playing = true;
+    keep(&mut app);
+    player(&mut app, PlayerMessage::Next);
+    assert!(last_heard(&app).kept, "{name}");
+
+    let (mut app, _fake) = watched();
+    play_first(&mut app);
+    hear(&mut app, 0, 0..=10);
+    player(&mut app, PlayerMessage::TogglePlay);
+    keep(&mut app);
+    player(&mut app, PlayerMessage::Next);
+    assert!(!last_heard(&app).kept, "{name}, paused");
+  }
+  let (mut app, _fake) = watched();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=10);
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(track("b")), TrackCommand::Share),
+  );
+  player(&mut app, PlayerMessage::Next);
+  assert!(!last_heard(&app).kept, "another song");
+}
+
+#[test]
+fn only_a_command_given_by_a_person_is_a_gesture() {
+  let by_hand = [
+    PlayerMessage::TogglePlay,
+    PlayerMessage::Next,
+    PlayerMessage::Prev,
+    PlayerMessage::ToggleShuffle,
+    PlayerMessage::ToggleRepeat,
+    PlayerMessage::SeekPreview(1.0),
+    PlayerMessage::SeekRelease,
+    PlayerMessage::SeekBy(1.0),
+    PlayerMessage::Volume(0.5),
+    PlayerMessage::VolumeBy(1.0),
+    PlayerMessage::ToggleMute,
+    PlayerMessage::PlayMyWave,
+  ];
+  for message in by_hand {
+    let (mut app, _fake) = watched();
+    at(&mut app, 0);
+    let name = format!("{message:?}");
+    player(&mut app, message.clone());
+    assert_eq!(app.gestures.since(app.clock.ms()), Some(0), "{name}");
+
+    let (mut app, _fake) = watched();
+    at(&mut app, 0);
+    app.scripted = true;
+    player(&mut app, message);
+    assert_eq!(
+      app.gestures.since(app.clock.ms()),
+      None,
+      "{name} of a script"
+    );
+  }
+  let (mut app, _fake) = watched();
+  at(&mut app, 0);
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=200);
+  audio(&mut app, AudioEvent::Ended);
+  player(&mut app, PlayerMessage::Woke);
+  player(&mut app, PlayerMessage::Resume);
+  app.go_next(false, None);
+  app.toggle_play();
+  assert_eq!(app.gestures.since(app.clock.ms()), None);
 }

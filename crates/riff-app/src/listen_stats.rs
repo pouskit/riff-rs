@@ -1,5 +1,6 @@
 //! Local listening statistics (`listen-stats.json`): qualified plays and early skips per track.
 
+use crate::player::Asked;
 use crate::user_data::Track;
 use riff_core::persist::{Loaded, Store};
 use riff_core::services::takeout::Listened;
@@ -269,7 +270,19 @@ pub struct Heard {
   pub seconds: f64,
   /// Length of the track as the engine measured it, 0 when unknown: the one of the metadata may be a default of 180 s.
   pub duration: f64,
+  pub asked: Asked,
+  /// Seconds between the last gesture and the first sound.
+  pub idle_start: Option<u32>,
+  /// The same, at the last reading made while it sounded.
+  pub idle_end: Option<u32>,
+  /// The sound was off at that reading.
+  pub muted: bool,
+  /// Added to a playlist or shared while it played.
+  pub kept: bool,
 }
+
+/// Seconds of the clock between two readings of who is there.
+const READ_EVERY_MS: u64 = 10_000;
 
 /// The playback being measured. One per `Player::track_gen`: resolving the stream again keeps it, a repeat of the
 /// same track starts a new one.
@@ -286,6 +299,10 @@ pub struct Listen {
   sound: Option<Heard>,
   /// Why the track is being left, when it is known before what replaces it.
   pub leaving: Option<End>,
+  pub asked: Asked,
+  pub kept: bool,
+  /// When the gestures were last read for `sound`.
+  read_at: Option<i64>,
 }
 
 impl Listen {
@@ -349,6 +366,11 @@ impl Listen {
       until_ms: now.ms,
       seconds: 0.0,
       duration: 0.0,
+      asked: self.asked,
+      idle_start: None,
+      idle_end: None,
+      muted: false,
+      kept: false,
     });
     // A clock set back does not end a listen before its start.
     sound.until_ms = sound.until_ms.max(now.ms);
@@ -359,9 +381,34 @@ impl Listen {
     }
   }
 
+  /// The gestures are to be read now: at the first sound, then every ten seconds at most.
+  #[must_use]
+  pub fn reading_due(&self, now_ms: i64) -> bool {
+    self.sound.is_some()
+      && self
+        .read_at
+        .is_none_or(|at| now_ms.abs_diff(at) >= READ_EVERY_MS)
+  }
+
+  /// `idle` seconds since the last gesture, the sound `muted` or not, while it plays.
+  pub fn read(&mut self, idle: Option<u32>, muted: bool, now_ms: i64) {
+    let Some(sound) = &mut self.sound else {
+      return;
+    };
+    if self.read_at.replace(now_ms).is_none() {
+      sound.idle_start = idle;
+    }
+    sound.idle_end = idle;
+    sound.muted = muted;
+  }
+
   /// What sounded, given once: a sound after it opens another.
-  pub const fn close(&mut self) -> Option<Heard> {
-    self.sound.take()
+  pub fn close(&mut self) -> Option<Heard> {
+    self.read_at = None;
+    self.sound.take().map(|sound| Heard {
+      kept: self.kept,
+      ..sound
+    })
   }
 }
 

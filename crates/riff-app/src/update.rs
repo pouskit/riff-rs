@@ -651,7 +651,7 @@ impl App {
       .as_ref()
       .is_none_or(|listen| listen.generation != self.player.track_gen)
     {
-      self.listen = Some(Listen::new(self.player.track_gen));
+      self.listen = Some(self.new_listen());
     }
     let mut effects = ended;
     effects.extend([self.data_changed(), self.state_effect(false)]);
@@ -1072,6 +1072,36 @@ impl App {
       .filter(|track| !is_masked(track) && (self.jam.is_none() || !self.data.is_blocked(track)))
   }
 
+  /// The measure of the current playback: what it was asked for is copied now, the player has often moved on when
+  /// it closes.
+  fn new_listen(&self) -> Listen {
+    let asked = if self.jam.is_some() {
+      Asked::of(Origin::Jam)
+    } else {
+      self.player.asked
+    };
+    let mut listen = Listen::new(self.player.track_gen);
+    listen.asked = asked;
+    listen
+  }
+
+  /// One of `tracks` was shared or added to a playlist: worth more if it is the one playing.
+  pub(crate) fn keep_listen(&mut self, tracks: &[Track]) {
+    let platform = &self.data.platform;
+    let playing = self.playback.is_playing
+      && self
+        .player
+        .current
+        .as_ref()
+        .is_some_and(|current| tracks.iter().any(|track| track.is_same(current, platform)));
+    if let Some(listen) = &mut self.listen
+      && playing
+      && listen.generation == self.player.track_gen
+    {
+      listen.kept = true;
+    }
+  }
+
   /// Time actually heard: the listen counts once it passes the threshold.
   fn listen_tick(&mut self, position: f64, duration: f64) -> Vec<Effect> {
     let Some(track) = self.counted_track() else {
@@ -1085,7 +1115,7 @@ impl App {
       .is_none_or(|listen| listen.generation != generation)
     {
       effects = self.close_listen(End::Other);
-      self.listen = Some(Listen::new(generation));
+      self.listen = Some(self.new_listen());
     }
     let now = self.clock.moment();
     let Some(listen) = self.listen.as_mut() else {
@@ -1102,6 +1132,10 @@ impl App {
       .filter(|length| *length > 1.0)
       .unwrap_or(0.0);
     listen.sounded(&track, heard - before, measured, now);
+    if heard > before && listen.reading_due(now.ms) {
+      let muted = self.data.muted || self.data.volume <= 0.0;
+      listen.read(self.gestures.since(now.ms), muted, now.ms);
+    }
     if qualified {
       let platform = self.platform();
       self.stats.record_play(&track, &platform, now.ms);
@@ -2939,10 +2973,13 @@ impl App {
         self.update_download(crate::download_ui::DownloadMessage::Open(Box::new(track)))
       }
       TrackCommand::Share => match library::share_url(&track) {
-        Some(url) => vec![
-          Effect::CopyText(url),
-          toast_effect_kind("Share link copied to clipboard!", ToastKind::Success),
-        ],
+        Some(url) => {
+          self.keep_listen(std::slice::from_ref(&track));
+          vec![
+            Effect::CopyText(url),
+            toast_effect_kind("Share link copied to clipboard!", ToastKind::Success),
+          ]
+        }
         None => vec![toast_effect("No link to share for this track")],
       },
       TrackCommand::ShareImage => self.share_track(&track),
@@ -5118,6 +5155,7 @@ Platform: {}
       return Vec::new();
     };
     self.data.add_to_playlist(id, &tracks, self.clock.ms());
+    self.keep_listen(&tracks);
     let name = self
       .data
       .playlist(id)
