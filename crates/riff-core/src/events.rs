@@ -2,12 +2,16 @@
 
 use crate::core::{Core, MAX_BODY_BYTES};
 use crate::reply::{CoreResult, Params, json_response, text_response};
+use crate::services::ytm_radio::Panel;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Core event. `/api/lyrics-stream` only broadcasts the application state: no variant for lyrics.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreEvent {
   AppState(Value),
+  /// A first page of radio just received from YouTube Music.
+  Neighbours(Arc<Panel>),
   /// End of a login started by `spotify::start_login`: `error` empty if everything went well.
   SpotifyLogin {
     connected: bool,

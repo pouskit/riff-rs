@@ -1,11 +1,14 @@
 //! YouTube Music radio: anonymous InnerTube `next` call and tolerant parsing of its response.
 
 use super::search::YTM_CLIENT_VERSION;
+use super::ytm_lyrics::lyrics_tab;
 use crate::net::Http;
-use crate::util::strip_youtube_topic;
+use crate::net::allowlist::is_cover_host;
+use crate::util::{gunzip, strip_youtube_topic};
 use reqwest::header;
 use serde_json::{Value, json};
 use std::time::Duration;
+use url::Url;
 
 /// Cap on a `next` response body.
 const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024;
@@ -14,6 +17,9 @@ const MAX_TRACK_SECONDS: i64 = 900;
 const MAX_TOKEN_LEN: usize = 512;
 /// Items read per page: a hostile response cannot make the parse unbounded.
 const MAX_ITEMS: usize = 100;
+/// Longest text kept from an entry of a page.
+const MAX_TEXT_CHARS: usize = 300;
+const MAX_COVER_BYTES: usize = 512;
 pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 pub(super) const SEPARATOR: &str = "\u{2022}";
 
@@ -109,32 +115,54 @@ pub async fn ytm_next_request(
   max_retries: u32,
 ) -> Option<Value> {
   for _ in 0..=max_retries {
-    if let Ok(resp) = client
-      .post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
-      .header(header::CONTENT_TYPE, "application/json")
-      .header(header::ORIGIN, "https://music.youtube.com")
-      .header(header::REFERER, "https://music.youtube.com/")
-      .header(header::USER_AGENT, USER_AGENT)
-      .timeout(Duration::from_millis(timeout_ms))
-      .max_bytes(MAX_RESPONSE_BYTES)
-      .json(body)
-      .send()
-      .await
-      && resp.status().is_success()
-      && let Ok(val) = resp.json::<Value>().await
-    {
+    if let Ok(val) = next_once(client, body, timeout_ms).await {
       return Some(val);
     }
   }
   None
 }
 
+/// One `next` call, asked compressed. The error holds the HTTP status, when there is an answer.
+pub(crate) async fn next_once(
+  client: &Http,
+  body: &Value,
+  timeout_ms: u64,
+) -> Result<Value, Option<u16>> {
+  let resp = client
+    .post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+    .header(header::CONTENT_TYPE, "application/json")
+    .header(header::ACCEPT_ENCODING, "gzip")
+    .header(header::ORIGIN, "https://music.youtube.com")
+    .header(header::REFERER, "https://music.youtube.com/")
+    .header(header::USER_AGENT, USER_AGENT)
+    .timeout(Duration::from_millis(timeout_ms))
+    .max_bytes(MAX_RESPONSE_BYTES)
+    .json(body)
+    .send()
+    .await
+    .map_err(|_| None)?;
+  let status = resp.status();
+  if !status.is_success() {
+    return Err(Some(status.as_u16()));
+  }
+  let gzipped = resp
+    .headers()
+    .get(header::CONTENT_ENCODING)
+    .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
+  let bytes = resp.bytes().await.map_err(|_| None)?;
+  let parsed = if gzipped {
+    gunzip(&bytes, MAX_RESPONSE_BYTES).and_then(|plain| serde_json::from_slice(&plain).ok())
+  } else {
+    serde_json::from_slice(&bytes).ok()
+  };
+  parsed.ok_or(None)
+}
+
 pub(super) fn path<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
   keys.iter().try_fold(root, |node, key| node.get(key))
 }
 
-/// Panel of the initial response or of a continuation.
-fn panel(doc: &Value) -> Option<&Value> {
+fn tabs(doc: &Value) -> Option<&Vec<Value>> {
   path(
     doc,
     &[
@@ -142,24 +170,29 @@ fn panel(doc: &Value) -> Option<&Value> {
       "singleColumnMusicWatchNextResultsRenderer",
       "tabbedRenderer",
       "watchNextTabbedResultsRenderer",
+      "tabs",
     ],
-  )
-  .and_then(|tabs| path(tabs, &["tabs"]))
-  .and_then(Value::as_array)
-  .and_then(|tabs| tabs.first())
-  .and_then(|tab| {
-    path(
-      tab,
-      &[
-        "tabRenderer",
-        "content",
-        "musicQueueRenderer",
-        "content",
-        "playlistPanelRenderer",
-      ],
-    )
-  })
-  .or_else(|| path(doc, &["continuationContents", "playlistPanelContinuation"]))
+  )?
+  .as_array()
+}
+
+/// Panel of the initial response or of a continuation.
+fn panel(doc: &Value) -> Option<&Value> {
+  tabs(doc)
+    .and_then(|tabs| tabs.first())
+    .and_then(|tab| {
+      path(
+        tab,
+        &[
+          "tabRenderer",
+          "content",
+          "musicQueueRenderer",
+          "content",
+          "playlistPanelRenderer",
+        ],
+      )
+    })
+    .or_else(|| path(doc, &["continuationContents", "playlistPanelContinuation"]))
 }
 
 fn continuation_of(panel: &Value) -> Option<String> {
@@ -295,15 +328,185 @@ pub(super) fn song_of(renderer: &Value) -> Option<Value> {
   }
   let duration = length_of(renderer);
 
-  let byline = renderer
+  let byline = byline_of(renderer);
+  let artist = artist_of(byline);
+  let album = album_of(byline);
+  let thumbnail = largest_thumbnail(renderer)
+    .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+
+  let mut track = json!({
+    "id": id,
+    "title": title,
+    "artist": if artist.is_empty() { "Unknown Artist" } else { artist.as_str() },
+    "duration": if duration > 0 { duration } else { 180 },
+    "thumbnail": thumbnail,
+    "url": format!("https://www.youtube.com/watch?v={id}"),
+    "platform": "youtube"
+  });
+  if let (Some(album), Some(obj)) = (album, track.as_object_mut()) {
+    obj.insert("album".to_string(), Value::String(album.to_string()));
+  }
+  Some(track)
+}
+
+/// What a video of YouTube Music is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+  Audio,
+  Clip,
+  /// Posted by anyone.
+  Upload,
+}
+
+/// An entry of a page, whatever it is: nothing is left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+  pub id: String,
+  pub title: String,
+  /// Empty when not told.
+  pub artist: String,
+  pub album: Option<String>,
+  pub seconds: Option<u32>,
+  pub year: Option<u16>,
+  pub kind: Option<Kind>,
+  /// Small cover on an image server of YouTube, or empty.
+  pub cover: String,
+}
+
+/// The first page of a radio.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Panel {
+  /// The video the radio is about; `None` for the radio of a list.
+  pub seed: Option<String>,
+  /// Whether the song has lyrics; `None` when the page does not say.
+  pub lyrics: Option<bool>,
+  pub songs: Vec<Listed>,
+}
+
+/// The first page of a radio, every entry kept. An unknown structure gives an empty panel.
+#[must_use]
+pub fn parse_panel(doc: &Value) -> Panel {
+  let panel = panel(doc);
+  let songs = panel
+    .and_then(|panel| panel.get("contents"))
+    .and_then(Value::as_array)
+    .map(|items| {
+      items
+        .iter()
+        .take(MAX_ITEMS)
+        .filter_map(|item| listed(panel_video(item)?))
+        .collect()
+    })
+    .unwrap_or_default();
+  Panel {
+    seed: panel
+      .and_then(|panel| panel.get("playlistId"))
+      .and_then(Value::as_str)
+      .and_then(|list| list.strip_prefix("RDAMVM"))
+      .filter(|id| is_video_id(id))
+      .map(str::to_string),
+    lyrics: has_lyrics(doc),
+    songs,
+  }
+}
+
+/// The "Lyrics" tab is the second one: greyed out when the song has none.
+fn has_lyrics(doc: &Value) -> Option<bool> {
+  if lyrics_tab(doc).is_some() {
+    return Some(true);
+  }
+  let tab = tabs(doc)?.get(1)?.get("tabRenderer")?;
+  let lyrics = path(tab, &["endpoint", "browseEndpoint", "browseId"])
+    .and_then(Value::as_str)
+    .is_none_or(|id| id.starts_with("MPLY"));
+  (lyrics && tab.get("unselectable").and_then(Value::as_bool) == Some(true)).then_some(false)
+}
+
+fn cut(text: &str) -> String {
+  text.trim().chars().take(MAX_TEXT_CHARS).collect()
+}
+
+/// The cover of the video `id` at the size of a row, from the address YouTube gave: empty from another host.
+#[must_use]
+pub fn small_cover(id: &str, url: &str) -> String {
+  let Ok(parsed) = Url::parse(url) else {
+    return String::new();
+  };
+  let Some(host) = parsed.host_str().filter(|host| is_cover_host(host)) else {
+    return String::new();
+  };
+  let small = if host.ends_with(".ytimg.com") && is_video_id(id) {
+    // `default.jpg` has black bars.
+    format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")
+  } else if host.ends_with(".googleusercontent.com") && parsed.query().is_none() {
+    let base = url.split_once('=').map_or(url, |(base, _)| base);
+    format!("{base}=w120-h120-l90-rj")
+  } else {
+    return String::new();
+  };
+  if small.len() > MAX_COVER_BYTES {
+    String::new()
+  } else {
+    small
+  }
+}
+
+fn listed(renderer: &Value) -> Option<Listed> {
+  let id = video_id(renderer)?;
+  let title = cut(&runs(renderer.get("title")).concat());
+  if title.is_empty() {
+    return None;
+  }
+  let byline = byline_of(renderer);
+  let year = year_of(byline);
+  Some(Listed {
+    id: id.to_string(),
+    title,
+    artist: cut(&artist_of(byline)),
+    album: album_of(byline).map(cut),
+    seconds: u32::try_from(length_of(renderer))
+      .ok()
+      .filter(|seconds| *seconds > 0),
+    year,
+    kind: match video_type(renderer) {
+      "MUSIC_VIDEO_TYPE_ATV" => Some(Kind::Audio),
+      "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" => Some(Kind::Clip),
+      "MUSIC_VIDEO_TYPE_UGC" => Some(Kind::Upload),
+      _ => None,
+    },
+    cover: largest_thumbnail(renderer).map_or_else(String::new, |url| small_cover(id, &url)),
+  })
+}
+
+/// The last part of the byline, only after a separator: an artist may be named like a year.
+fn year_of(byline: Option<&Value>) -> Option<u16> {
+  let parts = runs(byline);
+  let [.., separator, year] = parts.as_slice() else {
+    return None;
+  };
+  (separator.trim() == SEPARATOR && year.len() == 4 && year.bytes().all(|c| c.is_ascii_digit()))
+    .then(|| year.parse().ok())
+    .flatten()
+    .filter(|year| (1900..=2100).contains(year))
+}
+
+fn byline_of(renderer: &Value) -> Option<&Value> {
+  renderer
     .get("longBylineText")
-    .or_else(|| renderer.get("shortBylineText"));
+    .or_else(|| renderer.get("shortBylineText"))
+}
+
+/// The artists, before the first separator.
+fn artist_of(byline: Option<&Value>) -> String {
   let artist: String = runs(byline)
     .into_iter()
     .take_while(|text| text.trim() != SEPARATOR)
     .collect();
-  let artist = strip_youtube_topic(artist.trim()).trim().to_string();
-  let album = byline
+  strip_youtube_topic(artist.trim()).trim().to_string()
+}
+
+fn album_of(byline: Option<&Value>) -> Option<&str> {
+  byline
     .and_then(|b| b.get("runs"))
     .and_then(Value::as_array)
     .and_then(|runs| {
@@ -324,23 +527,7 @@ pub(super) fn song_of(renderer: &Value) -> Option<Value> {
     })
     .and_then(|run| run.get("text").and_then(Value::as_str))
     .map(str::trim)
-    .filter(|album| !album.is_empty());
-  let thumbnail = largest_thumbnail(renderer)
-    .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
-
-  let mut track = json!({
-    "id": id,
-    "title": title,
-    "artist": if artist.is_empty() { "Unknown Artist" } else { artist.as_str() },
-    "duration": if duration > 0 { duration } else { 180 },
-    "thumbnail": thumbnail,
-    "url": format!("https://www.youtube.com/watch?v={id}"),
-    "platform": "youtube"
-  });
-  if let (Some(album), Some(obj)) = (album, track.as_object_mut()) {
-    obj.insert("album".to_string(), Value::String(album.to_string()));
-  }
-  Some(track)
+    .filter(|album| !album.is_empty())
 }
 
 /// Tracks and next continuation token of a radio page (initial response or continuation).

@@ -1041,6 +1041,8 @@ impl ReplaceJob {
     }
     put(&path, self.generation, &log.to_json());
     if self.cleared {
+      persist::forget_aside(&path);
+      persist::forget_aside(&archive);
       crate::resume::drop_open(&self.dir, None);
     }
   }
@@ -1307,6 +1309,7 @@ impl App {
     if forgotten {
       effects.push(self.loudness_write());
     }
+    effects.extend(self.neighbours_forget(&track));
     self.ui.manage.lastfm.scrobble = crate::manage::ScrobbleState::default();
     if self.screen == Screen::Listening {
       self.refresh_listening();

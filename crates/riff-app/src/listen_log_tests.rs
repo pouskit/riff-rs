@@ -608,6 +608,10 @@ fn a_clear_empties_both_files_and_keeps_the_number_of_the_computer() {
     &log_of(&[("old", NOW_MS - 75 * DAY), ("new", NOW_MS)]),
     NOW_MS,
   );
+  // Damaged copies set aside hold listens too.
+  for name in [FILE_NAME, ARCHIVE_NAME] {
+    fs::write(dir.join(format!("{name}.corrupt-5")), "{ old").unwrap();
+  }
   // Cleared before the log was read: the number is unknown to the application.
   ReplaceJob::clear(dir.to_path_buf(), Arc::new(ListenLog::default())).run();
   for name in [FILE_NAME, ARCHIVE_NAME] {
@@ -620,6 +624,12 @@ fn a_clear_empties_both_files_and_keeps_the_number_of_the_computer() {
   assert_eq!(file(&dir, FILE_NAME).device(), 7);
   let text = fs::read_to_string(dir.join(ARCHIVE_NAME)).unwrap();
   assert!(!text.contains("old"), "{text}");
+  let left: Vec<_> = fs::read_dir(&*dir)
+    .unwrap()
+    .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+    .filter(|name| name.contains(".corrupt-"))
+    .collect();
+  assert!(left.is_empty(), "{left:?}");
 }
 
 fn app() -> App {

@@ -3,8 +3,22 @@
 
 #![forbid(unsafe_code)]
 
+mod card;
+mod engine;
+mod facts;
+mod fresh;
+mod list;
 mod listen;
+mod same;
+mod score;
 mod song;
+mod state;
+mod worlds;
+mod worth;
+
+pub use engine::Engine;
+pub use facts::{Facts, Now, Owned, Pick, Usage, Why, WorldId};
 
 pub use listen::{Device, DeviceId, DeviceKind, End, Listen, Moment, Origin, Source, Total};
+pub use score::{Signal, Weights};
 pub use song::{MAX_NEIGHBOURS, Page, Song, SongId, Video};

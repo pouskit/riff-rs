@@ -10,6 +10,8 @@ use crate::backend::Backend;
 use crate::images::Decoded;
 use crate::jam::code::JamCode;
 use crate::settings::DiscordStatus;
+#[cfg(windows)]
+use crate::system::taskbar::{self, Taskbar};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,6 +97,8 @@ pub struct SystemSide {
   /// Last state of the "Always on top" checkbox sent to the menu.
   always_on_top_sent: bool,
   hwnd: Option<isize>,
+  #[cfg(windows)]
+  taskbar: Option<Taskbar>,
   /// The main window is hidden in the notification area.
   pub main_hidden: bool,
   /// Quit for good: closing no longer hides the window.
@@ -136,6 +140,8 @@ impl SystemSide {
       media_wanted: None,
       always_on_top_sent: app.settings.main_always_on_top,
       hwnd: None,
+      #[cfg(windows)]
+      taskbar: None,
       main_hidden: false,
       quitting: false,
     }
@@ -156,6 +162,8 @@ impl SystemSide {
       media_wanted: None,
       always_on_top_sent: false,
       hwnd: None,
+      #[cfg(windows)]
+      taskbar: None,
       main_hidden: false,
       quitting: false,
     }
@@ -193,6 +201,14 @@ impl SystemSide {
   pub fn main_window_handle(&mut self, hwnd: u64) {
     self.hwnd = isize::try_from(hwnd).ok();
     self.media_wanted = None;
+    #[cfg(windows)]
+    if self.host.is_some()
+      && self.taskbar.is_none()
+      && let Some(hwnd) = self.hwnd
+      && let Some(events) = startup::sender()
+    {
+      self.taskbar = Taskbar::install(hwnd, events);
+    }
   }
 
   /// Native handle of the main window, once known.
@@ -230,6 +246,10 @@ impl SystemSide {
     {
       self.always_on_top_sent = app.settings.main_always_on_top;
       host.send(HostRequest::AlwaysOnTop(self.always_on_top_sent));
+    }
+    #[cfg(windows)]
+    if let Some(taskbar) = &self.taskbar {
+      taskbar.show(taskbar::State::of(app));
     }
     let cover_request = self.follow_cover(app);
     if let Some(host) = &self.host {
@@ -540,6 +560,31 @@ mod tests {
     let side = SystemSide::inactive();
     assert!(!side.hides_on_close(true));
     assert!(side.report().is_none());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn an_inactive_side_puts_no_button_on_the_taskbar() {
+    let mut side = SystemSide::inactive();
+    side.main_window_handle(1);
+    side.sync(&playing_app());
+    assert!(side.taskbar.is_none());
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn the_taskbar_buttons_follow_the_player() {
+    let mut app = playing_app();
+    let state = taskbar::State::of(&app);
+    assert!(state.playing && state.loaded);
+    assert_eq!(
+      state.labels,
+      ["Previous", "Pause", "Next"].map(|key| app.i18n.t(key))
+    );
+    app.playback.is_playing = false;
+    assert_eq!(taskbar::State::of(&app).labels[1], app.i18n.t("Play"));
+    app.player.current = None;
+    assert!(!taskbar::State::of(&app).loaded);
   }
 
   #[test]

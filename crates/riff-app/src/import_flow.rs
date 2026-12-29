@@ -269,6 +269,8 @@ impl App {
         | Effect::WriteListenLog(_)
         | Effect::ReplaceListenLog(_)
         | Effect::CloseListenLog(_)
+        | Effect::WriteReserve(..)
+        | Effect::CloseReserve(_)
         | Effect::SaveResume(_)
         | Effect::SaveResumePosition(_) => None,
         Effect::SaveWindowAndExit(state, _) => Some(Effect::SaveWindowAndExit(state, None)),

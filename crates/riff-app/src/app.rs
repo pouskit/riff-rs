@@ -28,6 +28,7 @@ use crate::loudness::{self, Loudness};
 use crate::lyrics::state::{LyricsState, SCROLL_ID};
 use crate::lyrics::update::{LyricsMessage, MIN_TICK, PERF_TICK};
 use crate::manage::{self, LastfmVaultItem, ManageMessage};
+use crate::neighbours::{self, Reserve};
 use crate::offline::{self, Offline, OfflineMessage};
 use crate::player::PlayerState;
 use crate::plugins::{PluginAnswer, PluginMessage};
@@ -83,6 +84,7 @@ use riff_core::reply::Reply;
 use riff_core::{config, paths};
 use riff_plugins::{Lifecycle, Outgoing};
 use riff_taste::End;
+use riff_taste::SongId;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -155,6 +157,7 @@ pub enum Message {
   Back,
   Audio(AudioEvent),
   Core(CoreEvent),
+  Neighbours(neighbours::Reply),
   LoadFile(PathBuf),
   OpenMenu(Box<Menu<Message>>),
   CloseMenu,
@@ -416,6 +419,13 @@ pub enum Effect {
   ReplaceListenLog(Box<listen_log::ReplaceJob>),
   /// Closing write of the log.
   CloseListenLog(Box<listen_log::CloseJob>),
+  /// Asks YouTube Music what it lists around this video, for the title of this id.
+  AskNeighbours(SongId, String),
+  /// Fetches the covers of a page that are not on the disk.
+  KeepCovers(Vec<String>),
+  WriteReserve(Box<Reserve>, PathBuf, u64),
+  /// Closing write of `neighbours.json`.
+  CloseReserve(Box<Reserve>),
   GenerateMixes {
     day: String,
     job: Box<crate::daily_mixes::Job>,
@@ -645,6 +655,8 @@ pub struct App {
   pub(crate) months_touched: bool,
   /// Every listen with its hour, saved in `listen-log.json`.
   pub journal: Journal,
+  /// What YouTube Music lists around the songs listened to, saved in `neighbours.json`.
+  pub(crate) reserve: Reserve,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
   /// When a person last did something.
@@ -805,6 +817,7 @@ impl App {
       gestures: Gestures::new(Arc::new(crate::system::idle::tests::Fake::default())),
       scripted: false,
       unmeasured: HashSet::new(),
+      reserve: Reserve::default(),
       listen: None,
       #[cfg(test)]
       told: Vec::new(),
@@ -1013,6 +1026,9 @@ impl App {
         }
         effects.extend(self.close_listen_log());
         effects.extend(self.forget_open_listen());
+        if let Some(reserve) = self.reserve.close_copy() {
+          effects.push(Effect::CloseReserve(Box::new(reserve)));
+        }
         effects.push(Effect::SaveWindowAndExit(
           self.window.closing_state(is_maximized, is_full_screen),
           Some(Box::new(self.data.clone())),
@@ -1123,6 +1139,8 @@ impl App {
         self.last_core_event = Some(event.clone());
         self.login_event(&event)
       }
+      Message::Neighbours(reply) => self.neighbours_reply(reply),
+      Message::Core(CoreEvent::Neighbours(panel)) => self.neighbours_page(&panel),
       Message::Core(event) => {
         self.last_core_event = Some(event);
         Vec::new()
@@ -1641,6 +1659,7 @@ impl App {
         | Message::ToastTimeout(..)
         | Message::ToastHover(..)
         | Message::Core(_)
+        | Message::Neighbours(_)
         | Message::Ui(
           UiMessage::PanelMoved
             | UiMessage::SidebarDragMoved(_)
@@ -2714,6 +2733,7 @@ impl Program {
       &[
         stats_file.clone(),
         months_file.clone(),
+        neighbours::path(),
         loudness_file.clone(),
         offline_file.clone(),
       ],
@@ -2855,6 +2875,10 @@ impl Program {
     // Files kept offline: never checked nor saved during a measurement.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       tasks.push(offline::check(app.offline.index.clone()));
+    }
+    // What was harvested: never read nor written during a measurement.
+    if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
+      tasks.push(neighbours::read_later(FOLDER_READ_DELAY));
     }
     // Followed folders: never during a measurement.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
@@ -5015,6 +5039,32 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     | Effect::AbortDownload
     | Effect::RunDownload(_)
     | Effect::CoreJson { .. } => Task::none(),
+    Effect::AskNeighbours(id, video) => {
+      let core = Arc::clone(&backend.core);
+      Task::future(async move {
+        let page = riff_core::radio::neighbours(&core, &video).await;
+        Message::Neighbours(neighbours::Reply::Page(id, page.map(Arc::new)))
+      })
+    }
+    Effect::KeepCovers(urls) => {
+      Task::future(neighbours::keep_covers(Arc::clone(&backend.core), urls)).discard()
+    }
+    Effect::WriteReserve(reserve, path, generation) => {
+      Task::future(tokio::task::spawn_blocking(move || {
+        let store = riff_core::persist::Store::for_path(&path);
+        if let Err(err) = store.write(generation, &reserve.to_json()) {
+          tracing::warn!(error = %err, "writing neighbours.json");
+        }
+      }))
+      .discard()
+    }
+    Effect::CloseReserve(reserve) => {
+      let store = riff_core::persist::Store::for_path(&neighbours::path());
+      if let Err(err) = store.write_final(&reserve.to_json()) {
+        tracing::warn!(error = %err, "writing neighbours.json");
+      }
+      Task::none()
+    }
     Effect::ScheduleSave(generation) => Task::future(async move {
       tokio::time::sleep(SAVE_DELAY).await;
       Message::Ui(UiMessage::SaveDue(generation))

@@ -151,7 +151,7 @@ impl BlindTest {
   }
 
   /// A game with nothing drawn yet.
-  fn new(game: u64, list: Option<ListRef>, name: String) -> Self {
+  pub(crate) fn new(game: u64, list: Option<ListRef>, name: String) -> Self {
     Self {
       game,
       list,

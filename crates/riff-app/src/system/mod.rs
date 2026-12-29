@@ -19,6 +19,8 @@ pub mod platform;
 pub mod protocol;
 pub mod side;
 pub mod startup;
+#[cfg(windows)]
+pub mod taskbar;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod tray;
 pub mod update_install;

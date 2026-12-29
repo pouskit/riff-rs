@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ### Added
 - **Private listening:** in the "…" menu of the playing track or in Settings, Integrations: what you play stays out of your history, statistics, month figures and recent searches, and is not sent to Last.fm or Discord. It stays on until you switch it off, with an icon in the playback bar.
 - **Listening log:** Riff now notes each listen with its time on your computer (`listen-log.json`, 36 months kept), for the recommendations to come. Never sent; "Clear history" empties it. See `docs/PRIVACY.md`.
+- **Taskbar buttons (Windows):** hovering the icon of Riff in the taskbar shows previous, play or pause, and next under the preview.
 - **Blind test:** "Blind test" on a playlist or on the liked tracks plays 10 extracts of 10 seconds with four answers each, and counts a score. Until the reveal, the bar, Discord, the media controls and the plugins only see "Blind test"; history and statistics are left as they were, and the queue comes back at the end. In a Jam, the host leads: everyone hears the same extract, answers on their own screen and is ranked; a guest with an older Riff hears the extracts but cannot answer.
 - **Karaoke:** "Vocal removal" in the lyrics style panel sets how much of the voice is taken away, from 30 to 100 % (90 by default).
 - **Terminal commands:** `riff-app play`, `pause`, `toggle`, `next`, `prev`, `volume` and `status [--json]` control the running Riff, for scripts and macro keys; `riff-app --help` lists them.
