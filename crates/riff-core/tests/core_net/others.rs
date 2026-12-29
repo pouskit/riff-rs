@@ -953,11 +953,19 @@ async fn cached_icons_and_covers_are_written_whole_and_leave_no_temporary_file()
   assert_eq!(written("brand_atomicbrand.svg".to_string()), svg.as_bytes());
   let key = riff_core::util::sha1_hex(target);
   assert_eq!(written(format!("proxy-{key}.img")), image.as_bytes());
-  assert_eq!(std::fs::read(cover).expect("cached"), image.as_bytes());
+  assert_eq!(std::fs::read(&cover).expect("cached"), image.as_bytes());
+  // The other tests write in this folder too: only the files of this one are looked for.
+  let cover = std::path::Path::new(&cover).file_name().expect("a name");
+  let own = [
+    "brand_atomicbrand.svg".to_string(),
+    format!("proxy-{key}.img"),
+    cover.to_string_lossy().into_owned(),
+  ];
   let left: Vec<_> = std::fs::read_dir(paths::thumbnails_dir())
     .expect("folder")
     .map(|entry| entry.expect("entry").file_name())
-    .filter(|name| name.to_string_lossy().ends_with(".tmp"))
+    .map(|name| name.to_string_lossy().into_owned())
+    .filter(|name| name.ends_with(".tmp") && own.iter().any(|own| name.starts_with(own)))
     .collect();
   assert!(left.is_empty(), "{left:?}");
 }
