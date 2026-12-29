@@ -1012,7 +1012,7 @@ impl App {
   }
 
   /// Totals and month figures, and what the listen being heard would still add to them.
-  fn clear_listening(&mut self) -> Vec<Effect> {
+  pub(crate) fn clear_listening(&mut self) -> Vec<Effect> {
     self.stats = ListenStats::default();
     self.months = ListenMonths::default();
     // What sounded of the current song is forgotten: the rest of it is another listen.
@@ -1029,6 +1029,7 @@ impl App {
     ];
     effects.extend(self.neighbours_clear());
     effects.push(self.taste_clear());
+    effects.extend(self.lastfm_history_reset());
     // The engine forgot the question of "For you" too: nothing will answer it.
     let asked = self.ui.home.songs_asked.take();
     if asked.is_some_and(|asked| asked.token == self.ui.home.songs_token) {
@@ -1220,7 +1221,9 @@ impl App {
     self
       .told
       .push(Told::Counted(track.id.clone().unwrap_or_default()));
-    self.neighbours_counted(track)
+    let mut effects = self.neighbours_counted(track);
+    effects.extend(self.lastfm_daily());
+    effects
   }
 
   /// Hook: a playback that sounded is over, counted or not. Never the masked track of a blind test.
@@ -2336,6 +2339,7 @@ impl App {
       .collect();
     effects.push(Effect::CheckNetwork);
     effects.extend(self.home_loads());
+    effects.extend(self.lastfm_daily());
     if self.screen == Screen::Explore {
       self.explore_opened();
       effects.extend(self.explore_loads());
