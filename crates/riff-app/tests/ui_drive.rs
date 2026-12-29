@@ -878,7 +878,7 @@ fn for_you() {
   assert!(song_jobs(&mut d).is_empty(), "no request");
   assert_eq!(d.app.song_tracks().len(), 24, "too few keeps the row");
 
-  // An empty row: the header and "Radio" stay, a spinner while it is asked for.
+  // An empty row: the header and "Radio" stay, nothing jumps while the engine is asked.
   d.app.data.song_mixes = None;
   d.leave();
   both_sizes(&mut d, "empty");

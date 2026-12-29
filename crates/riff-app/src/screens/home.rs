@@ -1031,6 +1031,7 @@ pub fn made_spinner_shown(app: &App) -> bool {
 pub fn for_you_spinner_shown(app: &App) -> bool {
   app.screen == super::Screen::Home
     && app.ui.home.songs_busy
+    && app.ui.home.songs_asked.is_none()
     && !app.ui.home.offline
     && app.song_tracks().is_empty()
     && app.home_section_shown(FOR_YOU)
@@ -1056,11 +1057,17 @@ fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
   }
   let body = if !songs.is_empty() {
     for_you_grid(app, roles, songs)
+  } else if app.ui.home.songs_asked.is_some() {
+    // The engine answers at once: a spinner would only make the page jump.
+    space()
+      .height(tokens::text::SUBTITLE * metrics::TEXT_LINE)
+      .into()
   } else if app.ui.home.songs_busy {
     big_spinner(roles, app.home_spinner.elapsed(app.now))
   } else {
     text(app.i18n.t(NOTHING_YET))
       .size(tokens::text::SUBTITLE)
+      .line_height(LineHeight::Relative(metrics::TEXT_LINE))
       .color(roles.variant)
       .into()
   };
