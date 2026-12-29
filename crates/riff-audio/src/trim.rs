@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 /// Level under which a sample counts as silence.
-const SILENCE: f32 = 0.001;
+pub(crate) const SILENCE: f32 = 0.001;
 /// Longest cut at each end: a silence that belongs to the work loses no more.
 const MAX_CUT: Duration = Duration::from_millis(60);
 

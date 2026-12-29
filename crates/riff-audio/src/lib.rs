@@ -14,6 +14,7 @@ pub mod tempo;
 mod trim;
 pub mod waveform;
 
+pub use decode::warm;
 pub use dsp::eq::EqGains;
 pub use dsp::hq::{HqEngine, HqSettings};
 pub use engine::{DECODE_THREAD, Engine, EngineConfig, Event, TrackLevel};

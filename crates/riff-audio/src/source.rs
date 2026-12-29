@@ -1,5 +1,6 @@
 //! Audio sources: file, memory, HTTP by ranges via a `RangeFetcher` supplied by the caller.
 
+use std::any::Any;
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -14,7 +15,8 @@ use symphonia::core::io::MediaSource;
 use crate::AudioError;
 
 /// Reading by byte ranges, implemented by the caller (`riff_core::net`).
-pub trait RangeFetcher: Send + Sync {
+/// `Any`: the caller recognizes its own fetcher behind a [`Source`].
+pub trait RangeFetcher: Any + Send + Sync {
   /// Opens a stream from `start`, up to `end` exclusive if given.
   ///
   /// # Errors
