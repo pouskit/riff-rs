@@ -38,6 +38,7 @@ pub mod lyrics;
 pub mod manage;
 pub mod migrate;
 pub mod motion;
+pub mod neighbours;
 pub mod offline;
 pub mod player;
 pub mod playlist_link;

@@ -27,6 +27,7 @@ pub const RIFF_DATA_ENTRIES: &[&str] = &[
   "user-data.json",
   "listen-stats.json",
   "listen-months.json",
+  "neighbours.json",
   "loudness.json",
   "offline.json",
   "native-settings.json",

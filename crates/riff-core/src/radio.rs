@@ -4,16 +4,18 @@ use crate::core::{Core, MAX_BODY_BYTES};
 use crate::discovery::{
   artist_parts, base_track_key, find_song_on_ytm, is_candidate_avoided, normalize_artist_name,
 };
+use crate::events::CoreEvent;
 use crate::reply::{CoreResult, Params, json_response};
 use crate::services::ytm_items::{is_artist_id, is_radio_id};
 use crate::services::ytm_pages::{artist_by_id, artist_radio};
 use crate::services::ytm_radio::{
-  is_continuation_token, is_video_id, next_continuation_body, next_initial_body, next_list_body,
-  parse_ytm_radio, ytm_next_request,
+  Panel, is_continuation_token, is_video_id, next_continuation_body, next_initial_body,
+  next_list_body, next_once, parse_panel, parse_ytm_radio, ytm_next_request,
 };
 use crate::util::{now_millis, strip_youtube_topic};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 const YTM_TIMEOUT_MS: u64 = 10_000;
@@ -235,12 +237,47 @@ async fn initial_page(core: &Core, key: &str, body: &Value) -> Option<Page> {
     return Some(page);
   }
   let doc = ytm_next_request(&core.net.http_client, body, YTM_TIMEOUT_MS, YTM_RETRIES).await?;
+  let panel = parse_panel(&doc);
+  if !panel.songs.is_empty() {
+    core.publish(CoreEvent::Neighbours(Arc::new(panel)));
+  }
   let (tracks, next) = parse_ytm_radio(&doc);
   if tracks.is_empty() {
     return None;
   }
   cache_page(core, key, &tracks, &next);
   Some((tracks, next))
+}
+
+/// Why the neighbours of a song did not come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoPage {
+  /// YouTube refuses the connection for now.
+  Refused,
+  Failed,
+}
+
+/// The first page of the radio of a song, one try. Also kept for the radio of that song; no event, the caller has
+/// the page.
+///
+/// # Errors
+/// YouTube refused, or gave no readable answer.
+pub async fn neighbours(core: &Core, video_id: &str) -> Result<Panel, NoPage> {
+  if !is_video_id(video_id) {
+    return Err(NoPage::Failed);
+  }
+  let body = next_initial_body(video_id);
+  let doc = next_once(&core.net.http_client, &body, YTM_TIMEOUT_MS)
+    .await
+    .map_err(|status| match status {
+      Some(403 | 429) => NoPage::Refused,
+      _ => NoPage::Failed,
+    })?;
+  let (tracks, next) = parse_ytm_radio(&doc);
+  if !tracks.is_empty() {
+    cache_page(core, video_id, &tracks, &next);
+  }
+  Ok(parse_panel(&doc))
 }
 
 /// Radio of a song, from `POST /api/radio`.

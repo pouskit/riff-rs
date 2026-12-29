@@ -1168,7 +1168,7 @@ impl App {
           Progress::Failed(error.clone())
         };
       }
-      riff_core::events::CoreEvent::AppState(_) => {}
+      riff_core::events::CoreEvent::AppState(_) | riff_core::events::CoreEvent::Neighbours(_) => {}
     }
     Vec::new()
   }

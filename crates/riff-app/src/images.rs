@@ -271,6 +271,16 @@ fn proxied(url: &str) -> String {
   format!("{LOCAL_BASE_URL}/api/image-proxy?{query}")
 }
 
+/// A cover shown only if it is already on the disk: nothing is asked for it. Empty for what is not a web address.
+#[must_use]
+pub fn on_disk(url: &str) -> String {
+  if url.starts_with("http://") || url.starts_with("https://") {
+    format!("{}&disk=1", proxied(url))
+  } else {
+    String::new()
+  }
+}
+
 /// Where to read a cover's bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageOrigin {
