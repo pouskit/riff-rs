@@ -12,6 +12,7 @@ use crate::player::{Asked, EndStep, MAX_STREAM_RETRIES, NextStep, PrevStep};
 
 use crate::daily_mixes::{self, MIX_MIN_TRACKS};
 use crate::prefs::{Category, DAILY_MIXES, FOR_YOU};
+use crate::refusals::Refusal;
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::song_mixes::{self, NOTHING_YET, SONG_MIX_MIN};
@@ -1111,6 +1112,7 @@ impl App {
     view.tracks = tracks;
     view.track_plays = summary.tracks.iter().map(|top| top.plays).collect();
     view.artists = summary.artists;
+    self.refresh_learned();
   }
 
   /// A blocked track played in another's jam leaves no trace, nor the mask of a blind test, which stays on
@@ -3122,6 +3124,12 @@ impl App {
       }
       TrackCommand::OpenArtist(name) => self.open_artist(&name),
       TrackCommand::ChooseVersion => self.open_versions(track),
+      TrackCommand::Why(row) => {
+        let dialog = self.why_dialog(&track, row);
+        self.update(crate::app::Message::OpenDialog(dialog, None))
+      }
+      TrackCommand::NotNow => self.refuse_song(&track, Refusal::NotNow(self.slot())),
+      TrackCommand::Less => self.refuse_song(&track, Refusal::Less),
     }
   }
 
@@ -3535,6 +3543,13 @@ impl App {
       )),
       _ => None,
     };
+    if let Some(row) = self.proposed_by(list) {
+      items.extend([
+        command("Why this song?", icons::MUSIC_NOTE, TrackCommand::Why(row)).divider_before(),
+        command("Not now", icons::HISTORY, TrackCommand::NotNow),
+        command("Less like this", icons::MIX_DISLIKE, TrackCommand::Less),
+      ]);
+    }
     items.extend(removal.map(|item| item.danger().divider_before()));
     items.push(
       command(
@@ -3765,6 +3780,7 @@ impl App {
         }
       }
       Screen::Listening => {
+        self.ask_habits();
         self.refresh_listening();
         Vec::new()
       }
@@ -4624,6 +4640,7 @@ Platform: {}
         Vec::new()
       }
       UiMessage::ClearListening => self.clear_listening(),
+      UiMessage::ProposeAgain(id) => self.propose_again(&id),
       UiMessage::ClearQueue => {
         if self.jam.is_some() {
           return self.jam_divert(Op::Clear).unwrap_or_default();
