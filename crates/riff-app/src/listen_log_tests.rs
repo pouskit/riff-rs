@@ -589,6 +589,7 @@ fn an_imported_statistic_says_so_in_its_file_and_the_others_do_not() {
       plays: 4,
       first: 1,
       last: 2,
+      times: Vec::new(),
     }],
     "ytmusic",
   );

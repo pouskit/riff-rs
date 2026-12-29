@@ -8,19 +8,27 @@ use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect, Message};
 use crate::i18n::I18n;
 use crate::library::{self, YtmSnapshot};
+use crate::listen_log::ImportFrom;
 use crate::manage::{ManageMessage, Progress};
+use crate::past_listens::{Mostly, Past, library_of};
 use crate::prefs::FOR_YOU;
 use crate::song_mixes::SONG_MIX_MIN;
+use crate::ui::Modal;
 use crate::user_data::{SongMixes, Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
-use riff_core::services::takeout::Listened;
+use riff_core::services::takeout::{Listened, MAX_SONGS};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// A list this long may be cut short: never trimmed.
 const LARGE_LIST: usize = 4_900;
+/// Songs of a Takeout history named together after the first request.
+const BATCH_NAMES: usize = 500;
+pub(crate) const BATCH_PAUSE: std::time::Duration = std::time::Duration::from_secs(60);
 /// Longest id kept from an answer.
 const MAX_ID_BYTES: usize = 64;
 /// Page of the WebView2 Runtime download (not verified: opened in the browser, never fetched by Riff).
@@ -39,6 +47,11 @@ pub const TAKEOUT_HINT: &str =
   "Without an account: import the history or a playlist file of Google Takeout.";
 pub const SYNCING: &str = "Reading your liked songs...";
 pub const TAKEOUT_READING: &str = "Reading the file and looking up its songs...";
+pub const HISTORY_UNREAD: &str =
+  "Your listening history is still being read. Try again in a moment.";
+const IMPORTING: &str = "Importing...";
+pub const HISTORY_UNWRITTEN: &str =
+  "Riff could not write your listening history. It was left as it was.";
 const SIGNING_OUT: &str = "Deleting the session...";
 const NOT_DELETED: &str =
   "The YouTube session could not be deleted from this PC. Riff will try again at the next launch.";
@@ -109,6 +122,17 @@ pub struct TakeoutSongs {
   pub complete: bool,
 }
 
+/// Songs of a Takeout history still to name, after the first request.
+#[derive(Debug, Clone)]
+pub struct TakeoutRest {
+  /// Number of the import: the answers of an older one are ignored.
+  pub token: u64,
+  pub waiting: Vec<Listened>,
+  pub mostly: Mostly,
+  /// A request came back short: no other after it.
+  pub last: bool,
+}
+
 /// "N songs were unliked on YouTube." above the removal button.
 #[must_use]
 pub fn pending_line(i18n: &I18n, count: usize) -> String {
@@ -127,7 +151,7 @@ pub fn remove_label(i18n: &I18n, count: usize) -> String {
 }
 
 /// Like [`I18n::count`], with the thousands grouped: `1,234`.
-fn songs(i18n: &I18n, count: usize, one: &str, many: &str) -> String {
+pub(crate) fn songs(i18n: &I18n, count: usize, one: &str, many: &str) -> String {
   i18n
     .t(if count == 1 { one } else { many })
     .replace("{count}", &i18n.number(count as u64))
@@ -548,16 +572,28 @@ impl App {
       Some(Ok(songs)) => songs,
     };
     let count = songs.tracks.len();
+    let history = !songs.listened.is_empty();
+    let rest = songs.listened.len().saturating_sub(MAX_SONGS);
     let key = match (songs.listened.is_empty(), count == 1) {
       (true, true) => "Riff adds 1 song to your liked songs. Nothing is sent to YouTube.",
       (true, false) => "Riff adds {count} songs to your liked songs. Nothing is sent to YouTube.",
       (false, true) => "Riff adds 1 song to your history. Nothing is sent to YouTube.",
       (false, false) => "Riff adds {count} songs to your history. Nothing is sent to YouTube.",
     };
+    let key = match (rest > 0, count == 1) {
+      (false, _) => key,
+      (true, true) => {
+        "Riff adds 1 song to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time."
+      }
+      (true, false) => {
+        "Riff adds {count} songs to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time."
+      }
+    };
     let mut body = self
       .i18n
       .t(key)
-      .replace("{count}", &self.i18n.number(count as u64));
+      .replace("{count}", &self.i18n.number(count as u64))
+      .replace("{rest}", &self.i18n.number(rest as u64));
     if !songs.complete {
       body.push(' ');
       body.push_str(
@@ -566,7 +602,13 @@ impl App {
           .t("Some songs of the file could not be looked up."),
       );
     }
+    let youtube = &mut self.ui.manage.youtube;
     youtube.takeout = Some(Box::new(songs));
+    // A history does not tell where it was heard: the confirmation asks.
+    if history {
+      youtube.takeout_body = body;
+      return self.open_modal(Modal::ListenDevice);
+    }
     let dialog = Dialog {
       title: self.i18n.t("Import from Google Takeout?"),
       body,
@@ -577,14 +619,20 @@ impl App {
     self.update(Message::OpenDialog(dialog, Some(Box::new(accept))))
   }
 
-  pub(crate) fn takeout_apply(&mut self) -> Vec<Effect> {
+  pub(crate) fn takeout_apply(&mut self, mostly: Mostly) -> Vec<Effect> {
     let Some(songs) = self.ui.manage.youtube.takeout.take() else {
       return Vec::new();
     };
+    let dated = songs.listened.iter().any(|song| !song.times.is_empty());
+    if dated && self.journal.read_log().is_none() {
+      self.ui.manage.youtube.progress = Progress::Failed(HISTORY_UNREAD.to_string());
+      return Vec::new();
+    }
+    let songs = *songs;
     let before = self.backup_before_import();
     let count = if songs.listened.is_empty() {
       // Each one goes on top: the last first, to keep the order of the file. Never sent to YouTube.
-      let tracks: Vec<Track> = songs.tracks.into_iter().rev().collect();
+      let tracks: Vec<Track> = songs.tracks.iter().rev().cloned().collect();
       self.data.add_favorites(&tracks, self.clock.ms())
     } else {
       self.data.import_history(&songs.tracks, &songs.listened);
@@ -594,6 +642,11 @@ impl App {
         .import_listens(&songs.tracks, &songs.listened, &platform);
       songs.tracks.len()
     };
+    if dated {
+      let mut effects = vec![before, self.data_changed(), self.stats_write()];
+      effects.extend(self.takeout_log(songs, mostly));
+      return effects;
+    }
     let text = self::songs(
       &self.i18n,
       count,
@@ -607,6 +660,116 @@ impl App {
     ];
     effects.push(self.stats_write());
     effects
+  }
+
+  /// The dates of the history enter the listening log; the songs past the first request wait for their names.
+  fn takeout_log(&mut self, songs: TakeoutSongs, mostly: Mostly) -> Option<Effect> {
+    let youtube = &mut self.ui.manage.youtube;
+    youtube.takeout_token += 1;
+    youtube.takeout_rest = Some(Box::new(TakeoutRest {
+      token: youtube.takeout_token,
+      waiting: songs.listened.iter().skip(MAX_SONGS).cloned().collect(),
+      mostly,
+      last: false,
+    }));
+    let past = Past::Takeout {
+      tracks: songs.tracks,
+      listened: Arc::new(songs.listened),
+      mostly,
+      library: library_of(&self.data),
+    };
+    let effect = self.import_past(ImportFrom::Takeout, past)?;
+    let youtube = &mut self.ui.manage.youtube;
+    youtube.takeout_busy = true;
+    youtube.progress = Progress::Done(IMPORTING.to_string());
+    Some(effect)
+  }
+
+  fn takeout_rest(&mut self, token: u64) -> Option<&mut TakeoutRest> {
+    self
+      .ui
+      .manage
+      .youtube
+      .takeout_rest
+      .as_deref_mut()
+      .filter(|rest| rest.token == token)
+  }
+
+  /// The first import is in the log: what it could not name is asked next.
+  pub(crate) fn takeout_first_logged(&mut self, unnamed: &[String]) -> Vec<Effect> {
+    let Some(rest) = self.ui.manage.youtube.takeout_rest.as_mut() else {
+      return Vec::new();
+    };
+    let unnamed: HashSet<&str> = unnamed.iter().map(String::as_str).collect();
+    rest
+      .waiting
+      .retain(|song| unnamed.contains(song.id.as_str()));
+    let token = rest.token;
+    self.takeout_next(token)
+  }
+
+  /// Asks the next names. Never while listening is private or offline: importing the file again takes them up.
+  pub(crate) fn takeout_next(&mut self, token: u64) -> Vec<Effect> {
+    let quiet = self.private() || self.ui.home.offline;
+    let Some(rest) = self.takeout_rest(token) else {
+      return Vec::new();
+    };
+    if quiet || rest.waiting.is_empty() {
+      self.ui.manage.youtube.takeout_rest = None;
+      return Vec::new();
+    }
+    let ids = rest
+      .waiting
+      .iter()
+      .take(BATCH_NAMES)
+      .map(|song| song.id.clone());
+    vec![Effect::NameTakeout(token, ids.collect())]
+  }
+
+  /// Names of one request, and whether all of them could be looked up. `None`: refused or failed.
+  pub(crate) fn takeout_named(
+    &mut self,
+    token: u64,
+    named: Option<(Vec<Track>, bool)>,
+  ) -> Vec<Effect> {
+    let Some(rest) = self.takeout_rest(token) else {
+      return Vec::new();
+    };
+    let Some((tracks, complete)) = named else {
+      self.ui.manage.youtube.takeout_rest = None;
+      return Vec::new();
+    };
+    let asked = rest.waiting.len().min(BATCH_NAMES);
+    let listened: Vec<Listened> = rest.waiting.drain(..asked).collect();
+    rest.last |= !complete;
+    let mostly = rest.mostly;
+    if tracks.is_empty() {
+      return self.takeout_later(token);
+    }
+    self.data.import_history(&tracks, &listened);
+    let platform = self.data.platform.clone();
+    self.stats.import_listens(&tracks, &listened, &platform);
+    let mut effects = vec![self.data_changed(), self.stats_write()];
+    let past = Past::Takeout {
+      tracks,
+      listened: Arc::new(listened),
+      mostly,
+      library: library_of(&self.data),
+    };
+    effects.extend(self.import_past(ImportFrom::TakeoutRest(token), past));
+    effects
+  }
+
+  /// The next request in a minute, if any is left to make.
+  pub(crate) fn takeout_later(&mut self, token: u64) -> Vec<Effect> {
+    let Some(rest) = self.takeout_rest(token) else {
+      return Vec::new();
+    };
+    if rest.last || rest.waiting.is_empty() {
+      self.ui.manage.youtube.takeout_rest = None;
+      return Vec::new();
+    }
+    vec![Effect::TakeoutPause(token)]
   }
 }
 

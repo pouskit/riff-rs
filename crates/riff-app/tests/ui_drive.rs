@@ -5577,3 +5577,74 @@ fn private_listening() {
     }
   }
 }
+
+/// Spotify history files then a Takeout history: the summary and the device question, in both languages.
+#[test]
+#[ignore]
+fn past_listens() {
+  use riff_core::import_files::{ExportSource, read_files};
+  use riff_core::services::takeout::Listened;
+  let file = std::env::temp_dir().join(format!("riff-drive-past-{}.json", std::process::id()));
+  let row = |day: u32, title: &str| {
+    format!(
+      r#"{{"endTime":"2026-11-{day:02} 10:00","artistName":"Nova","trackName":"{title}","msPlayed":180000}}"#
+    )
+  };
+  let rows = [row(3, "Aube"), row(9, "Brume"), row(21, "Aube")].join(",");
+  std::fs::write(&file, format!("[{rows}]")).expect("the invented history");
+  let read = read_files(ExportSource::Spotify, std::slice::from_ref(&file));
+  std::fs::remove_file(&file).expect("removed");
+  assert_eq!(read.played.len(), 3);
+
+  let mut d = Driver::new("past_listens", drive_app());
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    let kind = ImportKind::Spotify;
+    d.send(Message::Manage(ManageMessage::OpenImport(kind)));
+    d.send(Message::Manage(ManageMessage::ImportMode(ImportMode::File)));
+    d.advance(SETTLE);
+    both_sizes(&mut d, &format!("{lang}-spotify-empty"));
+    d.send(Message::Manage(ManageMessage::ImportFilesRead(Some(
+      Box::new(read.clone()),
+    ))));
+    d.advance(SETTLE);
+    d.leave();
+    both_sizes(&mut d, &format!("{lang}-spotify-asked"));
+    d.click_id("listens-phone");
+    assert!(!d.app.ui.manage.import.unanswered(), "{lang}");
+    d.advance(SETTLE);
+    d.leave();
+    both_sizes(&mut d, &format!("{lang}-spotify-answered"));
+    d.send(Message::Ui(UiMessage::ModalClose));
+
+    let songs = riff_app::ytm_sync::TakeoutSongs {
+      tracks: vec![Track {
+        id: Some("aaaaaaaaaaa".to_string()),
+        title: Some("Aube".to_string()),
+        artist: Some("Nova".to_string()),
+        platform: Some("youtube".to_string()),
+        ..Track::default()
+      }],
+      listened: (0..2_600)
+        .map(|n| Listened {
+          id: format!("{n:011}"),
+          plays: 1,
+          first: 1_790_000_000_000,
+          last: 1_790_000_000_000,
+          times: vec![1_790_000_000_000],
+        })
+        .collect(),
+      complete: true,
+    };
+    d.send(Message::Manage(ManageMessage::TakeoutRead(Some(Ok(
+      Box::new(songs),
+    )))));
+    assert_eq!(d.app.ui.modal, Some(Modal::ListenDevice), "{lang}");
+    d.advance(SETTLE);
+    d.leave();
+    both_sizes(&mut d, &format!("{lang}-takeout"));
+    d.click_id("listens-computer");
+    assert_eq!(d.app.ui.modal, None, "{lang}");
+    d.take_effects();
+  }
+}

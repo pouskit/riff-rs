@@ -29,6 +29,7 @@
 //! - Notification that offers to undo a removal: `toast-undo`.
 //! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
 //! - "Your listening" page: `listening-back`.
+//! - "Where did you mostly listen?" of a history import: `listens-computer`, `listens-phone`, `listens-both`.
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "Available offline" of a playlist and of the liked tracks: `list-offline`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.

@@ -126,6 +126,11 @@ pub enum Message {
   ListenLogRead(Box<listen_log::Read>),
   /// Listens now in the archive of the log.
   ListenLogRolled(Vec<listen_log::Key>),
+  /// Past listens of a history file are in the archive, or nothing was written.
+  ListenLogImported(
+    listen_log::ImportFrom,
+    Result<Box<listen_log::Imported>, listen_log::ImportFailure>,
+  ),
   WindowOpened {
     position: Option<Point>,
     size: Size,
@@ -438,6 +443,8 @@ pub enum Effect {
   WriteListenLog(Box<listen_log::WriteJob>),
   /// Both files of the log, cleared or restored.
   ReplaceListenLog(Box<listen_log::ReplaceJob>),
+  /// The listens of a history file enter the log, off the UI thread.
+  ImportListens(listen_log::ImportFrom, Box<listen_log::ImportJob>),
   /// Closing write of the log.
   CloseListenLog(Box<listen_log::CloseJob>),
   /// Asks YouTube Music what it lists around this video, for the title of this id.
@@ -492,6 +499,10 @@ pub enum Effect {
   SaveLastfmSession(Option<String>),
   /// Google Takeout file, read and named.
   PickTakeout,
+  /// Names of one batch of Takeout songs, by their video ids.
+  NameTakeout(u64, Vec<String>),
+  /// A minute between two batches.
+  TakeoutPause(u64),
   /// Closes the account page and deletes its session.
   YtmForget,
   /// Rating of one video, from one click.
@@ -1072,6 +1083,7 @@ impl App {
         effects
       }
       Message::ListenLogRead(read) => self.listen_log_read(*read),
+      Message::ListenLogImported(from, done) => self.past_imported(from, done),
       Message::ListenLogRolled(moved) => {
         self.listen_log_rolled(&moved);
         Vec::new()
@@ -4237,19 +4249,35 @@ async fn read_takeout(
   let file = read.await.map_err(|err| err.to_string())??;
   let (ids, listened) = match file {
     Takeout::Playlist(ids) => (ids, Vec::new()),
-    Takeout::History(songs) => (songs.iter().map(|song| song.id.clone()).collect(), songs),
+    // The most heard first: the others are named after the confirmation.
+    Takeout::History(songs) => (
+      songs
+        .iter()
+        .take(takeout::MAX_SONGS)
+        .map(|song| song.id.clone())
+        .collect(),
+      songs,
+    ),
   };
+  match name_takeout(ids, backend).await {
+    Some((tracks, complete)) => Ok(TakeoutSongs {
+      tracks,
+      listened,
+      complete,
+    }),
+    None => Err("YouTube Music did not answer. Try again later.".to_string()),
+  }
+}
+
+/// Asks YouTube Music the songs of these ids, and whether all could be looked up.
+async fn name_takeout(ids: Vec<String>, backend: Arc<Backend>) -> Option<(Vec<Track>, bool)> {
   let body = serde_json::json!({ "ids": ids }).to_string();
   match backend
     .call("/api/ytm-songs", HashMap::new(), Some(body.into()))
     .await
   {
-    Ok(Reply::Json { body, .. }) => Ok(TakeoutSongs {
-      tracks: tracks_from(&body["tracks"]),
-      listened,
-      complete: body["complete"] == true,
-    }),
-    _ => Err("YouTube Music did not answer. Try again later.".to_string()),
+    Ok(Reply::Json { body, .. }) => Some((tracks_from(&body["tracks"]), body["complete"] == true)),
+    _ => None,
   }
 }
 
@@ -4813,6 +4841,17 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       }
       Task::none()
     }
+    Effect::NameTakeout(token, ids) => {
+      let backend = Arc::clone(backend);
+      Task::future(async move {
+        let named = name_takeout(ids, backend).await;
+        Message::Manage(ManageMessage::TakeoutNamed(token, named))
+      })
+    }
+    Effect::TakeoutPause(token) => Task::future(async move {
+      tokio::time::sleep(crate::ytm_sync::BATCH_PAUSE).await;
+      Message::Manage(ManageMessage::TakeoutNext(token))
+    }),
     Effect::PickTakeout => {
       let backend = Arc::clone(backend);
       pick_dialog().then(move |dialog| {
@@ -5264,6 +5303,12 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       .map(|moved| Message::ListenLogRolled(moved.unwrap_or_default())),
     Effect::ReplaceListenLog(job) => {
       Task::future(tokio::task::spawn_blocking(move || job.run())).discard()
+    }
+    Effect::ImportListens(from, job) => {
+      Task::future(tokio::task::spawn_blocking(move || job.run())).map(move |done| {
+        let done = done.unwrap_or(Err(listen_log::ImportFailure::Unwritable));
+        Message::ListenLogImported(from, done.map(Box::new))
+      })
     }
     Effect::CloseListenLog(job) => {
       job.run();

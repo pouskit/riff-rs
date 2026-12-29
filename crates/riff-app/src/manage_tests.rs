@@ -1375,6 +1375,7 @@ fn file_import(app: &mut App, kind: ImportKind, library: Library) {
     names: vec!["export.json".to_string()],
     library,
     errors: Vec::new(),
+    played: Vec::new(),
   };
   send(app, ManageMessage::ImportFilesRead(Some(Box::new(read))));
 }
@@ -1430,6 +1431,7 @@ fn the_picked_files_replace_the_previous_ones_and_a_cancel_keeps_them() {
     names: vec!["a.json".to_string(), "b.json".to_string()],
     library: Library::default(),
     errors: Vec::new(),
+    played: Vec::new(),
   };
   send(
     &mut app,
@@ -1605,6 +1607,7 @@ fn a_new_selection_checks_the_apple_boxes_again() {
     names: vec!["b.csv".to_string()],
     library: sample_library(),
     errors: Vec::new(),
+    played: Vec::new(),
   };
   send(
     &mut app,
@@ -1632,6 +1635,7 @@ fn a_refused_file_is_reported() {
     names: vec!["enorme.json".to_string()],
     library: Library::default(),
     errors: vec![("enorme.json".to_string(), ImportError::TooLarge)],
+    played: Vec::new(),
   };
   send(
     &mut app,

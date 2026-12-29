@@ -643,6 +643,7 @@ fn the_next_extract_is_prepared_and_served_without_naming_it() {
   told.extend(resolved(&mut app, Ok(())));
   assert_eq!(prepared(&told), None);
   assert_eq!(prepared(&loaded(&mut app)), None);
+  let images = app.wanted_images();
   let effects = heard(&mut app, 0.0);
   let (id, video) = prepared(&effects).expect("preparation");
   let next = game(&app).plan[game(&app).round + 1];
@@ -671,10 +672,8 @@ fn the_next_extract_is_prepared_and_served_without_naming_it() {
   let told = format!("{told:?} {} {:?}", outside(&mut app), app.ready);
   assert!(!told.contains(&video), "{told}");
   silent_outside(&mut app);
-  assert!(app.wanted_images().iter().all(|image| {
-    let image = format!("{image:?}");
-    !image.contains(&video)
-  }));
+  // The list itself may show the cover of any of its tracks: what counts is that nothing is asked for more.
+  assert_eq!(app.wanted_images(), images);
   heard(&mut app, 16.0);
   let effects = heard(&mut app, 30.0);
   assert!(

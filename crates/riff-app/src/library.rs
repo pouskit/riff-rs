@@ -702,15 +702,25 @@ impl UserData {
   /// Adds the songs of a Takeout history, at the date they were last heard. A song already there keeps its place.
   pub fn import_history(&mut self, tracks: &[Track], listened: &[Listened]) {
     let platform = self.platform.clone();
+    let by_id: HashMap<&str, &Listened> = listened
+      .iter()
+      .map(|song| (song.id.as_str(), song))
+      .collect();
+    let mut there: HashSet<String> = self
+      .history
+      .iter()
+      .map(|entry| entry.canonical_id(&platform))
+      .collect();
     for track in tracks {
-      let heard = listened
-        .iter()
-        .find(|song| track.id.as_deref() == Some(song.id.as_str()));
+      // A Spotify title goes by its canonical id.
+      let id = track.canonical_id(&platform);
+      let heard = track
+        .id
+        .as_deref()
+        .and_then(|video| by_id.get(video))
+        .or_else(|| by_id.get(id.as_str()));
       if let Some(heard) = heard
-        && !self
-          .history
-          .iter()
-          .any(|entry| entry.is_same(track, &platform))
+        && there.insert(id)
       {
         self.history.push(Track {
           played_at: Some(heard.last),

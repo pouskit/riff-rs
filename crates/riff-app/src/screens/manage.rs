@@ -2,7 +2,9 @@
 
 use crate::app::{App, Message};
 use crate::manage::{BREW_FFMPEG, ImportKind, ImportMode, ManageMessage, Progress, ToolsWhy};
+use crate::past_listens::Mostly;
 use crate::ui::UiMessage;
+use crate::ui_ids::named;
 use crate::user_data::YtmSyncState;
 use crate::widgets::button::{filled, text_button, tonal};
 use crate::widgets::focus::focusable;
@@ -282,7 +284,8 @@ pub fn import_window(app: &App, kind: ImportKind) -> Element<'_, Message> {
     ),
     filled(
       app.i18n.t(if running { "Importing..." } else { "Import" }),
-      (!running).then_some(send(ManageMessage::ImportStart(kind)))
+      (!running && !(import.mode == ImportMode::File && import.unanswered()))
+        .then_some(send(ManageMessage::ImportStart(kind)))
     ),
   ]
   .spacing(8);
@@ -292,6 +295,9 @@ pub fn import_window(app: &App, kind: ImportKind) -> Element<'_, Message> {
   };
   body.push(actions).into()
 }
+
+const HISTORY_HINT: &str = "For your listening history, ask on the same Privacy page for “Account data” (the last year) or “Extended streaming history” (every listen), then pick those .json files too. Nothing is sent.";
+const MOSTLY: &str = "Where did you mostly listen?";
 
 /// "Export files" tab: file choice, checkboxes and summary.
 fn export_pane(app: &App, kind: ImportKind) -> Column<'_, Message> {
@@ -332,7 +338,81 @@ fn export_pane(app: &App, kind: ImportKind) -> Column<'_, Message> {
   {
     pane = pane.push(text(summary).size(13));
   }
+  if kind == ImportKind::Spotify {
+    pane = spotify_history(app, pane);
+  }
   pane
+}
+
+/// The listens of the Spotify history files, or where to ask for them.
+fn spotify_history<'a>(app: &'a App, pane: Column<'a, Message>) -> Column<'a, Message> {
+  let import = &app.ui.manage.import;
+  if import.played.is_empty() {
+    return pane.push(text(app.i18n.t(HISTORY_HINT)).size(12));
+  }
+  let (first, last) = &import.days;
+  let summary = crate::ytm_sync::songs(
+    &app.i18n,
+    import.played.len(),
+    "1 listen from {first} to {last}",
+    "{count} listens from {first} to {last}",
+  )
+  .replace("{first}", first)
+  .replace("{last}", last);
+  let pane = pane.push(text(summary).size(13)).push(switch(
+    app.i18n.t("Listening history"),
+    import.history,
+    |checked| send(ManageMessage::ImportHistory(checked)),
+  ));
+  if !import.history || !import.asks_device {
+    return pane;
+  }
+  pane
+    .push(text(app.i18n.t(MOSTLY)).size(13))
+    .push(mostly_row(app, import.mostly, ManageMessage::ImportMostly))
+}
+
+/// "This computer", "My phone", "Both": none filled until one is chosen.
+fn mostly_row<'a>(
+  app: &App,
+  chosen: Option<Mostly>,
+  choose: fn(Mostly) -> ManageMessage,
+) -> Element<'a, Message> {
+  let choice = |id: &'static str, label: &str, mostly: Mostly| {
+    let message = Some(send(choose(mostly)));
+    let label = app.i18n.t(label);
+    named(
+      id,
+      if chosen == Some(mostly) {
+        filled(label, message)
+      } else {
+        tonal(label, message)
+      },
+    )
+  };
+  row![
+    choice("listens-computer", "This computer", Mostly::Computer),
+    choice("listens-phone", "My phone", Mostly::Phone),
+    choice("listens-both", "Both", Mostly::Both),
+  ]
+  .spacing(6)
+  .wrap()
+  .into()
+}
+
+/// The question a Takeout history is confirmed by.
+pub(super) fn listen_device_window(app: &App) -> Element<'_, Message> {
+  column![
+    text(&app.ui.manage.youtube.takeout_body).size(13),
+    text(app.i18n.t(MOSTLY)).size(13),
+    mostly_row(app, None, ManageMessage::TakeoutListens),
+    text_button(
+      app.i18n.t("Cancel"),
+      Some(Message::Ui(UiMessage::ModalClose))
+    ),
+  ]
+  .spacing(10)
+  .into()
 }
 
 /// Compte Spotify.
