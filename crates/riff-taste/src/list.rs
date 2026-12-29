@@ -129,15 +129,18 @@ impl Rng {
 }
 
 /// The best of `list`, moved around by a Gumbel noise: among three times the places of a row, or the sixty best
-/// after a song.
+/// after a song. Known songs move less until a refresh asks for others: on real listeners, 0.35 costs 1.3 points
+/// on the first song played, 0.2 half of it.
 pub(crate) fn draw(
   table: &Table,
   mut list: Vec<Ranked>,
   places: usize,
-  usage: Usage,
+  now: &Now,
+  known: bool,
   rng: &mut Rng,
 ) -> Vec<Ranked> {
-  let (size, heat) = match usage {
+  let (size, heat) = match now.usage {
+    Usage::Home if known && now.refreshes == 0 => (places.saturating_mul(3), 0.2),
     Usage::Home => (places.saturating_mul(3), 0.35),
     Usage::Next => (places.max(60), 0.7),
   };

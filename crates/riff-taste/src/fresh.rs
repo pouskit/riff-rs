@@ -144,8 +144,8 @@ pub(crate) fn picks(table: &Table, caps: &Caps, at: &At, now: &Now) -> Vec<Pick>
       old.push(one.ranked);
     }
   }
-  let mut new = list::draw(table, new, places, now.usage, &mut rng);
-  let mut old = list::draw(table, old, places, now.usage, &mut rng);
+  let mut new = list::draw(table, new, places, now, false, &mut rng);
+  let mut old = list::draw(table, old, places, now, false, &mut rng);
 
   let mut out: Vec<Ranked> = Vec::new();
   let mut taken = Taken::default();

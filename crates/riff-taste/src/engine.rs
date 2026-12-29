@@ -355,7 +355,7 @@ impl Engine {
     let count = candidates.len().max(1) as f64;
     let means = sums.map(|s| s / count);
     let mut rng = Rng::new(now);
-    let pool = list::draw(&self.table, candidates, places, now.usage, &mut rng);
+    let pool = list::draw(&self.table, candidates, places, now, true, &mut rng);
     // After a song, an artist comes twice in a row as often as in the listener's own lists.
     let twice = (now.usage == Usage::Next && asked.current.is_some()).then(|| {
       let common = &view.common;
