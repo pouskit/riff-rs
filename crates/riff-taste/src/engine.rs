@@ -1,7 +1,7 @@
 //! The engine: built from the facts, told each new listen, asked for lists.
 
 use crate::card::NONE;
-use crate::facts::{Facts, Now, Pick, Usage, Why};
+use crate::facts::{Facts, Now, Pick, Usage, Why, WorldId};
 use crate::fresh;
 use crate::learn::{Sessions, teaches};
 use crate::list::{self, Gate, Ranked, Rng};
@@ -10,7 +10,7 @@ use crate::same::Table;
 use crate::score::{At, Links, Session, Signal, Subject, Weights, signals};
 use crate::song::{Page, Song, SongId};
 use crate::state::{Config, State, shares};
-use crate::worlds::Worlds;
+use crate::worlds::{SUNDRY, Worlds};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -416,6 +416,13 @@ impl Engine {
       .into_iter()
       .filter_map(|r| Some((self.table.songs.get(r.song as usize)?.id.clone(), r.score)))
       .collect()
+  }
+
+  /// The world of a song, the sundry one for a song never met. Its number is that of [`Pick::world`].
+  #[must_use]
+  pub fn world_of(&self, id: &SongId) -> WorldId {
+    let group = self.table.group_of(id);
+    group.map_or(SUNDRY, |group| self.worlds.of(group))
   }
 
   /// Share of new songs in what follows a list.

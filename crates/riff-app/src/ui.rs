@@ -1214,6 +1214,7 @@ pub struct Ui {
   pub autoplay_loading: bool,
   pub radio_loading: bool,
   pub radio_waiting: bool,
+  pub next: crate::what_follows::Next,
   /// Fade to apply when autoplay or radio has found the next track.
   pub waiting_crossfade: Option<u32>,
   pub local_rescanned: bool,

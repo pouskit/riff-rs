@@ -10,6 +10,7 @@ use crate::listen_stats::ListenStats;
 use crate::neighbours::Reserve;
 use crate::song_mixes::Rules;
 use crate::user_data::{Track, UserData};
+use crate::what_follows;
 use riff_core::backup;
 use riff_core::persist::{self, Loaded, Store};
 use riff_taste::{
@@ -56,11 +57,15 @@ pub const FOR_YOU: Row = "for_you";
 pub const NEXT: Row = "next";
 
 /// Which songs a row holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Songs {
   Known,
   /// Never heard.
   New,
+  /// What follows a list: known songs and new ones, out of the worlds of the songs of `leave`.
+  Both {
+    leave: Vec<SongId>,
+  },
 }
 
 /// What a row asks for.
@@ -538,9 +543,10 @@ impl Question {
       refreshes: self.wanted.draw,
       discover: self.wanted.discover,
     };
-    match self.wanted.songs {
+    match &self.wanted.songs {
       Songs::Known => engine.known(&now, self.wanted.places),
       Songs::New => engine.fresh(&now, self.wanted.places),
+      Songs::Both { leave } => what_follows::both(engine, &now, self.wanted.places, leave),
     }
   }
 }
@@ -850,7 +856,8 @@ impl App {
   pub(crate) fn taste_clear(&mut self) -> Effect {
     let taste = &mut self.taste;
     taste.drop_engine();
-    taste.rows.clear();
+    // A question that waits is kept: the engine built from nothing answers it.
+    taste.rows.values_mut().for_each(|row| row.list.clear());
     taste.row.clear();
     taste.weights = Some(Weights::default());
     taste.anew = false;
