@@ -33,24 +33,30 @@ use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
 use riff_app::jam::{JamEvent, JamMessage, JamOut, Role};
+use riff_app::listen_log::{ListenLog, Read};
 use riff_app::listen_months::{MonthKey, Period};
 use riff_app::listen_stats::Stat;
 use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage, ManageReply};
+use riff_app::neighbours::{Reply, Reserve};
 use riff_app::offline::{Done, Missed, OfflineMessage, Reason, SaveError, SaveJob, Saved};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::rule_lists::RulesMessage;
 use riff_app::rules::{Condition, Kind, RuleSort, Rules};
 use riff_app::screens::Screen;
 use riff_app::settings::{DiscordStatus, ThemeMode};
+use riff_app::song_mixes::FROM_LIBRARY;
+use riff_app::taste::Order;
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
 use riff_app::theme::tokens::playbar;
 use riff_app::ui::{
   HomeRow, ListId, Modal, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
 };
-use riff_app::user_data::{DailyMix, DailyMixes, Playlist, SavedAlbum, SongMixes, Track, UserData};
+use riff_app::user_data::{
+  DailyMix, DailyMixes, Playlist, SOURCE_TASTE, SavedAlbum, SongMixes, Track, UserData,
+};
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
 use riff_audio::Event as AudioEvent;
@@ -643,6 +649,23 @@ fn six_seeds() -> SongMixes {
   row_of(&["Justice", LONG_ARTIST, "Air", "Daft Punk", "Phoenix", "M83"])
 }
 
+/// A row of the engine: four artists, the files of the library, then the others.
+fn engine_row() -> SongMixes {
+  let mut row = row_of(&[
+    "Justice",
+    LONG_ARTIST,
+    "Air",
+    "Daft Punk",
+    FROM_LIBRARY,
+    "M83",
+  ]);
+  for track in &row.tracks[20..] {
+    row.because.remove(track.id.as_deref().expect("id"));
+  }
+  row.source = Some(SOURCE_TASTE.to_string());
+  row
+}
+
 /// 24 songs for the "For you" row, one cover each out of eight.
 fn song_row() -> SongMixes {
   let names = [
@@ -692,6 +715,53 @@ fn both_sizes(d: &mut Driver, name: &str) {
   d.resize(SIZE);
 }
 
+/// The listening log and the reserve are read, empty: the engine can start.
+fn engine_reads(d: &mut Driver) {
+  d.send(Message::ListenLogRead(Box::new(Read {
+    log: ListenLog::new(7),
+    dirty: false,
+  })));
+  let reserve = Reserve::load(&nowhere().join("neighbours.json"), 0);
+  d.send(Message::Neighbours(Reply::Loaded(Box::new(reserve))));
+}
+
+fn nowhere() -> std::path::PathBuf {
+  std::env::temp_dir().join(format!("riff-drive-none-{}", std::process::id()))
+}
+
+/// Runs the task the engine was given and hands its answer back.
+fn engine_answers(d: &mut Driver) {
+  let effects = d.take_effects().into_iter();
+  let mut job = effects
+    .filter_map(|effect| match effect {
+      Effect::Taste(job) => Some(*job),
+      _ => None,
+    })
+    .last()
+    .expect("the engine is asked");
+  for order in &mut job.orders {
+    if let Order::Rebuild(input) = order {
+      input.dir = nowhere();
+    }
+  }
+  d.send(Message::Taste(Box::new(job.run())));
+}
+
+/// Answers the question of "For you" under way with `mixes`.
+fn row_arrives(d: &mut Driver, mixes: SongMixes) {
+  let day = d
+    .app
+    .ui
+    .home
+    .songs_asked
+    .as_ref()
+    .map(|asked| asked.day.clone());
+  d.send(Message::Ui(UiMessage::SongMixesReady {
+    token: d.app.ui.home.songs_token,
+    mixes: Box::new(SongMixes { day, ..mixes }),
+  }));
+}
+
 fn song_jobs(d: &mut Driver) -> Vec<riff_app::song_mixes::Job> {
   d.take_effects()
     .into_iter()
@@ -706,7 +776,7 @@ fn song_jobs(d: &mut Driver) -> Vec<riff_app::song_mixes::Job> {
 #[ignore]
 fn for_you() {
   let mut app = drive_app();
-  app.data.song_mixes = Some(six_seeds());
+  app.data.song_mixes = Some(engine_row());
   app.data.daily_mixes = Some(DailyMixes {
     day: Some("2026-12-22".to_string()),
     mixes: (1..=3)
@@ -719,12 +789,10 @@ fn for_you() {
       })
       .collect(),
   });
-  // A liked song with a video id: a seed for the refresh.
-  app.data.favorites[0].id = Some("aaaaaaaaaaa".to_string());
   let mut d = Driver::new("for_you", app);
-  both_sizes(&mut d, "six-seeds");
+  both_sizes(&mut d, "reasons");
 
-  // Four songs per column, under the artist of their seed.
+  // Four songs per column, under their reason.
   let reason = place(&mut d, "Because you listened to Justice");
   let (first, fourth) = (
     place(&mut d, "Night Drive 1"),
@@ -760,7 +828,8 @@ fn for_you() {
   d.scroll_row(HomeRow::Songs, 10_000.0);
   d.snap("scrolled-to-the-end");
   assert!(shows(&mut d, "Afterglow 24"));
-  assert!(shows(&mut d, "Because you listened to M83"));
+  assert!(shows(&mut d, "Never played from your library"));
+  assert!(shows(&mut d, "More to discover"));
   d.scroll_row(HomeRow::Songs, 0.0);
 
   // A blocked song leaves and its column closes up.
@@ -797,41 +866,35 @@ fn for_you() {
   assert_eq!(d.app.player.queue.len(), 1);
   d.leave();
 
+  // "Refresh" asks the engine, which knows too little here: nothing is sent and the row stays.
   d.take_effects();
   d.send(Message::Ui(UiMessage::HomeRefresh));
-  let job = song_jobs(&mut d).pop().expect("refresh asks a new row");
+  assert!(d.app.ui.home.songs_busy);
   assert_eq!(d.app.song_tracks().len(), 24, "the old row stays");
-  d.send(Message::Ui(UiMessage::SongMixesReady {
-    token: job.token,
-    mixes: Box::new(SongMixes {
-      day: Some(job.day.clone()),
-      ..SongMixes::default()
-    }),
-  }));
-  assert_eq!(d.app.song_tracks().len(), 24, "a failed refresh keeps it");
+  engine_reads(&mut d);
+  engine_answers(&mut d);
+  assert!(!d.app.ui.home.songs_busy);
+  assert!(song_jobs(&mut d).is_empty(), "no request");
+  assert_eq!(d.app.song_tracks().len(), 24, "too few keeps the row");
 
   // An empty row: the header and "Radio" stay, a spinner while it is asked for.
   d.app.data.song_mixes = None;
   d.leave();
   both_sizes(&mut d, "empty");
   assert!(shows(&mut d, "For you") && !shows(&mut d, "Golden Hour 4"));
-  d.take_effects();
   d.click_id("home-radio");
-  let job = song_jobs(&mut d).pop().expect("radio asks the row");
+  assert!(d.app.ui.home.songs_busy && d.app.ui.home.radio_wanted);
   d.leave();
   both_sizes(&mut d, "waiting");
-  d.send(Message::Ui(UiMessage::SongMixesReady {
-    token: job.token,
-    mixes: Box::new(SongMixes {
-      day: Some(job.day.clone()),
-      ..six_seeds()
-    }),
-  }));
+  row_arrives(&mut d, engine_row());
   assert!(d.app.player.my_wave);
   assert_eq!(d.app.player.queue.len(), 24, "played as it arrives");
 
   // The row of the account: no reason.
-  d.app.data.song_mixes = Some(song_row());
+  d.app.data.song_mixes = Some(SongMixes {
+    source: Some("account".to_string()),
+    ..song_row()
+  });
   d.leave();
   d.snap("account-row");
   assert!(!shows(&mut d, "Because you listened to Justice"));
@@ -842,15 +905,30 @@ fn for_you() {
   for hidden in ["For you", "Daily Mixes", "Trending now"] {
     assert!(!shows(&mut d, hidden), "{hidden}");
   }
+  // A row of files of this computer plays without network: it stays.
+  let mut files = engine_row();
+  files.because.values_mut().for_each(String::clear);
+  for track in &mut files.tracks {
+    track.platform = Some("local".to_string());
+    track.thumbnail = None;
+  }
+  d.app.data.song_mixes = Some(files);
+  d.leave();
+  both_sizes(&mut d, "files-without-network");
+  assert!(shows(&mut d, "For you") && shows(&mut d, "Never played from your library"));
+
   d.send(Message::Ui(UiMessage::NetworkStatus(true)));
   assert!(shows(&mut d, "For you"));
 
-  d.app.data.song_mixes = Some(six_seeds());
+  d.app.data.song_mixes = Some(engine_row());
   d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
   d.leave();
   both_sizes(&mut d, "french");
   assert!(shows(&mut d, "Parce que vous avez écouté Justice"));
   assert!(shows(&mut d, "Pour vous"));
+  d.scroll_row(HomeRow::Songs, 10_000.0);
+  both_sizes(&mut d, "french-end");
+  assert!(shows(&mut d, "À découvrir aussi"));
 }
 
 /// Artists a search of the card answers, injected.
@@ -955,7 +1033,10 @@ fn newcomer() {
 
   d.take_effects();
   d.click_text("Create my mixes");
-  let job = song_jobs(&mut d).pop().expect("the row is asked");
+  // The engine knows nothing yet: the radios of the three artists are asked.
+  engine_reads(&mut d);
+  engine_answers(&mut d);
+  let job = song_jobs(&mut d).pop().expect("the radios are asked");
   assert_eq!(job.seeds.len(), 3);
   d.leave();
   d.snap("waiting");
@@ -970,7 +1051,9 @@ fn newcomer() {
   d.leave();
   d.snap("failed");
   assert!(shows(&mut d, "Pick 3 artists you like") && shows(&mut d, "Simon & Garfunkel"));
+  d.take_effects();
   d.click_text("Create my mixes");
+  engine_answers(&mut d);
   let job = song_jobs(&mut d).pop().expect("asked again");
   d.send(Message::Ui(UiMessage::SongMixesReady {
     token: job.token,
