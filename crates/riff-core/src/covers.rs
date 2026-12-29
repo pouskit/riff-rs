@@ -218,6 +218,17 @@ pub async fn lookup_cover_art(core: &Core, artist: &str, title: &str) -> Option<
 /// Time a host that cannot be reached is left alone.
 const HOST_REST_MS: u64 = 30_000;
 
+/// The covers of `urls` that [`image_proxy`] would have to ask for.
+#[must_use]
+pub fn missing(mut urls: Vec<String>) -> Vec<String> {
+  urls.retain(|url| !proxy_path(url).is_file());
+  urls
+}
+
+fn proxy_path(url: &str) -> PathBuf {
+  paths::thumbnails_dir().join(format!("proxy-{}.img", sha1_hex(url)))
+}
+
 pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
   let query = &params.query;
   let target = query.get("url").map(String::as_str).unwrap_or("");
@@ -232,9 +243,12 @@ pub async fn image_proxy(core: &Core, params: Params) -> CoreResult {
     return text_response(403, "Blocked target");
   }
 
-  let key = sha1_hex(target);
-  let cache_path = paths::thumbnails_dir().join(format!("proxy-{key}.img"));
+  let cache_path = proxy_path(target);
   let mut buffer: Option<Vec<u8>> = fs::read(&cache_path).ok();
+  // Asked from the disk only: nothing goes out.
+  if buffer.is_none() && query.get("disk").is_some_and(|disk| disk == "1") {
+    return text_response(404, "Cover not cached");
+  }
 
   let host = parsed.host_str().unwrap_or("").to_string();
   let now = now_millis();

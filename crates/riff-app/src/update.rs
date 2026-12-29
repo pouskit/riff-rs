@@ -794,6 +794,9 @@ impl App {
       })
       .replace("{title}", self.i18n.name(track.title_text()));
     let toast = toast_effect_kind(&message, ToastKind::Error);
+    if matches!(reason, ResolveError::Gone) {
+      self.neighbours_lost(&track);
+    }
     let mut left = self.close_listen(End::Error);
     left.extend(self.forget_unplayed(&track));
     if self.jam_is_guest() {
@@ -831,6 +834,7 @@ impl App {
 
   /// The connection is refused, not the track: queue and place stay, nothing is retried, play asks again.
   fn connection_refused(&mut self, crossfade: Option<u32>) -> Vec<Effect> {
+    self.reserve.refused(self.clock.ms());
     self.resume_cancel();
     self.offline_playback_refused();
     self.player.resolve_failures = 0;
@@ -971,7 +975,9 @@ impl App {
     if self.screen == Screen::Listening {
       self.refresh_listening();
     }
-    vec![self.stats_write(), self.months_write()]
+    let mut effects = vec![self.stats_write(), self.months_write()];
+    effects.extend(self.neighbours_clear());
+    effects
   }
 
   /// Figures of the "Your listening" page. Each row takes the saved copy of its track when there is one, for its
@@ -1092,13 +1098,13 @@ impl App {
     effects
   }
 
-  /// Hook: the listen of `_track`, playing now, has just counted.
-  fn listen_counted(&mut self, _track: &Track) -> Vec<Effect> {
+  /// Hook: the listen of `track`, playing now, has just counted.
+  fn listen_counted(&mut self, track: &Track) -> Vec<Effect> {
     #[cfg(test)]
     self
       .told
-      .push(Told::Counted(_track.id.clone().unwrap_or_default()));
-    Vec::new()
+      .push(Told::Counted(track.id.clone().unwrap_or_default()));
+    self.neighbours_counted(track)
   }
 
   /// Hook: a playback that sounded is over, counted or not. Never the masked track of a blind test.
@@ -1988,6 +1994,7 @@ impl App {
         match result {
           Ok(Playable { source, loudness }) => {
             self.player.resolve_failures = 0;
+            self.reserve.sounded();
             let (level, write) = self.track_level(loudness);
             let source = SourceEffect(source);
             let mut effects: Vec<Effect> = write.into_iter().collect();
@@ -3660,7 +3667,9 @@ impl App {
     match message {
       UiMessage::Reply(tag, result) => {
         let home = matches!(tag, ReplyTag::Charts { .. });
+        let described = self.neighbours_describe(&tag, &result);
         let mut effects = self.reply(tag, result);
+        effects.extend(described);
         if home {
           effects.extend(self.home_settled());
         }

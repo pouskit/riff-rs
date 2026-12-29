@@ -12,6 +12,7 @@ mod discovery;
 mod family;
 mod lastfm;
 mod lyrics;
+mod neighbours;
 mod others;
 mod playback;
 mod playlist;
