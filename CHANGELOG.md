@@ -5,7 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
-- **Right now:** the first row of the home shows 24 songs you know, in columns of four with the reason of each, chosen on your computer for the time of day. It changes at your next visit after an hour, or at once with "Refresh"; it can be moved or hidden like the other home sections.
+- **Right now:** the first row of the home shows 24 songs you know, in columns of four with the reason of each, chosen on your computer for the time of day. It changes when you come back to it after an hour, or at once with "Refresh"; it can be moved or hidden like the other home sections.
 - **Private listening:** in the "…" menu of the playing track or in Settings, Integrations: what you play stays out of your history, statistics, month figures and recent searches, and is not sent to Last.fm or Discord. It stays on until you switch it off, with an icon in the playback bar.
 - **Listening log:** Riff now notes each listen with its time on your computer (`listen-log.json`, 36 months kept), for the recommendations to come. Never sent; "Clear history" empties it. See `docs/PRIVACY.md`.
 - **Past listens:** the history of a Google Takeout file, and now the listening history of Spotify ("Import from Spotify", "Export files"), enter your listening log with the date and hour of each listen, once even if you import the file twice. Riff asks where you mostly listened when the file does not say. These files are read on your computer and nothing of them is sent, whatever the number of titles (a Takeout file of fewer than 20 titles still asks YouTube Music for their names); their IP address and user name are never copied.

@@ -163,6 +163,7 @@ fn each_signal_is_said_in_words() {
   ] {
     assert_eq!(Reason::of(&signal(Signal::Hour), hour, false), reason);
   }
+  assert_eq!(of(signal(Signal::WorldHour)), Reason::MorningKind);
   assert_eq!(of(signal(Signal::Week)), Reason::Weekdays);
   assert_eq!(Reason::of(&signal(Signal::Week), 8, true), Reason::Weekend);
   assert_eq!(of(signal(Signal::ArtistBurst)), Reason::Repeat);
@@ -199,6 +200,22 @@ fn an_answer_never_reorders_the_row_under_the_eyes() {
   app.screen = Screen::Settings;
   app.now_take(&answer(40, 8));
   assert_eq!(shown(&app), titles(40..48));
+}
+
+#[test]
+fn an_old_row_gives_way_as_the_home_opens_but_not_later() {
+  let mut app = app();
+  let open = |app: &mut App, ms: i64, answered: i64, first: usize| {
+    app.clock = Clock::fixed(ms, 60);
+    let _ = app.on_show(Screen::Home);
+    app.clock = Clock::fixed(ms + answered, 60);
+    app.now_take(&answer(first, 8));
+  };
+  open(&mut app, NOW_MS, 0, 0);
+  open(&mut app, NOW_MS + HOUR, SOON_MS - 1, 20);
+  assert_eq!(shown(&app), titles(20..28));
+  open(&mut app, NOW_MS + 2 * HOUR, SOON_MS, 40);
+  assert_eq!(shown(&app), titles(20..28), "read already");
 }
 
 #[test]

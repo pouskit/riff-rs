@@ -15,6 +15,8 @@ const PLACES: usize = 24;
 pub(crate) const MIN_SONGS: usize = 8;
 const COLUMN: usize = 4;
 const STALE_MS: i64 = 60 * 60 * 1000;
+/// An answer this quick comes with the page: nobody has read the old row yet.
+const SOON_MS: i64 = 700;
 /// The hour the day of the listener turns, as for what was shown.
 const TURNS_AT: u8 = 4;
 
@@ -24,6 +26,11 @@ pub enum Reason {
   Afternoon,
   Evening,
   Night,
+  /// The same of the world of the song: this very song may have been heard at any time.
+  MorningKind,
+  AfternoonKind,
+  EveningKind,
+  NightKind,
   Weekend,
   Weekdays,
   Repeat,
@@ -47,6 +54,12 @@ impl Reason {
         18..=22 => Self::Evening,
         _ => Self::Night,
       },
+      Signal::WorldHour => match hour {
+        5..=11 => Self::MorningKind,
+        12..=17 => Self::AfternoonKind,
+        18..=22 => Self::EveningKind,
+        _ => Self::NightKind,
+      },
       Signal::Week if day_off => Self::Weekend,
       Signal::Week => Self::Weekdays,
       Signal::Burst3 | Signal::ArtistBurst => Self::Repeat,
@@ -66,6 +79,10 @@ impl Reason {
       Self::Afternoon => "Often in the afternoon",
       Self::Evening => "Often in the evening",
       Self::Night => "Often at night",
+      Self::MorningKind => "What you play in the morning",
+      Self::AfternoonKind => "What you play in the afternoon",
+      Self::EveningKind => "What you play in the evening",
+      Self::NightKind => "What you play at night",
       Self::Weekend => "Your weekend songs",
       Self::Weekdays => "Your weekday songs",
       Self::Repeat => "On repeat these days",
@@ -206,6 +223,8 @@ pub struct NowRow {
   pub draw: u32,
   /// The next answer is shown at once.
   forced: bool,
+  /// When the home was opened on a row too old, in ms.
+  opened: Option<i64>,
   /// An answer came, or never will.
   answered: bool,
   /// Changes with what is shown and with each visit: what was seen is counted anew.
@@ -291,6 +310,7 @@ impl App {
         || now.day(TURNS_AT) != asked.day(TURNS_AT)
     });
     if stale && self.ui.home.started {
+      self.ui.home.now.opened = Some(now.ms);
       self.now_ask();
     }
   }
@@ -330,7 +350,9 @@ impl App {
     let watched = self.screen == Screen::Home && !self.ui.home.now.list.tracks.is_empty();
     let row = &mut self.ui.home.now;
     row.answered = true;
-    if std::mem::take(&mut row.forced) || !watched {
+    let opened = row.opened.take();
+    let soon = opened.is_some_and(|at| (0..SOON_MS).contains(&moment.ms.saturating_sub(at)));
+    if std::mem::take(&mut row.forced) || soon || !watched {
       row.next = None;
       row.show(list);
     } else {
