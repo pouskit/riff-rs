@@ -128,6 +128,23 @@ fn a_gesture_while_it_plays_keeps_a_listen() {
   assert!(note_of(&world, "x").is_some());
 }
 
+/// The position that opens a listen comes a moment after its first sound, and seconds are cut: "Next" pressed by
+/// someone back after hours would read as more of the same absence.
+#[test]
+fn a_gesture_read_a_moment_late_is_still_one() {
+  let mut world = days();
+  let night = local(2, 2.0, 0);
+  world.listens.push(gesture(local(2, 0.0, 0)));
+  world.listens.push(away("x", night, 7200));
+  // 0.9 s of silence, and one whole second since the key was pressed.
+  let mut back = away("y", after(night, 200), 1);
+  back.start.ms += 900;
+  back.idle_end = Some(201);
+  world.listens.push(back);
+  assert!(note_of(&world, "x").is_none(), "nobody was there");
+  assert!(note_of(&world, "y").is_some(), "someone pressed the key");
+}
+
 #[test]
 fn a_listen_without_a_known_gesture_counts() {
   let mut world = days();

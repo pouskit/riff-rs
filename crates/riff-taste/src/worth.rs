@@ -10,6 +10,9 @@ const HOUR: i64 = 60 * MINUTE;
 /// Seconds without a gesture from which a listen may be asleep, and from which it is heard from far away.
 const DOZING: u32 = 15 * 60;
 const FAR: u32 = 90 * 60;
+/// A reading is taken a moment after the sound it belongs to, and cut to the second: a gesture this close to the
+/// reading before is a new one.
+const LATE: i64 = 2 * SECOND;
 /// Days of gestures the quiet hours are learned from, and how many of them must hold one.
 const LEARNED_FROM: i64 = 21;
 const LEARNED_AT: usize = 7;
@@ -100,7 +103,7 @@ impl Gestures {
           known.before = previous.max(at.ms);
           previous
         };
-        let new = idle_ms < at.ms.saturating_sub(previous);
+        let new = idle_ms < at.ms.saturating_sub(previous).saturating_add(LATE);
         if new {
           known.gesture = known.gesture.max(shown);
         }
