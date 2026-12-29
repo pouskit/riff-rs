@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/riff-core", "crates/riff-audio", "crates/riff-app", "crates/riff-plugins"]
+members = ["crates/riff-core", "crates/riff-audio", "crates/riff-app", "crates/riff-plugins", "crates/riff-taste"]
 
 [workspace.package]
 edition = "2024"

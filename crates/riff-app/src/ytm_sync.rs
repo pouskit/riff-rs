@@ -15,7 +15,6 @@ use crate::user_data::{SongMixes, Track, YtmSyncState};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
 use riff_core::services::takeout::Listened;
-use riff_core::util::now_millis;
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
@@ -277,7 +276,7 @@ impl App {
     };
     self
       .data
-      .ytm_rating_sent(&video, verb == Verb::Like, now_ms());
+      .ytm_rating_sent(&video, verb == Verb::Like, self.clock.ms());
     self.ui.manage.youtube.pending = self.data.ytm_sync.pending_removal.len();
     if self.ui.home.offline {
       self.data.ytm_rating_failed(&video);
@@ -288,7 +287,7 @@ impl App {
 
   /// One message for the clicks that failed together.
   fn rating_toast(&mut self) -> Option<Effect> {
-    let now = now_ms();
+    let now = self.clock.ms();
     let last = std::mem::replace(&mut self.ui.manage.youtube.rating_toast_ms, now);
     if (0..RATING_TOAST_MS).contains(&(now - last)) {
       self.ui.manage.youtube.rating_toast_ms = last;
@@ -339,7 +338,7 @@ impl App {
     }
     self
       .data
-      .ytm_sync_failed(now_ms(), Some(YtmSyncState::Expired));
+      .ytm_sync_failed(self.clock.ms(), Some(YtmSyncState::Expired));
     vec![Effect::Toast(self.i18n.t(SESSION_ENDED), ToastKind::Error)]
   }
 
@@ -364,7 +363,7 @@ impl App {
     let likes = match result {
       Ok(likes) => likes,
       Err(error) => {
-        self.data.ytm_sync_failed(now_ms(), None);
+        self.data.ytm_sync_failed(self.clock.ms(), None);
         let mut effects = self.ytm_failed(&error);
         effects.push(self.data_changed());
         return effects;
@@ -375,9 +374,9 @@ impl App {
       complete: likes.list.complete,
       account: likes.account,
     };
-    let now = now_ms();
+    let now = self.clock.moment();
     let before = self.backup_before_import();
-    let applied = self.data.apply_ytm_likes(&snapshot, now);
+    let applied = self.data.apply_ytm_likes(&snapshot, now.ms);
     tracing::info!(
       added = applied.added,
       removed = applied.removed,
@@ -397,9 +396,9 @@ impl App {
     } else {
       last_synced_line(
         &self.i18n,
-        now,
-        now,
-        self.utc_offset_minutes,
+        now.ms,
+        now.ms,
+        i64::from(now.offset_minutes),
         Some(applied.total),
       )
     };
@@ -486,6 +485,7 @@ impl App {
     if !self.ui.manage.youtube.line.is_empty() || !self.settings.ytm_account {
       return;
     }
+    let now = self.clock.moment();
     let sync = &self.data.ytm_sync;
     let (line, failed) = match sync.state {
       YtmSyncState::Expired | YtmSyncState::Restricted => (SESSION_ENDED_LINE.to_string(), true),
@@ -493,8 +493,8 @@ impl App {
         last_synced_line(
           &self.i18n,
           sync.last_ok_ms,
-          now_ms(),
-          self.utc_offset_minutes,
+          now.ms,
+          i64::from(now.offset_minutes),
           None,
         ),
         false,
@@ -585,7 +585,7 @@ impl App {
     let count = if songs.listened.is_empty() {
       // Each one goes on top: the last first, to keep the order of the file. Never sent to YouTube.
       let tracks: Vec<Track> = songs.tracks.into_iter().rev().collect();
-      self.data.add_favorites(&tracks, now_ms())
+      self.data.add_favorites(&tracks, self.clock.ms())
     } else {
       self.data.import_history(&songs.tracks, &songs.listened);
       let platform = self.data.platform.clone();
@@ -608,10 +608,6 @@ impl App {
     effects.push(self.stats_write());
     effects
   }
-}
-
-fn now_ms() -> i64 {
-  now_millis() as i64
 }
 
 #[cfg(test)]

@@ -263,7 +263,7 @@ fn home_charts(effects: &[Effect]) -> usize {
 fn cached(ids: &[&str], country: Option<&str>) -> UserData {
   UserData {
     trending_cache: Some(TrackCache {
-      ts: Some(crate::update::now_ms()),
+      ts: Some(crate::clock::Clock::System.ms()),
       tracks: ids
         .iter()
         .map(|id| Track {

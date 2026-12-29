@@ -80,6 +80,7 @@ use riff_core::events::CoreEvent;
 use riff_core::reply::Reply;
 use riff_core::{config, paths};
 use riff_plugins::{Lifecycle, Outgoing};
+use riff_taste::End;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -612,6 +613,9 @@ pub struct App {
   pub(crate) months_touched: bool,
   /// Playback being measured; `None` until a track starts in this session.
   pub(crate) listen: Option<Listen>,
+  /// What the listening log was told.
+  #[cfg(test)]
+  pub(crate) told: Vec<crate::update::Told>,
   /// History entry written by the last start: the track generation, and the listen it replaced.
   pub(crate) history_added: Option<(u64, Option<(usize, Track)>)>,
   /// Blind test under way, or the score of the last one.
@@ -663,8 +667,8 @@ pub struct App {
   pub bars_motion: crate::motion::BarsMotion,
   /// "Verified" badge, loader and tab entry of the artist page.
   pub artist_motion: crate::motion::ArtistMotion,
-  /// Time zone offset, read at launch: the day of the daily mixes is local.
-  pub utc_offset_minutes: i64,
+  /// Time and date of everything the application writes or decides.
+  pub clock: crate::clock::Clock,
   /// Update check ("about").
   pub update: updates::UpdateState,
   pub install: update_install::InstallState,
@@ -745,7 +749,7 @@ impl App {
       trending_spinner: crate::motion::SpinnerClock::default(),
       bars_motion: crate::motion::BarsMotion::default(),
       artist_motion: crate::motion::ArtistMotion::default(),
-      utc_offset_minutes: 0,
+      clock: crate::clock::Clock::default(),
       update: updates::UpdateState::default(),
       releases_checking: false,
       stats: ListenStats::default(),
@@ -754,6 +758,8 @@ impl App {
       months: ListenMonths::default(),
       months_touched: false,
       listen: None,
+      #[cfg(test)]
+      told: Vec::new(),
       history_added: None,
       blind: None,
       install: update_install::InstallState::default(),
@@ -950,6 +956,7 @@ impl App {
         if self.jam.is_some() {
           effects.push(Effect::JamSend(crate::jam::JamOut::Stop));
         }
+        effects.extend(self.close_listen(End::Stop));
         if self.stats_touched || !self.stats.is_empty() {
           effects.push(Effect::CloseListenStats(Box::new(self.stats.clone())));
         }
@@ -2680,7 +2687,6 @@ impl Program {
     if args.bench_scroll.is_some() {
       app.screen = Screen::Liked;
     }
-    app.utc_offset_minutes = i64::from(jiff::ZonedDateTime::now().offset().seconds()) / 60;
     if args.dev {
       app = app.with_dev();
     }

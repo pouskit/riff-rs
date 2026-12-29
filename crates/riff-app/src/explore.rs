@@ -6,7 +6,7 @@ use crate::prefs::TRENDING;
 use crate::screens::Screen;
 use crate::search_results::{artist_of, list_of};
 use crate::ui::{ArtistHit, HomeRow, ReplyTag};
-use crate::update::{TRENDING_FRESH_MS, get_json, now_ms, pairs, tracks_of};
+use crate::update::{TRENDING_FRESH_MS, get_json, pairs, tracks_of};
 use crate::user_data::{SavedAlbum, TrackCache};
 use riff_core::services::matching::norm_text;
 use riff_core::services::ytm_radio::is_video_id;
@@ -249,11 +249,11 @@ impl<T> Block<T> {
     }
   }
 
-  fn fill(&mut self, data: T) {
+  fn fill(&mut self, data: T, now: i64) {
     self.loading = false;
     self.error = None;
     self.data = Some(data);
-    self.at = now_ms();
+    self.at = now;
   }
 }
 
@@ -399,7 +399,9 @@ impl App {
     };
     let fresh = self.data.trending_cache.as_ref().is_some_and(|cache| {
       cache.country.as_ref() == Some(&country)
-        && cache.ts.is_some_and(|ts| now_ms() - ts < TRENDING_FRESH_MS)
+        && cache
+          .ts
+          .is_some_and(|ts| self.clock.ms() - ts < TRENDING_FRESH_MS)
     });
     if fresh && !self.ui.home.trending.is_empty() {
       return Vec::new();
@@ -413,7 +415,7 @@ impl App {
       return self.ask_region();
     };
     let lang = self.settings.ui_lang.clone();
-    let now = now_ms();
+    let now = self.clock.ms();
     let mut effects = Vec::new();
     if self.ui.explore.charts.stale(&country, &lang, now) {
       effects.push(self.fetch_charts(&country));
@@ -491,14 +493,15 @@ impl App {
         return Vec::new();
       }
     };
-    self.ui.explore.charts.fill(Charts {
+    let charts = Charts {
       country: text(&value["country"]),
       playlists: lists(&value["playlists"], MAX_PLAYLISTS),
       artists: entries(&value["artists"], MAX_ARTISTS)
         .filter_map(artist_of)
         .filter(|artist| !self.data.is_artist_blocked(&artist.name))
         .collect(),
-    });
+    };
+    self.ui.explore.charts.fill(charts, self.clock.ms());
     let mut tracks = tracks_of(&value["tracks"]);
     tracks.retain(|track| track.id.as_deref().is_some_and(is_video_id));
     tracks.truncate(MAX_TRACKS);
@@ -508,7 +511,7 @@ impl App {
       return Vec::new();
     }
     self.data.trending_cache = Some(TrackCache {
-      ts: Some(now_ms()),
+      ts: Some(self.clock.ms()),
       tracks: tracks.clone(),
       country: Some(self.ui.explore.charts.key.0.clone()),
     });
@@ -526,7 +529,7 @@ impl App {
         let groups = entries(&value["groups"], MAX_GROUPS)
           .map(mood_group)
           .collect();
-        self.ui.explore.moods.fill(groups);
+        self.ui.explore.moods.fill(groups, self.clock.ms());
       }
       Err(reason) => self.ui.explore.moods.fail(reason),
     }
@@ -543,7 +546,7 @@ impl App {
           let artist = album.artist.as_deref().unwrap_or_default();
           !self.data.is_artist_blocked(artist)
         });
-        self.ui.explore.albums.fill(albums);
+        self.ui.explore.albums.fill(albums, self.clock.ms());
       }
       Err(reason) => self.ui.explore.albums.fail(reason),
     }

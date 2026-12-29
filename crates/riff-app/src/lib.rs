@@ -9,6 +9,7 @@ pub mod backend;
 pub mod backups;
 pub mod bench;
 pub mod blind_test;
+pub mod clock;
 pub mod code_editor;
 pub mod code_highlight;
 pub mod core_sub;

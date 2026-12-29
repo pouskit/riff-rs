@@ -22,6 +22,7 @@ use iced::Task;
 use riff_audio::Source;
 use riff_core::persist::{Loaded, Read, Store};
 use riff_core::util::sha1_hex;
+use riff_taste::End;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1171,14 +1172,15 @@ impl App {
       .i18n
       .t("Skipped, not saved: {title}")
       .replace("{title}", self.i18n.name(track.title_text()));
-    let forgotten = self.forget_unplayed(&track);
+    let mut left = self.close_listen(End::Error);
+    left.extend(self.forget_unplayed(&track));
     let (data, offline) = (&self.data, &self.offline);
     let step = self.player.next(
       &|next| data.is_blocked(next) || !offline.has(next, &data.platform),
       false,
     );
     let mut effects = vec![toast_effect_kind(&message, ToastKind::Info)];
-    effects.extend(forgotten);
+    effects.extend(left);
     effects.extend(self.apply_next(step, crossfade));
     Some(effects)
   }
@@ -1333,7 +1335,7 @@ impl App {
       return Vec::new();
     }
     self.offline.revision += 1;
-    let now_ms = riff_core::util::now_millis();
+    let now_ms = self.clock.ms() as u64;
     let plan = plan(&self.data, &self.player.queue, &self.offline.index, now_ms);
     let offline = &mut self.offline;
     offline.chosen = plan.chosen;
@@ -1517,7 +1519,7 @@ impl App {
         effects.extend(self.offline_reconcile(now, Erase::Nothing));
       }
       Err(SaveError::Missed(reason)) => {
-        let at = riff_core::util::now_millis();
+        let at = self.clock.ms() as u64;
         offline.index.missed.insert(key, Missed { reason, at });
         offline.failures_in_row = 0;
         effects.push(self.offline_write());

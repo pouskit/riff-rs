@@ -8,7 +8,7 @@ use crate::manage::ManageMessage;
 use crate::screens::Screen;
 use crate::theme::icons;
 use crate::ui::{ReplyTag, SearchState};
-use crate::update::{get_json, now_ms, post_json, toast_effect, toast_effect_kind, tracks_of};
+use crate::update::{get_json, post_json, toast_effect, toast_effect_kind, tracks_of};
 use crate::user_data::{SavedAlbum, SearchEntry, Track};
 use crate::widgets::toast::ToastKind;
 use serde_json::{Value, json};
@@ -406,7 +406,7 @@ impl App {
     self.ui.search.close_panel();
     self.ui.search.link_run += 1;
     if let LibraryHit::Track(track) = hit {
-      self.data.record_search_track(&track, now_ms());
+      self.data.record_search_track(&track, self.clock.ms());
       if self.jam.is_some() {
         return self.jam_play_now(vec![*track]);
       }

@@ -4,7 +4,7 @@ use crate::app::{App, Effect, Message};
 use crate::library;
 use crate::screens::Screen;
 use crate::ui::{ArtistHit, ListId, ReplyTag, SearchFilter, SearchNext, SearchPage, SearchTop};
-use crate::update::{now_ms, toast_effect, tracks_of};
+use crate::update::{toast_effect, tracks_of};
 use crate::user_data::{SavedAlbum, Track};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -358,7 +358,9 @@ impl App {
       self.ui.search.recorded = true;
       // `setSearchIconCover(firstThumb)`: only a successful search changes the thumbnail.
       self.ui.search.icon_cover.clone_from(&first_thumb);
-      self.data.record_search_query(&query, first_thumb, now_ms());
+      self
+        .data
+        .record_search_query(&query, first_thumb, self.clock.ms());
       effects.push(self.data_changed());
     }
     if shown {

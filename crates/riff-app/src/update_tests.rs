@@ -2,6 +2,7 @@
 
 use crate::app::{App, Effect, Message};
 use crate::audio_prefs::{AudioMessage, SleepChoice, SleepTimer};
+use crate::clock::Clock;
 use crate::download_ui::DownloadMessage;
 use crate::i18n::I18n;
 use crate::images::{self, ImageKey};
@@ -18,7 +19,7 @@ use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, Modal, PlayerMessage, ReplyTag, SearchFilter,
   SearchNext, SidePanel, SidebarTab, TrackCommand, UiMessage, VersionList,
 };
-use crate::update::toast_effect;
+use crate::update::{Told, toast_effect};
 use crate::user_data::{
   DailyMix, DailyMixes, NewRelease, Playlist, SavedAlbum, SortMode, Track, UserData,
 };
@@ -26,6 +27,7 @@ use crate::window::PersistedWindowState;
 use iced::Point;
 use iced::keyboard::Modifiers;
 use riff_audio::{AudioError, Event as AudioEvent, Source};
+use riff_taste::{End, Moment};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -7873,4 +7875,315 @@ fn a_dropped_folder_is_followed_too() {
   assert!(effects.contains(&Effect::ScanLocal(files)), "{effects:?}");
   assert_eq!(read_folders(&effects), folders);
   assert_eq!(app.data.local_folders.len(), 1);
+}
+
+/// 2026-12-29 at 08:00 in Paris, plus `seconds`.
+fn at(app: &mut App, seconds: i64) {
+  app.clock = Clock::fixed(1_798_527_600_000 + seconds * 1000, 60);
+}
+
+/// Hears the current track, one second per second, from `from` on the clock.
+fn hear(app: &mut App, from: i64, seconds: std::ops::RangeInclusive<u64>) {
+  loaded(app);
+  for (after, second) in (from..).zip(seconds) {
+    at(app, after);
+    audio(app, AudioEvent::Position(Duration::from_secs(second)));
+  }
+}
+
+/// Track, seconds heard and end of each closed listen.
+fn closed(app: &App) -> Vec<(String, u32, End)> {
+  app
+    .told
+    .iter()
+    .filter_map(|told| match told {
+      Told::Closed(heard, end) => Some((
+        heard.track.id.clone().unwrap_or_default(),
+        heard.seconds.round() as u32,
+        *end,
+      )),
+      Told::Counted(_) => None,
+    })
+    .collect()
+}
+
+fn one(id: &str, seconds: u32, end: End) -> Vec<(String, u32, End)> {
+  vec![(id.to_string(), seconds, end)]
+}
+
+fn close_app(app: &mut App) {
+  app.update(Message::CloseStateKnown {
+    is_maximized: false,
+    is_full_screen: false,
+  });
+}
+
+#[test]
+fn a_listen_is_told_once_when_it_counts() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=29);
+  assert_eq!(app.told, []);
+  hear(&mut app, 30, 29..=120);
+  assert_eq!(app.told, [Told::Counted("a".to_string())]);
+}
+
+#[test]
+fn a_closed_listen_knows_its_track_its_seconds_and_its_time() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=10);
+  // Paused for an hour, then heard to 20 s.
+  player(&mut app, PlayerMessage::TogglePlay);
+  at(&mut app, 3600);
+  player(&mut app, PlayerMessage::TogglePlay);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(10)));
+  hear(&mut app, 3601, 11..=20);
+  // The silence after the last sound is not part of it.
+  at(&mut app, 9000);
+  player(&mut app, PlayerMessage::Next);
+  let [Told::Closed(heard, End::Next)] = app.told.as_slice() else {
+    panic!("{:?}", app.told);
+  };
+  assert_eq!(heard.track.id.as_deref(), Some("a"));
+  assert_eq!(heard.track.duration, Some(200.0));
+  assert_eq!(
+    heard.start,
+    Moment {
+      ms: 1_798_527_600_000,
+      offset_minutes: 60
+    }
+  );
+  assert_eq!(heard.until_ms - heard.start.ms, 3_610_000);
+  assert_eq!(heard.seconds, 20.0);
+}
+
+#[test]
+fn each_way_of_leaving_a_track_says_why() {
+  type Leave = fn(&mut App);
+  let ways: [(&str, Leave, End); 8] = [
+    (
+      "next",
+      |app| drop(player(app, PlayerMessage::Next)),
+      End::Next,
+    ),
+    (
+      "natural end",
+      |app| drop(audio(app, AudioEvent::Ended)),
+      End::Ended,
+    ),
+    (
+      "repeat",
+      |app| {
+        player(app, PlayerMessage::ToggleRepeat);
+        audio(app, AudioEvent::Ended);
+      },
+      End::Ended,
+    ),
+    (
+      "cleared queue",
+      |app| {
+        ui(app, UiMessage::ClearQueue);
+        audio(app, AudioEvent::Ended);
+      },
+      End::Ended,
+    ),
+    (
+      "another row",
+      |app| drop(ui(app, UiMessage::RowActivated(ListId::Favorites, 2))),
+      End::Other,
+    ),
+    (
+      "error, then next",
+      |app| {
+        audio(app, AudioEvent::Error(AudioError::Stopped));
+        player(app, PlayerMessage::Next);
+      },
+      End::Error,
+    ),
+    ("quit", close_app, End::Stop),
+    (
+      "played again from its end",
+      |app| {
+        app.playback.is_playing = false;
+        player(app, PlayerMessage::TogglePlay);
+      },
+      End::Ended,
+    ),
+  ];
+  for (name, leave, end) in ways {
+    let mut app = app();
+    play_first(&mut app);
+    hear(&mut app, 0, 0..=200);
+    app.told.clear();
+    leave(&mut app);
+    assert_eq!(closed(&app), one("a", 200, end), "{name}");
+    // Whatever follows, the same listen is not told again.
+    close_app(&mut app);
+    assert_eq!(closed(&app), one("a", 200, end), "{name}, then quit");
+  }
+}
+
+#[test]
+fn a_crossfade_closes_the_track_as_heard_to_its_end() {
+  let mut app = app();
+  app.player.crossfade = 6;
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=194);
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(closed(&app), one("a", 194, End::Ended));
+}
+
+#[test]
+fn a_track_that_never_sounded_is_not_told() {
+  let mut app = app();
+  play_first(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  loaded(&mut app);
+  player(&mut app, PlayerMessage::Next);
+  close_app(&mut app);
+  assert_eq!(app.told, []);
+}
+
+#[test]
+fn a_stream_resolved_again_stays_the_same_listen() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=50);
+  audio(
+    &mut app,
+    AudioEvent::Error(AudioError::Source("x".to_string())),
+  );
+  hear(&mut app, 60, 50..=80);
+  player(&mut app, PlayerMessage::Next);
+  assert_eq!(closed(&app), one("a", 80, End::Next));
+}
+
+#[test]
+fn next_with_nothing_after_pauses_the_listen_without_closing_it() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=40);
+  ui(&mut app, UiMessage::ClearQueue);
+  player(&mut app, PlayerMessage::Next);
+  assert!(!app.playback.is_playing);
+  assert_eq!(closed(&app), []);
+  player(&mut app, PlayerMessage::TogglePlay);
+  hear(&mut app, 100, 40..=60);
+  close_app(&mut app);
+  assert_eq!(closed(&app), one("a", 60, End::Stop));
+}
+
+#[test]
+fn a_track_heard_to_its_end_while_next_waits_for_the_radio_is_ended() {
+  let mut app = app();
+  app.start_track_radio(track("a"));
+  hear(&mut app, 0, 0..=40);
+  player(&mut app, PlayerMessage::Next);
+  assert!(app.ui.radio_waiting && app.playback.is_playing);
+  hear(&mut app, 41, 40..=60);
+  audio(&mut app, AudioEvent::Position(Duration::from_secs(199)));
+  audio(&mut app, AudioEvent::Ended);
+  assert_eq!(closed(&app), one("a", 60, End::Ended));
+}
+
+#[test]
+fn the_dates_written_follow_the_clock_of_the_application() {
+  let mut app = app();
+  // 2026-07-31 at 23:30 UTC: already August two hours further east.
+  app.clock = Clock::fixed(1_785_540_600_000, 120);
+  assert_eq!(app.today(), "2026-08-01");
+  play_first(&mut app);
+  loaded(&mut app);
+  listen(&mut app, 0..=40);
+  assert_eq!(app.data.history[0].played_at, Some(1_785_540_600_000));
+  assert_eq!(
+    app.stats.tracks.values().next().map(|stat| stat.last),
+    Some(1_785_540_600_000)
+  );
+  let august = crate::listen_months::MonthKey::new(2026, 8).unwrap();
+  assert_eq!(app.months.months.keys().collect::<Vec<_>>(), [&august]);
+  app.clock = Clock::fixed(1_785_540_600_000, 0);
+  assert_eq!(app.today(), "2026-07-31");
+}
+
+#[test]
+fn a_cut_stream_that_cannot_be_resolved_again_ends_on_an_error() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=90);
+  audio(&mut app, AudioEvent::Ended);
+  assert_eq!(closed(&app), [], "the stream was cut: the rest is asked");
+  let message = PlayerMessage::Resolved {
+    token: app.player.token,
+    start: Duration::from_secs(90),
+    crossfade: None,
+    result: Err(ResolveError::Gone),
+  };
+  player(&mut app, message);
+  assert_eq!(current_id(&app), "b");
+  assert_eq!(closed(&app), one("a", 90, End::Error));
+}
+
+#[test]
+fn next_still_waiting_for_the_radio_is_next_after_a_pause() {
+  let mut app = app();
+  app.start_track_radio(track("a"));
+  hear(&mut app, 0, 0..=20);
+  player(&mut app, PlayerMessage::Next);
+  player(&mut app, PlayerMessage::TogglePlay);
+  player(&mut app, PlayerMessage::TogglePlay);
+  let generation = app.player.radio_gen;
+  app.radio_reply(
+    Ok(json!({ "tracks": [{ "id": "n", "title": "New", "artist": "One", "duration": 200 }] })),
+    generation,
+  );
+  assert_eq!(current_id(&app), "n");
+  assert_eq!(closed(&app), one("a", 20, End::Next));
+}
+
+#[test]
+fn a_trimmed_track_stopped_by_the_sleep_timer_was_heard_to_its_end() {
+  let mut app = app();
+  play_first(&mut app);
+  let id = track("a").canonical_id("ytmusic");
+  app
+    .data
+    .track_trims
+    .insert(id, json!({ "start": 0, "end": 50 }));
+  app.ui.audio.sleep = SleepTimer::EndOfTrack;
+  hear(&mut app, 0, 0..=50);
+  assert!(!app.playback.is_playing);
+  close_app(&mut app);
+  assert_eq!(closed(&app), one("a", 50, End::Ended));
+}
+
+#[test]
+fn a_clock_set_back_never_ends_a_listen_before_its_start() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=20);
+  hear(&mut app, -3600, 20..=40);
+  player(&mut app, PlayerMessage::Next);
+  let Some(Told::Closed(heard, _)) = app.told.last() else {
+    panic!("{:?}", app.told);
+  };
+  assert_eq!(heard.until_ms - heard.start.ms, 20_000);
+}
+
+#[test]
+fn a_refused_connection_ends_a_cut_track_on_an_error() {
+  let mut app = app();
+  play_first(&mut app);
+  hear(&mut app, 0, 0..=90);
+  audio(&mut app, AudioEvent::Ended);
+  let message = PlayerMessage::Resolved {
+    token: app.player.token,
+    start: Duration::from_secs(90),
+    crossfade: None,
+    result: Err(ResolveError::Refused),
+  };
+  player(&mut app, message);
+  assert_eq!(current_id(&app), "a");
+  assert_eq!(closed(&app), one("a", 90, End::Error));
 }

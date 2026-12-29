@@ -66,7 +66,7 @@ cargo test --workspace --locked --no-fail-fast
 cargo deny --workspace --locked check
 ```
 
-Architecture: `riff-app` (iced UI), `riff-audio` (`symphonia` decoding, `cpal` output, DSP effects), `riff-core` (services, library, networking), `riff-plugins` (Rhai engine).
+Architecture: `riff-app` (iced UI), `riff-audio` (`symphonia` decoding, `cpal` output, DSP effects), `riff-core` (services, library, networking), `riff-plugins` (Rhai engine), `riff-taste` (listening habits, no network).
 
 ## Data
 Data directory: `%LOCALAPPDATA%\Riff (natif)` (Windows), `~/Library/Application Support/Riff (natif)` (macOS), `~/.local/share/riff-native` and `~/.config/riff-native` (Linux). The `RIFF_DATA_DIR` environment variable overrides it. On first launch, Riff offers to import data from an existing Riff (Electron) installation, read-only.

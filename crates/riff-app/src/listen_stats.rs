@@ -3,6 +3,7 @@
 use crate::user_data::Track;
 use riff_core::persist::{Loaded, Store};
 use riff_core::services::takeout::Listened;
+use riff_taste::{End, Moment};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -256,6 +257,18 @@ pub fn path() -> PathBuf {
   riff_core::paths::resolve_data_dir().join(FILE_NAME)
 }
 
+/// What sounded of a playback, for the listening log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heard {
+  pub track: Track,
+  /// First sound.
+  pub start: Moment,
+  /// Last sound: the silence after it is not listened to.
+  pub until_ms: i64,
+  /// Seconds of the track heard.
+  pub seconds: f64,
+}
+
 /// The playback being measured. One per `Player::track_gen`: resolving the stream again keeps it, a repeat of the
 /// same track starts a new one.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -267,6 +280,10 @@ pub struct Listen {
   pub counted: bool,
   heard: f64,
   position: Option<f64>,
+  /// What the log was not told yet; `None` in silence.
+  sound: Option<Heard>,
+  /// Why the track is being left, when it is known before what replaces it.
+  pub leaving: Option<End>,
 }
 
 impl Listen {
@@ -314,6 +331,30 @@ impl Listen {
     self.done = true;
     self.counted = true;
     true
+  }
+
+  /// `seconds` of the track were just heard, up to `now`.
+  pub fn sounded(&mut self, track: &Track, seconds: f64, now: Moment) {
+    if seconds <= 0.0 {
+      return;
+    }
+    let sound = self.sound.get_or_insert_with(|| Heard {
+      track: track.clone(),
+      start: Moment {
+        ms: now.ms - (seconds * 1000.0) as i64,
+        ..now
+      },
+      until_ms: now.ms,
+      seconds: 0.0,
+    });
+    // A clock set back does not end a listen before its start.
+    sound.until_ms = sound.until_ms.max(now.ms);
+    sound.seconds += seconds;
+  }
+
+  /// What sounded, given once: a sound after it opens another.
+  pub const fn close(&mut self) -> Option<Heard> {
+    self.sound.take()
   }
 }
 

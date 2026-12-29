@@ -617,7 +617,7 @@ impl App {
     if range.is_whole() {
       self.data.track_trims.remove(&id);
     } else {
-      let saved = serde_json::json!({ "start": tenth(range.start), "end": tenth(range.end), "updatedAt": riff_core::util::now_millis() });
+      let saved = serde_json::json!({ "start": tenth(range.start), "end": tenth(range.end), "updatedAt": self.clock.ms() });
       self.data.track_trims.insert(id, saved);
     }
     vec![

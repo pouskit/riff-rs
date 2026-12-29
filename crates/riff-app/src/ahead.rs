@@ -1,6 +1,7 @@
 //! Gapless: the following track is resolved before the end of the current one and handed to the engine, which
 //! takes it at the last sample.
 
+use riff_taste::End;
 use std::time::Duration;
 
 use crate::app::{App, Effect, SourceEffect};
@@ -194,6 +195,7 @@ impl App {
     let playing = self.playback.is_playing;
     let mut effects = vec![Effect::AudioPause];
     if let Some(ahead) = ahead.filter(|_| follows && step == EndStep::Next) {
+      let closed = self.close_listen(End::Ended);
       let data = &self.data;
       let in_jam = self.jam.is_some();
       let next = self.player.next(
@@ -204,10 +206,12 @@ impl App {
         tracing::info!("track ended: next, without a gap");
         self.jam_follow_queue();
         self.track_loudness = ahead.loudness;
-        let effects = self.begin_current(None, true);
+        let mut effects = closed;
+        effects.extend(self.begin_current(None, true));
         self.advanced_paused = !playing;
         return effects;
       }
+      effects.extend(closed);
       effects.extend(self.apply_next(next, None));
     } else {
       effects.extend(self.end_step(&track, step));
