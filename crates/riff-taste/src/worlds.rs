@@ -41,6 +41,8 @@ struct Share {
 /// The world of each group of the table.
 pub(crate) struct Worlds {
   of: Vec<WorldId>,
+  /// The world each artist is most listened to in.
+  artists: BTreeMap<u32, WorldId>,
   /// By world; empty before the first listen.
   shares: Vec<Share>,
   here: f64,
@@ -421,7 +423,12 @@ fn heaviest(votes: BTreeMap<(u32, WorldId), f64>) -> BTreeMap<u32, WorldId> {
 }
 
 /// Places the songs outside the graph: in the world that cites them most, else in that of their artist.
-fn place_others(table: &Table, nodes: &Nodes, weight: &[f64], of: &mut [WorldId]) {
+fn place_others(
+  table: &Table,
+  nodes: &Nodes,
+  weight: &[f64],
+  of: &mut [WorldId],
+) -> BTreeMap<u32, WorldId> {
   let mut cited = BTreeMap::new();
   let mut artists = BTreeMap::new();
   for (node, &group) in nodes.groups.iter().enumerate() {
@@ -451,6 +458,7 @@ fn place_others(table: &Table, nodes: &Nodes, weight: &[f64], of: &mut [WorldId]
       *world = found.copied().unwrap_or(SUNDRY);
     }
   }
+  artists
 }
 
 /// The logarithm of a share against the one it comes from, 0 when either is empty.
@@ -476,7 +484,7 @@ impl Worlds {
         }
       }
     }
-    place_others(table, &nodes, &weight, &mut of);
+    let artists = place_others(table, &nodes, &weight, &mut of);
 
     let mut shares: Vec<Share> = (0..=worlds.len())
       .map(|_| Share {
@@ -527,6 +535,7 @@ impl Worlds {
     }
     Self {
       of,
+      artists,
       shares,
       here,
       near,
@@ -534,10 +543,15 @@ impl Worlds {
     }
   }
 
-  /// Makes them again once a later day has its first listen that counts.
+  /// Makes them again once a later day has its first listen that counts. Until then, a song that came since takes
+  /// the world of its artist.
   pub fn renew(&mut self, table: &Table, view: &State) {
     if latest_day(view) > self.day {
       *self = Self::new(table, view);
+    }
+    for group in table.groups.iter().skip(self.of.len()) {
+      let world = self.artists.get(&group.artist).copied();
+      self.of.push(world.unwrap_or(SUNDRY));
     }
   }
 
@@ -570,9 +584,10 @@ impl Worlds {
     }
   }
 
-  /// Places a world may take in a list: half as much again as its share at this hour, and one.
+  /// Places a world may take in a list: half as much again as its share at this hour, and one. What belongs to none
+  /// has no cap: it is no genre, and holds the songs discovered these last days, which are often played again.
   pub fn cap(&self, world: WorldId, places: usize, current: Option<u32>, at: &At) -> usize {
-    if self.shares.len() <= 1 || current.is_some_and(|c| self.of(c) == world) {
+    if world == SUNDRY || current.is_some_and(|c| self.of(c) == world) {
       return usize::MAX;
     }
     let Some(([_, _, now], share)) = self.parts(world, at).zip(self.shares.get(world.0 as usize))

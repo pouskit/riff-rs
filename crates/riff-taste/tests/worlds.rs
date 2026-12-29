@@ -350,6 +350,36 @@ fn one_evening_of_a_new_genre_stays_apart() {
 }
 
 #[test]
+fn songs_discovered_these_last_days_are_not_capped() {
+  let mut world = two_devices();
+  let new: Vec<String> = (0..8).map(|n| format!("fresh{n}")).collect();
+  for key in &new {
+    world.add(key);
+    for hour in [9.0, 13.0, 18.0] {
+      world.play(key, at(1, hour));
+    }
+  }
+  let engine = world.engine(noon());
+  assert_eq!(
+    of_prefix(&worlds(&engine), "fresh"),
+    BTreeSet::from([0]),
+    "one day makes no world"
+  );
+  let list = engine.known(&home(noon()), PLACES);
+  assert!(count(&list, "fresh") >= 6, "{list:?}");
+}
+
+#[test]
+fn a_song_told_during_the_day_takes_the_world_of_its_artist() {
+  let world = two_devices();
+  let mut engine = world.engine(noon());
+  let funk = worlds(&engine)["funk000"];
+  engine.meet(&song("late", "Late", "Artist funk 0", 200));
+  engine.hear(&listen("late", at(1, 23.5)));
+  assert_eq!(worlds(&engine)["late"], funk);
+}
+
+#[test]
 fn small_groups_of_beats_make_one_world() {
   let groups = |lyrics: Option<bool>| {
     let mut world = World::default();
