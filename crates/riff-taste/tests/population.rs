@@ -481,9 +481,8 @@ fn nine_listeners_in_ten_are_served_at_least_as_well_as_by_their_most_played() {
     mean(1),
     &gaps[..12]
   );
-  // A hundredth is the noise of the draws. The two others are what the worlds of songs are to bring to those who
-  // listen to several kinds of music on several devices.
-  let worse = gaps.iter().filter(|&&g| g < -0.03).count();
+  // A hundredth is the noise of the draws.
+  let worse = gaps.iter().filter(|&&g| g < -0.01).count();
   assert!(worse * 10 <= served.len(), "{worse} listeners served worse");
   assert!(gaps[0] >= -0.15, "one served worse by {}", gaps[0]);
 }

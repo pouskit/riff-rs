@@ -3,15 +3,17 @@ use crate::app::Message;
 use crate::backups::Restored;
 use crate::clock::Clock;
 use crate::i18n::I18n;
-use crate::listen_log::Read;
+use crate::listen_log::{ImportFrom, Read};
 use crate::manage::ManageMessage;
 use crate::neighbours::Reply;
+use crate::past_listens::{Mostly, Past};
 use crate::prefs::{BoolKey, SettingsMessage};
 use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
 use crate::ui::{ListId, PlayerMessage, UiMessage};
 use crate::window::PersistedWindowState;
 use riff_audio::Event as AudioEvent;
+use riff_core::import_files::{Played, PlayedEnd, PlayedOn};
 use riff_taste::{Device, DeviceId, DeviceKind, End, Signal, Source};
 use std::fs;
 use std::time::Duration;
@@ -347,6 +349,57 @@ fn an_import_during_a_task_waits_for_it_then_everything_is_learned_once() {
   assert!(job_of(effects).is_none());
   assert_eq!(list(&app).len(), 5, "the question was asked again");
   assert!(learned(&app).learned > 0);
+}
+
+/// One song clicked on every evening of a Spotify history, brought in as the application does it.
+fn import(app: &mut App, from: ImportFrom, dir: &Path) -> Vec<Effect> {
+  let played = (1..=30)
+    .map(|day| Played {
+      end_ms: NOW_MS - day * DAY,
+      title: "Invented 1".into(),
+      artist: "Painter 1".into(),
+      played_ms: 200_000,
+      device: Some(PlayedOn::Computer),
+      picked: true,
+      end: Some(PlayedEnd::Finished),
+      full: true,
+    })
+    .collect();
+  let past = Past::Spotify {
+    played: Arc::new(played),
+    mostly: Mostly::Both,
+    library: Vec::new(),
+  };
+  let Some(Effect::ImportListens(from, mut import)) = app.import_past(from, past) else {
+    panic!("no import");
+  };
+  import.dir = dir.to_path_buf();
+  let imported = import.run().map(Box::new);
+  assert!(imported.is_ok());
+  app.update(Message::ListenLogImported(from, imported))
+}
+
+#[test]
+fn a_history_file_is_learned_from_and_the_names_that_follow_only_make_the_engine_stale() {
+  let dir = TempDir::new("taste-history-file");
+  let mut app = app(&dir);
+  let before = learned(&app).clone();
+  let job_1 = job(import(&mut app, ImportFrom::Spotify, &dir), &dir).expect("a task");
+  assert!(matches!(
+    &job_1.orders[..],
+    [Order::Rebuild(input)] if input.weights == Some(Weights::default())
+  ));
+  done(&mut app, job_1);
+  assert_ne!(*learned(&app), before, "the choices of the file count");
+
+  let after = learned(&app).clone();
+  let effects = import(&mut app, ImportFrom::TakeoutRest(0), &dir);
+  assert!(job(effects, &dir).is_none(), "nothing before a question");
+  let asked = job(ask(&mut app), &dir).expect("a task");
+  assert!(matches!(
+    &asked.orders[..],
+    [Order::Rebuild(input), Order::Ask(_)] if input.weights == Some(after.clone())
+  ));
 }
 
 #[test]

@@ -1656,6 +1656,9 @@ impl App {
   /// Engine events.
   pub(crate) fn audio_event(&mut self, event: AudioEvent) -> Vec<Effect> {
     let was_loading = self.player.loading;
+    if matches!(event, AudioEvent::Position(_)) && !was_loading {
+      self.log_first_sound();
+    }
     if self.blind_active()
       && let Some(effects) = self.blind_audio(&event)
     {
@@ -1684,6 +1687,7 @@ impl App {
         let triggers = self.player.position_changed(position, duration, live);
         effects.extend(self.jam_guest_position(position));
         effects.extend(self.prepare_ahead());
+        effects.extend(self.prepare_ready());
         // In shuffle, a plugin that picks leaves the next track unknown.
         if !(self.plugins.picks && self.player.shuffle) {
           let data = &self.data;
@@ -1692,6 +1696,8 @@ impl App {
             .player
             .preload(&|track| !in_jam && data.is_blocked(track))
             .filter(|next| !next.is_local() && !next.is_cached && !self.offline_has(next))
+            // What is prepared needs no prefetch.
+            .filter(|_| self.wanted().is_none())
           {
             effects.push(prefetch_effect(&next, &self.data.platform));
           }
@@ -2095,6 +2101,7 @@ impl App {
         self.volume_effect()
       }
       PlayerMessage::NextResolved { id, result } => self.next_resolved(id, result),
+      PlayerMessage::Prepared { id, result } => self.ready_resolved(id, result),
       PlayerMessage::Resolved {
         token,
         start,
@@ -5198,6 +5205,7 @@ Platform: {}
       | Modal::Download
       | Modal::TrackArt(_)
       | Modal::Import(_)
+      | Modal::ListenDevice
       | Modal::ImportReport(_)
       | Modal::Versions { .. }
       | Modal::ShareCard(_) => self.close_modal(),

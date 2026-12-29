@@ -3,8 +3,8 @@
 
 use super::super::UNAVAILABLE;
 use super::super::tests::{
-  app_with, blind, heard, listening, loaded, position, resolved, resolved_track, right_place,
-  sound, start, track,
+  app_with, blind, heard, listening, loaded, position, prepared, resolved, resolved_track,
+  right_place, sound, start, track,
 };
 use super::*;
 use crate::app::Message;
@@ -628,4 +628,11 @@ fn a_guest_left_on_the_masked_track_hears_no_listen() {
   }
   assert_eq!(guest.told, told);
   assert!(guest.stats.tracks.is_empty());
+}
+
+#[test]
+fn the_host_of_a_jam_prepares_the_next_extract() {
+  let (mut app, _) = host();
+  resolved(&mut app, Ok(()));
+  assert!(prepared(&sound(&mut app)).is_some());
 }

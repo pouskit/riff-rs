@@ -13,8 +13,10 @@ use tokio::time::Instant;
 
 /// Largest file read.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// Most songs kept from a file, and named in one request of the app.
+/// Most songs of a playlist file, and named in one request.
 pub const MAX_SONGS: usize = 2_000;
+/// Most dates of a history kept one by one, the latest ones.
+const MAX_TIMES: usize = 200_000;
 /// Most cells looked at in a CSV line.
 const MAX_CELLS: usize = 64;
 
@@ -39,11 +41,13 @@ pub struct Listened {
   /// First and last listen, in ms.
   pub first: i64,
   pub last: i64,
+  /// Date of each listen, oldest first; the oldest of a huge file are left out.
+  pub times: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Takeout {
-  /// `watch-history.json`: YouTube Music songs, last heard first.
+  /// `watch-history.json`: YouTube Music songs, the most heard first, then the last heard.
   History(Vec<Listened>),
   /// Playlist CSV: video ids in the order of the file.
   Playlist(Vec<String>),
@@ -111,18 +115,47 @@ fn history(text: &str) -> Result<Takeout, TakeoutError> {
       plays: 0,
       first: at,
       last: at,
+      times: Vec::new(),
     });
     song.plays += 1;
     song.first = song.first.min(at);
     song.last = song.last.max(at);
+    song.times.push(at);
   }
   let mut songs: Vec<Listened> = songs.into_values().collect();
-  songs.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.id.cmp(&b.id)));
-  songs.truncate(MAX_SONGS);
+  songs.sort_by(|a, b| {
+    (b.plays, b.last)
+      .cmp(&(a.plays, a.last))
+      .then_with(|| a.id.cmp(&b.id))
+  });
+  for song in &mut songs {
+    song.times.sort_unstable();
+  }
+  keep_latest_times(&mut songs, MAX_TIMES);
   if songs.is_empty() {
     return Err(TakeoutError::Empty);
   }
   Ok(Takeout::History(songs))
+}
+
+/// Drops the oldest dates past `max` in all. The counts stay those of the file.
+fn keep_latest_times(songs: &mut [Listened], max: usize) {
+  let mut all: Vec<i64> = songs.iter().flat_map(|song| &song.times).copied().collect();
+  let Some(excess) = all.len().checked_sub(max).filter(|&excess| excess > 0) else {
+    return;
+  };
+  let cut = *all.select_nth_unstable(excess).1;
+  // Dates equal to the cut: only as many as there is room for.
+  let mut ties = max - all.iter().filter(|&&at| at > cut).count();
+  for song in songs {
+    song.times.retain(|&at| {
+      let kept = at > cut || (at == cut && ties > 0);
+      if at == cut && kept {
+        ties -= 1;
+      }
+      kept
+    });
+  }
 }
 
 /// The column with the most video ids is the right one: names of columns and files are translated. A column name
@@ -327,6 +360,65 @@ mod tests {
     let short: Vec<(&str, u64)> = songs.iter().map(|s| (s.id.as_str(), s.plays)).collect();
     assert_eq!(short, [("aaaaaaaaaaa", 2), ("bbbbbbbbbbb", 1)]);
     assert!(songs[0].first < songs[1].last && songs[1].last < songs[0].last);
+  }
+
+  #[test]
+  fn the_history_keeps_every_date_with_the_most_heard_first() {
+    let music = |id: &str, time: &str| {
+      entry(
+        "YouTube Music",
+        &format!("https://music.youtube.com/watch?v={id}"),
+        time,
+      )
+    };
+    let file = json!([
+      music("aaaaaaaaaaa", "2026-12-03T10:00:00Z"),
+      music("bbbbbbbbbbb", "2026-12-02T10:00:00Z"),
+      music("bbbbbbbbbbb", "2026-12-01T10:00:00Z"),
+      music("ccccccccccc", "2026-12-04T10:00:00Z"),
+    ]);
+    let Ok(Takeout::History(songs)) = parse(file.to_string().as_bytes()) else {
+      panic!("history")
+    };
+    let ids: Vec<&str> = songs.iter().map(|song| song.id.as_str()).collect();
+    assert_eq!(ids, ["bbbbbbbbbbb", "ccccccccccc", "aaaaaaaaaaa"]);
+    assert_eq!(songs[0].times, [songs[0].first, songs[0].last]);
+  }
+
+  #[test]
+  fn only_the_latest_dates_are_kept_and_the_counts_stay_whole() {
+    let song = |id: &str, times: &[i64]| Listened {
+      id: id.into(),
+      plays: times.len() as u64,
+      first: times[0],
+      last: times[times.len() - 1],
+      times: times.to_vec(),
+    };
+    let mut songs = vec![
+      song("aaaaaaaaaaa", &[1, 4, 5]),
+      song("bbbbbbbbbbb", &[2, 3]),
+    ];
+    keep_latest_times(&mut songs, 3);
+    assert_eq!(songs[0].times, [4, 5]);
+    assert_eq!(songs[1].times, [3]);
+    assert_eq!((songs[0].plays, songs[1].plays, songs[1].first), (3, 2, 2));
+  }
+
+  #[test]
+  fn a_history_is_not_cut_at_the_songs_of_one_request() {
+    let rows: Vec<Value> = (0..MAX_SONGS + 10)
+      .map(|n| {
+        entry(
+          "YouTube Music",
+          &format!("https://music.youtube.com/watch?v={n:011}"),
+          "2026-12-01T10:00:00Z",
+        )
+      })
+      .collect();
+    let Ok(Takeout::History(songs)) = parse(Value::from(rows).to_string().as_bytes()) else {
+      panic!("history")
+    };
+    assert_eq!(songs.len(), MAX_SONGS + 10);
   }
 
   #[test]

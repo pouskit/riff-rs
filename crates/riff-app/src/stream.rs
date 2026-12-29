@@ -4,7 +4,7 @@ use crate::backend::{Backend, BackendError, local_url};
 use crate::hls::{self, HlsError};
 use crate::offline::MIN_AUDIO_BYTES;
 use crate::user_data::{Track, is_youtube_id};
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use iced::futures::StreamExt;
 use iced::futures::future::BoxFuture;
 use iced::futures::stream::BoxStream;
@@ -17,6 +17,7 @@ use riff_core::reply::{HeaderLite, Method, Params, Reply};
 use riff_core::services::matching::best_match;
 use riff_core::util::{clean_track_id, strip_youtube_topic};
 use serde_json::Value;
+use std::any::Any;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::fs::File;
@@ -436,14 +437,13 @@ fn stream_parts(reply: Reply) -> Option<Opened> {
 /// Producer loop: reads `[start, total)` in ranges of `shared.k` bytes. `None` when the reader left.
 fn produce(
   shared: &Shared,
-  first: Reply,
+  mut first: Option<Reply>,
   start: u64,
   total: u64,
   open: &OpenRange,
   runtime: &Handle,
 ) -> Option<PipeState> {
   let k = shared.k;
-  let mut first = Some(first);
   let mut pos = start;
   let mut empties = 0u8;
   let mut warned_full = false;
@@ -576,8 +576,9 @@ fn produce(
 }
 
 /// Reader of `[start, total)` made of bounded ranges of `k` bytes; `first` is the already opened first one.
+/// Without it, the producer thread opens it and nothing is waited for here.
 fn chunked_reader(
-  first: Reply,
+  first: Option<Reply>,
   start: u64,
   total: u64,
   k: u64,
@@ -628,7 +629,7 @@ fn chunked_fetch(
   tracing::info!(start, status = reply.status(), "stream: range opened");
   if reply.status() == 206 {
     return Ok(Box::new(chunked_reader(
-      reply,
+      Some(reply),
       start,
       total,
       k,
@@ -735,18 +736,36 @@ fn range_header(start: u64, end: Option<u64>) -> String {
   }
 }
 
+impl CoreRangeFetcher {
+  fn opener(&self) -> OpenRange {
+    let (core, url) = (Arc::clone(&self.core), self.url.clone());
+    Arc::new(move |from, to| {
+      let (core, url) = (Arc::clone(&core), url.clone());
+      Box::pin(async move {
+        proxy_call(&core, Method::Get, &url, Some(range_header(from, Some(to)))).await
+      })
+    })
+  }
+
+  /// The same resource, keeping its first bytes. `None` when it is not read by ranges.
+  fn keeping(&self) -> Option<Arc<KeptFetcher>> {
+    let (chunk, len) = (self.chunk?, self.len?);
+    let runtime = self.runtime.clone();
+    Some(Arc::new(KeptFetcher::new(
+      self.opener(),
+      len,
+      chunk,
+      KEPT_BYTES,
+      runtime,
+    )))
+  }
+}
+
 impl RangeFetcher for CoreRangeFetcher {
   fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>> {
     if let (Some(chunk), Some(len)) = (self.chunk, self.len) {
-      let (core, url) = (Arc::clone(&self.core), self.url.clone());
-      let open: OpenRange = Arc::new(move |from, to| {
-        let (core, url) = (Arc::clone(&core), url.clone());
-        Box::pin(async move {
-          proxy_call(&core, Method::Get, &url, Some(range_header(from, Some(to)))).await
-        })
-      });
       let total = end.unwrap_or(len).min(len);
-      return chunked_fetch(open, start, total, chunk, &self.runtime);
+      return chunked_fetch(self.opener(), start, total, chunk, &self.runtime);
     }
     let range = range_header(start, end);
     let reply = self
@@ -775,6 +794,462 @@ impl RangeFetcher for CoreRangeFetcher {
   fn len(&self) -> Option<u64> {
     self.len
   }
+}
+
+/// Bytes a prepared track keeps in memory.
+const KEPT_BYTES: usize = 512 << 10;
+/// Most an opening may take beyond that. A passage in the middle of a track, such as an extract of a blind test, is
+/// reached from the start of the file, fragment by fragment: all of it is asked for again, about 1 MB a minute.
+const KEPT_OPENING: usize = 4 << 20;
+/// Read past what the opening used, on every request but the last: a voice may read a little further.
+const KEPT_SLACK: usize = 64 << 10;
+/// Kept bytes left under which the rest of the passage is asked for, so that it is there when they run out.
+const KEPT_LEAD: usize = 384 << 10;
+
+/// Bytes of one request while they are recorded.
+struct Taken {
+  start: u64,
+  bytes: Vec<u8>,
+  /// The stream ended there.
+  complete: bool,
+}
+
+struct Recording {
+  taken: Vec<Taken>,
+  /// Bytes to hold in the end, unless the opening alone took more.
+  budget: usize,
+  /// Budget left.
+  left: usize,
+  /// Reader of the latest request the voice has dropped, with the index of its bytes.
+  tail: Option<(usize, Box<dyn Read + Send>)>,
+  /// A request was answered in full: a later range would be read from the start of the file.
+  unranged: bool,
+}
+
+impl Recording {
+  fn push(&mut self, index: usize, data: &[u8]) {
+    let count = data.len().min(self.left);
+    if let Some(taken) = self.taken.get_mut(index) {
+      taken.bytes.extend_from_slice(&data[..count]);
+      self.left -= count;
+    }
+  }
+
+  fn complete(&mut self, index: usize) {
+    if let Some(taken) = self.taken.get_mut(index) {
+      taken.complete = true;
+    }
+  }
+}
+
+struct Block {
+  start: u64,
+  bytes: Bytes,
+  complete: bool,
+  /// Where the listening goes on.
+  passage: bool,
+}
+
+#[derive(Default)]
+struct Kept {
+  recording: Option<Recording>,
+  blocks: Vec<Block>,
+}
+
+fn lock_kept(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+  kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ranged reads that keep the bytes of a first opening, played for nothing, and give them to the next one.
+///
+/// Records until [`KeptFetcher::finish`], then serves. A block is given back once the reading has passed it.
+pub(crate) struct KeptFetcher {
+  open: OpenRange,
+  total: u64,
+  chunk: u64,
+  runtime: Handle,
+  kept: Arc<Mutex<Kept>>,
+}
+
+impl KeptFetcher {
+  fn new(open: OpenRange, total: u64, chunk: u64, budget: usize, runtime: Handle) -> Self {
+    let kept = Arc::new(Mutex::new(Kept {
+      recording: Some(Recording {
+        taken: Vec::new(),
+        budget,
+        left: budget.max(KEPT_OPENING),
+        tail: None,
+        unranged: false,
+      }),
+      blocks: Vec::new(),
+    }));
+    let seen = Arc::clone(&kept);
+    let open: OpenRange = Arc::new(move |from, to| {
+      let (reply, seen) = (open(from, to), Arc::clone(&seen));
+      Box::pin(async move {
+        let reply = reply.await;
+        if reply.as_ref().is_ok_and(|reply| reply.status() != 206)
+          && let Some(recording) = &mut lock_kept(&seen).recording
+        {
+          recording.unranged = true;
+        }
+        reply
+      })
+    });
+    Self {
+      open,
+      total,
+      chunk,
+      runtime,
+      kept,
+    }
+  }
+
+  /// Reads on from the reader the voice left, `most` bytes at most, within the budget.
+  fn extend(&self, most: usize) {
+    let tail = lock_kept(&self.kept)
+      .recording
+      .as_mut()
+      .and_then(|recording| recording.tail.take());
+    let Some((index, mut reader)) = tail else {
+      return;
+    };
+    let mut piece = vec![0u8; PIPE_PIECE];
+    let mut read = 0;
+    loop {
+      let left = lock_kept(&self.kept)
+        .recording
+        .as_ref()
+        .map_or(0, |recording| recording.left);
+      let room = left.min(most - read).min(PIPE_PIECE);
+      if room == 0 {
+        return;
+      }
+      // Without the lock: the network is waited for here.
+      let count = reader.read(&mut piece[..room]);
+      let mut kept = lock_kept(&self.kept);
+      let Some(recording) = &mut kept.recording else {
+        return;
+      };
+      match count {
+        Ok(0) => return recording.complete(index),
+        Ok(count) => {
+          recording.push(index, &piece[..count]);
+          read += count;
+        }
+        Err(_) => return,
+      }
+    }
+  }
+
+  /// End of the opening played for nothing: the budget left, a quarter of it at least, goes to the passage, then
+  /// nothing more is recorded.
+  pub(crate) fn finish(&self) {
+    let passage = lock_kept(&self.kept)
+      .recording
+      .as_mut()
+      .and_then(|recording| {
+        let used = recording.taken.iter().map(|taken| taken.bytes.len()).sum();
+        let budget = recording.budget;
+        recording.left = budget.saturating_sub(used).max(budget / 4);
+        recording.tail.as_ref().map(|(index, _)| *index)
+      });
+    self.extend(usize::MAX);
+    let mut kept = lock_kept(&self.kept);
+    let Some(recording) = kept.recording.take() else {
+      return;
+    };
+    if !recording.unranged {
+      kept.blocks = recording
+        .taken
+        .into_iter()
+        .enumerate()
+        .filter(|(_, taken)| !taken.bytes.is_empty())
+        .map(|(index, taken)| Block {
+          start: taken.start,
+          bytes: taken.bytes.into(),
+          complete: taken.complete,
+          passage: passage == Some(index),
+        })
+        .collect();
+    }
+    drop(kept);
+    // Its reader, if any, is closed without the lock.
+    drop(recording.tail);
+  }
+
+  /// Bytes held.
+  pub(crate) fn kept_len(&self) -> usize {
+    lock_kept(&self.kept)
+      .blocks
+      .iter()
+      .map(|block| block.bytes.len())
+      .sum()
+  }
+
+  /// The kept bytes from `start`, followed by the network. `None` when `start` is in no block.
+  fn served(&self, start: u64, total: u64) -> Option<Served> {
+    let kept = lock_kept(&self.kept);
+    let end_of = |block: &Block| block.start + block.bytes.len() as u64;
+    let block = kept
+      .blocks
+      .iter()
+      .filter(|block| block.start <= start && start < end_of(block))
+      .max_by_key(|block| end_of(block))?;
+    let from = end_of(block).min(total);
+    let to = usize::try_from(from.saturating_sub(start)).ok()?;
+    let skipped = usize::try_from(start - block.start).ok()?;
+    Some(Served {
+      head: block.bytes.slice(skipped..skipped + to),
+      block: block.start,
+      passage: block.passage,
+      from,
+      total: if block.complete { from } else { total },
+      rest: None,
+      released: false,
+      open: Arc::clone(&self.open),
+      chunk: self.chunk,
+      runtime: self.runtime.clone(),
+      kept: Arc::clone(&self.kept),
+    })
+  }
+}
+
+impl Drop for KeptFetcher {
+  fn drop(&mut self) {
+    // An opening that failed leaves a reader whose thread holds `kept`: neither would ever end.
+    let recording = lock_kept(&self.kept).recording.take();
+    drop(recording);
+  }
+}
+
+impl RangeFetcher for KeptFetcher {
+  fn fetch(&self, start: u64, end: Option<u64>) -> io::Result<Box<dyn Read + Send>> {
+    let total = end.unwrap_or(self.total).min(self.total);
+    let recording = lock_kept(&self.kept).recording.is_some();
+    if recording {
+      self.extend(KEPT_SLACK);
+    } else if let Some(mut served) = self.served(start, total) {
+      served.ask_ahead();
+      return Ok(Box::new(served));
+    }
+    let inner = chunked_fetch(
+      Arc::clone(&self.open),
+      start,
+      total,
+      self.chunk,
+      &self.runtime,
+    )?;
+    let mut kept = lock_kept(&self.kept);
+    let Some(recording) = &mut kept.recording else {
+      return Ok(inner);
+    };
+    recording.tail = None;
+    recording.taken.push(Taken {
+      start,
+      bytes: Vec::new(),
+      complete: false,
+    });
+    Ok(Box::new(Recorder {
+      inner: Some(inner),
+      index: recording.taken.len() - 1,
+      kept: Arc::clone(&self.kept),
+    }))
+  }
+
+  fn len(&self) -> Option<u64> {
+    Some(self.total)
+  }
+}
+
+/// Reader that records what goes through it.
+struct Recorder {
+  inner: Option<Box<dyn Read + Send>>,
+  index: usize,
+  kept: Arc<Mutex<Kept>>,
+}
+
+impl Read for Recorder {
+  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    let Some(inner) = &mut self.inner else {
+      return Ok(0);
+    };
+    let count = inner.read(buffer)?;
+    if let Some(recording) = &mut lock_kept(&self.kept).recording {
+      if count == 0 && !buffer.is_empty() {
+        recording.complete(self.index);
+      }
+      recording.push(self.index, &buffer[..count]);
+    }
+    Ok(count)
+  }
+}
+
+impl Drop for Recorder {
+  fn drop(&mut self) {
+    let inner = self.inner.take();
+    if let Some(recording) = &mut lock_kept(&self.kept).recording {
+      recording.tail = inner.map(|inner| (self.index, inner));
+    }
+  }
+}
+
+/// Kept bytes, then the network from where they end.
+struct Served {
+  head: Bytes,
+  /// Start of the block `head` is cut from.
+  block: u64,
+  passage: bool,
+  /// Where the network takes over, and where it stops.
+  from: u64,
+  total: u64,
+  rest: Option<Box<dyn Read + Send>>,
+  released: bool,
+  open: OpenRange,
+  chunk: u64,
+  runtime: Handle,
+  kept: Arc<Mutex<Kept>>,
+}
+
+impl Served {
+  /// Opens the rest on the producer thread, without waiting for it.
+  fn open_rest(&mut self) -> io::Result<()> {
+    if self.rest.is_none() {
+      self.rest = Some(if self.from < self.total {
+        Box::new(chunked_reader(
+          None,
+          self.from,
+          self.total,
+          self.chunk,
+          Arc::clone(&self.open),
+          self.runtime.clone(),
+        )?)
+      } else {
+        Box::new(io::empty())
+      });
+    }
+    Ok(())
+  }
+
+  /// The rest is asked for before it is needed. Only the passage is expected to be read to its end: another
+  /// block waits for less than its slack to be left, which the opening never reaches.
+  fn ask_ahead(&mut self) {
+    let lead = if self.passage {
+      KEPT_LEAD
+    } else {
+      KEPT_SLACK / 4
+    };
+    // A thread that cannot start now is asked for again at the junction, which reports it.
+    if self.head.len() <= lead {
+      let _ = self.open_rest();
+    }
+  }
+
+  fn release(&mut self) {
+    if std::mem::replace(&mut self.released, true) {
+      return;
+    }
+    let (passage, start) = (self.passage, self.block);
+    lock_kept(&self.kept)
+      .blocks
+      .retain(|block| !passage && (block.passage || block.start != start));
+  }
+}
+
+impl Read for Served {
+  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    if buffer.is_empty() {
+      return Ok(0);
+    }
+    if !self.head.is_empty() {
+      let count = buffer.len().min(self.head.len());
+      self.head.copy_to_slice(&mut buffer[..count]);
+      self.ask_ahead();
+      return Ok(count);
+    }
+    self.open_rest()?;
+    self.head = Bytes::new();
+    self.release();
+    match &mut self.rest {
+      Some(rest) => rest.read(buffer),
+      None => Ok(0),
+    }
+  }
+}
+
+/// Time the opening played for nothing may take.
+const WARM_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A track resolved before it is asked for.
+#[derive(Debug, Clone)]
+pub struct Prepared {
+  pub playable: Playable,
+  /// Expiry of its address, in Unix seconds.
+  pub expires: Option<u64>,
+}
+
+fn expire_of(url: &str) -> Option<u64> {
+  Url::parse(url)
+    .ok()?
+    .query_pairs()
+    .find(|(key, _)| key == "expire")
+    .and_then(|(_, value)| value.parse().ok())
+}
+
+/// Bytes a source holds from having been prepared.
+pub(crate) fn kept_len(source: &Source) -> usize {
+  match source {
+    Source::Http(fetcher) => (&**fetcher as &dyn Any)
+      .downcast_ref::<KeptFetcher>()
+      .map_or(0, KeptFetcher::kept_len),
+    _ => 0,
+  }
+}
+
+/// Plays the opening of `kept` for nothing. A thread of its own: it blocks on the network, and closing the
+/// app must not wait for it. A panic there only drops the sender.
+async fn warm_kept(kept: Arc<KeptFetcher>, start: Duration) -> Result<(), ResolveError> {
+  let (done, warmed) = tokio::sync::oneshot::channel();
+  std::thread::Builder::new()
+    .name("riff-prepare".to_string())
+    .spawn(move || {
+      let source = Source::Http(Arc::clone(&kept) as Arc<dyn RangeFetcher>);
+      let result = riff_audio::warm(&source, start).map(|()| kept.finish());
+      let _ = done.send(result.is_ok());
+    })
+    .map_err(|_| "Could not prepare the track")?;
+  match tokio::time::timeout(WARM_TIMEOUT, warmed).await {
+    Ok(Ok(true)) => Ok(()),
+    _ => Err("Could not prepare the track".into()),
+  }
+}
+
+/// [`resolve_source`], then the opening of the stream from `start`, whose bytes stay in memory. Only a host
+/// read by ranges keeps bytes: any other source is only resolved.
+///
+/// # Errors
+/// Those of [`resolve_source`], or a stream that does not open.
+pub(crate) async fn prepare_source(
+  backend: Arc<Backend>,
+  track: Track,
+  options: ResolveOptions,
+  start: Duration,
+) -> Result<Prepared, ResolveError> {
+  let resolution = resolve_source(backend, track, options.clone());
+  let mut playable = tokio::time::timeout(options.timeout(), resolution)
+    .await
+    .unwrap_or_else(|_| Err("Stream request timed out".into()))?;
+  let mut expires = None;
+  if let Source::Http(fetcher) = &playable.source
+    && let Some(core) = (&**fetcher as &dyn Any).downcast_ref::<CoreRangeFetcher>()
+  {
+    expires = expire_of(&core.url);
+    if let Some(kept) = core.keeping() {
+      warm_kept(Arc::clone(&kept), start).await?;
+      playable.source = Source::Http(kept);
+    }
+  }
+  Ok(Prepared { playable, expires })
 }
 
 /// File path of a local track: plain path or `file:` URL.
@@ -1671,6 +2146,297 @@ mod tests {
     (out, failed)
   }
 
+  /// Bytes where an offset or a lost byte shows.
+  fn noise(len: usize) -> &'static [u8] {
+    let mut state = 0x2545_F491u32;
+    let bytes: Vec<u8> = (0..len)
+      .map(|_| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 24) as u8
+      })
+      .collect();
+    bytes.leak()
+  }
+
+  fn kept_over(
+    data: &'static [u8],
+    budget: usize,
+    chunk: u64,
+    runtime: &tokio::runtime::Runtime,
+    asked: &Asked,
+  ) -> Arc<KeptFetcher> {
+    let open = scripted_open(asked, move |_, a, b| whole(data, a, b));
+    Arc::new(KeptFetcher::new(
+      open,
+      data.len() as u64,
+      chunk,
+      budget,
+      runtime.handle().clone(),
+    ))
+  }
+
+  /// One opening as a voice does it: the header, then `len` bytes of the passage at `at`.
+  fn opening(kept: &KeptFetcher, at: u64, len: usize) {
+    let mut piece = vec![0u8; 700];
+    kept.fetch(0, None).unwrap().read_exact(&mut piece).unwrap();
+    let mut passage = kept.fetch(at, None).unwrap();
+    passage.read_exact(&mut vec![0u8; len]).unwrap();
+  }
+
+  #[test]
+  fn a_passage_reached_from_the_start_of_the_file_is_kept_whole() {
+    let runtime = mt_runtime();
+    let data = noise(600_000);
+    let budget = 100_000;
+    let asked = Asked::default();
+    let kept = kept_over(data, budget, 16_384, &runtime, &asked);
+    let read = 400_000;
+    let opening = || {
+      let mut bytes = vec![0u8; read];
+      let mut reader = kept.fetch(0, None).unwrap();
+      reader.read_exact(&mut bytes).unwrap();
+      assert!(bytes == data[..read]);
+      reader
+    };
+    drop(opening());
+    kept.finish();
+    assert_eq!(kept.kept_len(), read + budget / 4);
+    let before = asked.lock().unwrap().len();
+    let mut rest = opening();
+    let again = asked.lock().unwrap()[before..].to_vec();
+    assert!(
+      again
+        .iter()
+        .all(|range| range.0 >= (read + budget / 4) as u64),
+      "{again:?}"
+    );
+    let mut end = Vec::new();
+    rest.read_to_end(&mut end).unwrap();
+    assert!(end == data[read..]);
+  }
+
+  #[test]
+  fn kept_bytes_then_the_network_give_the_file_from_any_start() {
+    let runtime = mt_runtime();
+    let data = noise(300_000);
+    let budget = 100_000;
+    let passage = 100_000u64;
+    let in_header = 700 + KEPT_SLACK as u64;
+    for start in [
+      0,
+      1,
+      699,
+      in_header - 1,
+      in_header,
+      passage - 1,
+      passage,
+      passage + 1,
+      passage + 20_000,
+      passage + (budget - KEPT_SLACK - 700) as u64 - 1,
+      passage + (budget - KEPT_SLACK - 700) as u64,
+      250_000,
+      299_999,
+    ] {
+      let kept = kept_over(data, budget, 16_384, &runtime, &Asked::default());
+      opening(&kept, passage, 2_000);
+      kept.finish();
+      assert_eq!(kept.kept_len(), budget);
+      let (out, failed) = drain(kept.fetch(start, None).unwrap());
+      assert!(!failed, "start {start}");
+      assert_eq!(out.len(), data.len() - start as usize, "start {start}");
+      assert!(out == data[start as usize..], "start {start}");
+    }
+  }
+
+  #[test]
+  fn the_budget_holds_and_the_rest_is_asked_before_the_junction() {
+    let runtime = mt_runtime();
+    let data = noise(2 << 20);
+    let asked = Asked::default();
+    let kept = kept_over(data, KEPT_BYTES, CHUNK_BYTES, &runtime, &asked);
+    opening(&kept, 600_000, 3_000);
+    kept.finish();
+    assert_eq!(kept.kept_len(), KEPT_BYTES);
+    let end = 600_000 + (KEPT_BYTES - 700 - KEPT_SLACK) as u64;
+    asked.lock().unwrap().clear();
+    // What the opening reads again asks nothing.
+    let mut piece = vec![0u8; 700];
+    kept.fetch(0, None).unwrap().read_exact(&mut piece).unwrap();
+    let mut passage = kept.fetch(600_000, None).unwrap();
+    passage.read_exact(&mut vec![0u8; 3_000]).unwrap();
+    assert_eq!(*asked.lock().unwrap(), vec![]);
+    // Far before the junction, the rest is on its way.
+    let near = (end - 600_000) as usize - KEPT_LEAD;
+    passage.read_exact(&mut vec![0u8; near]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.lock().unwrap().is_empty() && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+      asked.lock().unwrap().first(),
+      Some(&(end, end + CHUNK_BYTES))
+    );
+    // Past the junction, the blocks are given back.
+    passage.read_exact(&mut vec![0u8; KEPT_LEAD + 1]).unwrap();
+    assert_eq!(kept.kept_len(), 0);
+  }
+
+  #[test]
+  fn a_listening_that_goes_on_in_another_block_asks_its_rest_in_time() {
+    let runtime = mt_runtime();
+    let data = noise(300_000);
+    let asked = Asked::default();
+    let kept = kept_over(data, 100_000, 16_384, &runtime, &asked);
+    opening(&kept, 100_000, 2_000);
+    kept.finish();
+    asked.lock().unwrap().clear();
+    let end = 700 + KEPT_SLACK;
+    let mut header = kept.fetch(0, None).unwrap();
+    let mut out = vec![0u8; end - KEPT_SLACK / 4];
+    header.read_exact(&mut out).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while asked.lock().unwrap().is_empty() && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    let first = asked.lock().unwrap().first().copied();
+    assert_eq!(first, Some((end as u64, end as u64 + 16_384)));
+    out.extend(drain(header).0);
+    assert!(out == data);
+  }
+
+  #[test]
+  fn a_title_shorter_than_the_budget_is_kept_whole() {
+    let runtime = mt_runtime();
+    let data = noise(50_000);
+    let asked = Asked::default();
+    let kept = kept_over(data, KEPT_BYTES, 16_384, &runtime, &asked);
+    opening(&kept, 20_000, 100);
+    kept.finish();
+    asked.lock().unwrap().clear();
+    let (out, failed) = drain(kept.fetch(20_000, None).unwrap());
+    assert!(!failed);
+    assert!(out == data[20_000..]);
+    assert_eq!(*asked.lock().unwrap(), vec![]);
+  }
+
+  #[test]
+  fn a_server_without_ranges_keeps_nothing() {
+    let runtime = mt_runtime();
+    let open: OpenRange = Arc::new(|_, _| {
+      Box::pin(async {
+        Ok(Reply::Stream {
+          status: 200,
+          headers: Vec::new(),
+          body: stream::iter([Ok(Bytes::from_static(TEN))]).boxed(),
+        })
+      })
+    });
+    let kept = KeptFetcher::new(open, 10, 4, 8, runtime.handle().clone());
+    read_all(kept.fetch(2, None).unwrap());
+    kept.finish();
+    assert_eq!(kept.kept_len(), 0);
+    assert_eq!(read_all(kept.fetch(3, None).unwrap()), TEN[3..]);
+  }
+
+  #[test]
+  fn a_network_lost_after_the_kept_bytes_fails_after_them() {
+    let runtime = mt_runtime();
+    let data = noise(200_000);
+    let asked = Asked::default();
+    let open = scripted_open(&asked, move |_, a, b| {
+      if a >= 30_000 {
+        refused(403, None)
+      } else {
+        whole(data, a, b)
+      }
+    });
+    let kept = KeptFetcher::new(open, 200_000, 10_000, 30_000, runtime.handle().clone());
+    let mut first = kept.fetch(0, None).unwrap();
+    first.read_exact(&mut [0u8; 100]).unwrap();
+    drop(first);
+    kept.finish();
+    let (out, failed) = drain(kept.fetch(0, None).unwrap());
+    assert!(failed);
+    assert!(out == data[..30_000]);
+  }
+
+  /// The fragmented m4a of the `riff-audio` fixtures.
+  fn fragmented() -> &'static [u8] {
+    let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../riff-audio/tests/data/hls/");
+    ["init.mp4", "seg0.m4s", "seg1.m4s", "seg2.m4s", "seg3.m4s"]
+      .iter()
+      .flat_map(|name| std::fs::read(format!("{data}{name}")).unwrap())
+      .collect::<Vec<u8>>()
+      .leak()
+  }
+
+  #[test]
+  fn a_prepared_stream_opens_in_the_middle_without_a_request() {
+    let runtime = mt_runtime();
+    let data = fragmented();
+    let asked = Asked::default();
+    let middle = Duration::from_millis(1500);
+    let decode = |source: &Source| {
+      let mut decoder = riff_audio::decode::Decoder::open(source).unwrap();
+      decoder.seek(middle).unwrap();
+      let mut out = Vec::new();
+      while decoder.next_block(&mut out).unwrap().is_some() {}
+      out
+    };
+    let kept = kept_over(data, KEPT_BYTES, CHUNK_BYTES, &runtime, &asked);
+    runtime
+      .block_on(warm_kept(Arc::clone(&kept), middle))
+      .unwrap();
+    // What the opening costs without preparation, then with it.
+    let without = asked.lock().unwrap().len();
+    asked.lock().unwrap().clear();
+    let source = Source::Http(Arc::clone(&kept) as Arc<dyn RangeFetcher>);
+    riff_audio::warm(&source, middle).unwrap();
+    let with = asked.lock().unwrap().len();
+    println!("requests at the opening: {without} without, {with} prepared");
+    assert!(without >= 2, "{without}");
+    assert_eq!(with, 0);
+    assert!(decode(&source) == decode(&Source::from(data.to_vec())));
+  }
+
+  #[test]
+  fn dropping_an_unfinished_recording_ends_its_producer() {
+    let runtime = mt_runtime();
+    let asked = Asked::default();
+    let kept = kept_over(noise(100_000), KEPT_BYTES, 4_096, &runtime, &asked);
+    let mut reader = kept.fetch(0, None).unwrap();
+    reader.read_exact(&mut [0u8; 10]).unwrap();
+    drop(reader);
+    drop(kept);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Arc::strong_count(&asked) > 1 && Instant::now() < deadline {
+      std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(Arc::strong_count(&asked), 1);
+  }
+
+  #[test]
+  fn an_opening_that_fails_is_reported() {
+    let runtime = mt_runtime();
+    let kept = kept_over(
+      noise(5_000),
+      KEPT_BYTES,
+      CHUNK_BYTES,
+      &runtime,
+      &Asked::default(),
+    );
+    assert!(runtime.block_on(warm_kept(kept, Duration::ZERO)).is_err());
+  }
+
+  #[test]
+  fn the_expiry_of_an_address_is_read() {
+    assert_eq!(
+      expire_of("https://a.googlevideo.com/v?expire=17&x=1"),
+      Some(17)
+    );
+    assert_eq!(expire_of("https://a.googlevideo.com/v"), None);
+  }
+
   #[test]
   fn bounded_ranges_cover_the_title_exactly() {
     let runtime = mt_runtime();
@@ -1744,7 +2510,7 @@ mod tests {
     let asked = Asked::default();
     let open = scripted_open(&asked, |_, a, b| whole(&BIG, a, b));
     let first = first_of(&open, &runtime, 0, 4, 40);
-    let reader = chunked_reader(first, 0, 40, 4, open, runtime.handle().clone()).unwrap();
+    let reader = chunked_reader(Some(first), 0, 40, 4, open, runtime.handle().clone()).unwrap();
     // Wait for the condition (two ranges buffered), not for a fixed delay; the deadline only bounds a hang.
     let deadline = Instant::now() + Duration::from_secs(10);
     while reader.unread() < 8 {
@@ -1865,7 +2631,7 @@ mod tests {
       }
     });
     let first = first_of(&open, &runtime, 0, 4, 40);
-    let reader = chunked_reader(first, 0, 40, 4, open, runtime.handle().clone()).unwrap();
+    let reader = chunked_reader(Some(first), 0, 40, 4, open, runtime.handle().clone()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while reader.unread() < 8 {
       assert!(

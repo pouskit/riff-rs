@@ -1312,6 +1312,21 @@ pub const UI_KEYS: &[&str] = &[
   "Waiting for the others…",
   "{n} answered",
   "Ranking",
+  "Where did you mostly listen?",
+  "This computer",
+  "My phone",
+  "Both",
+  "Listening history",
+  "1 listen from {first} to {last}",
+  "{count} listens from {first} to {last}",
+  "Imported 1 listen.",
+  "Imported {count} listens.",
+  "Too many listens (1,000,000 at most)",
+  "Riff could not write your listening history. It was left as it was.",
+  "Your listening history is still being read. Try again in a moment.",
+  "For your listening history, ask on the same Privacy page for “Account data” (the last year) or “Extended streaming history” (every listen), then pick those .json files too. Nothing is sent.",
+  "Riff adds 1 song to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time.",
+  "Riff adds {count} songs to your history. Up to {rest} more are then sent to YouTube Music to be named, a few at a time.",
 ];
 
 const ENGLISH: &str = "en";

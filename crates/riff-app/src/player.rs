@@ -1075,6 +1075,12 @@ impl PlayerState {
     triggers
   }
 
+  /// Enough of the current track has been heard to prepare the next one.
+  #[must_use]
+  pub(crate) fn prepare_due(&self) -> bool {
+    self.prepared
+  }
+
   /// The track [`PlayerState::advance`] will play; `None` at the end of the queue, where it is not known.
   #[must_use]
   pub fn upcoming(&self, blocked: &dyn Fn(&Track) -> bool) -> Option<&Track> {

@@ -797,6 +797,11 @@ impl App {
     taste.touched = true;
   }
 
+  /// More listens came in, none of them a choice: the engine is built again before the next question.
+  pub(crate) const fn taste_stale(&mut self) {
+    self.taste.built = None;
+  }
+
   /// The files of the log are about to be replaced: nothing reads them until [`App::taste_release`].
   pub(crate) const fn taste_hold(&mut self) {
     self.taste.held += 1;

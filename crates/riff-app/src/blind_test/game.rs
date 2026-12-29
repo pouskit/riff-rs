@@ -573,23 +573,31 @@ impl App {
     Vec::new()
   }
 
-  /// Searches for the next extract, or fills the cache of its stream.
+  /// Searches for the next extract, or prepares it.
   fn blind_prefetch(&mut self) -> Option<Effect> {
     let game = self.blind.as_ref()?;
     let index = *game.plan.get(game.round + 1)?;
+    if !game.sources.contains_key(&index) && self.direct_source(game.track(index)?).is_none() {
+      return self.blind_lookup(index);
+    }
+    self.prepare_ready()
+  }
+
+  /// The source of the extract after the one being heard, once known, and where it is heard from. A guest
+  /// does not know it.
+  pub(crate) fn blind_upcoming(&self) -> Option<(Track, Duration)> {
+    let game = self
+      .blind
+      .as_ref()
+      .filter(|game| !game.guest && matches!(game.phase, Phase::Playing | Phase::Reveal))?;
+    let index = *game.plan.get(game.round + 1)?;
+    let real = game.track(index)?;
     let source = match game.sources.get(&index) {
       Some(Source::Ready(source)) => (**source).clone(),
       Some(_) => return None,
-      None => {
-        let real = game.track(index)?;
-        match self.direct_source(real) {
-          Some(source) => source,
-          None => return self.blind_lookup(index),
-        }
-      }
+      None => self.direct_source(real)?,
     };
-    (!source.is_local() && !source.is_cached)
-      .then(|| crate::update::prefetch_effect(&source, &self.data.platform))
+    Some((source, start_of(real)))
   }
 
   /// Engine events during a game. `None`: the usual handling.
@@ -789,6 +797,7 @@ impl App {
 
   /// End of the game: the queue, the track and the position from before come back, paused.
   pub(crate) fn blind_finish(&mut self) -> Vec<Effect> {
+    self.ready = None;
     let mut effects: Vec<Effect> = self.blind_end().into_iter().collect();
     let Some(game) = self.blind.as_mut() else {
       return effects;
@@ -817,6 +826,7 @@ impl App {
 
   /// Something else plays: the game is over, and what was before it is not brought back.
   pub(crate) fn blind_abort(&mut self) -> Vec<Effect> {
+    self.ready = None;
     let effects = self.blind_end().into_iter().collect();
     let Some(game) = self.blind.as_mut() else {
       return effects;

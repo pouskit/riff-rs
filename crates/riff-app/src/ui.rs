@@ -3,7 +3,7 @@
 use crate::explore::{ExploreMessage, ExploreState, ExploreStrip, MoodState};
 use crate::library_search::LibraryHit;
 use crate::search_bar::Card;
-use crate::stream::{Playable, ResolveError};
+use crate::stream::{Playable, Prepared, ResolveError};
 use crate::user_data::{AlbumKind, DailyMixes, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use crate::widgets::list_focus::{RowKey, Shown};
@@ -559,6 +559,8 @@ pub enum Modal {
   Tools,
   Download,
   Import(crate::manage::ImportKind),
+  /// "Where did you mostly listen?" before a Takeout history.
+  ListenDevice,
   /// Report of an import from Riff or from a `.rfacc` account: key names only, never values.
   ImportReport(Box<crate::import_report::ImportReport>),
   /// "Choose another version". `token`: the search of another opening is ignored.
@@ -675,6 +677,11 @@ pub enum PlayerMessage {
   NextResolved {
     id: u64,
     result: Result<Playable, ResolveError>,
+  },
+  /// Reply of [`crate::app::Effect::Prepare`].
+  Prepared {
+    id: u64,
+    result: Result<Prepared, ResolveError>,
   },
   AutoplayReady(Box<AutoplayFound>),
   PlayMyWave,

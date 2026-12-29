@@ -8,7 +8,7 @@ use riff_core::services::takeout::Listened;
 use riff_taste::{End, Moment};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 pub const FILE_NAME: &str = "listen-stats.json";
@@ -164,13 +164,20 @@ impl ListenStats {
     }
   }
 
-  /// Listens of a Takeout history. Only for songs without any listen here: importing twice counts once.
+  /// Listens of an imported history. Only for songs without any listen here: importing twice counts once.
   pub fn import_listens(&mut self, tracks: &[Track], listened: &[Listened], platform: &str) {
+    let by_id: HashMap<&str, &Listened> = listened
+      .iter()
+      .map(|song| (song.id.as_str(), song))
+      .collect();
     for track in tracks {
-      let Some(heard) = listened
-        .iter()
-        .find(|song| track.id.as_deref() == Some(song.id.as_str()))
-      else {
+      // A Spotify title goes by its canonical id.
+      let heard = track
+        .id
+        .as_deref()
+        .and_then(|video| by_id.get(video))
+        .or_else(|| by_id.get(track.canonical_id(platform).as_str()));
+      let Some(heard) = heard else {
         continue;
       };
       if let Some(stat) = self.entry(track, platform)

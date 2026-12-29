@@ -620,16 +620,90 @@ fn a_track_without_a_video_is_searched_for_before_it_plays_and_the_next_one_ahea
       video: Some("lmnopqrstuv".to_string()),
     },
   );
-  assert!(
-    effects.iter().any(|effect| matches!(
-      effect,
-      Effect::CoreJson {
-        path: "/api/prefetch",
-        ..
-      }
-    )),
+  assert_eq!(
+    prepared(&effects).expect("preparation").1,
+    "lmnopqrstuv",
     "{effects:?}"
   );
+}
+
+/// The id of a preparation and the video it opens.
+pub(super) fn prepared(effects: &[Effect]) -> Option<(u64, String)> {
+  effects.iter().find_map(|effect| match effect {
+    Effect::Prepare { id, track, .. } => Some((*id, track.id.clone().unwrap_or_default())),
+    _ => None,
+  })
+}
+
+#[test]
+fn the_next_extract_is_prepared_and_served_without_naming_it() {
+  let mut app = app_with((0..6).map(track).collect());
+  let mut told = start(&mut app);
+  // Nothing before the current extract is heard.
+  told.extend(resolved(&mut app, Ok(())));
+  assert_eq!(prepared(&told), None);
+  assert_eq!(prepared(&loaded(&mut app)), None);
+  let images = app.wanted_images();
+  let effects = heard(&mut app, 0.0);
+  let (id, video) = prepared(&effects).expect("preparation");
+  let next = game(&app).plan[game(&app).round + 1];
+  let real = game(&app).draw.pool[next].track.clone();
+  assert_eq!(real.id.as_deref(), Some(video.as_str()));
+  let Some(Effect::Prepare { track, start, .. }) = effects
+    .iter()
+    .find(|effect| matches!(effect, Effect::Prepare { .. }))
+  else {
+    panic!("{effects:?}");
+  };
+  assert_eq!((&track.title, &track.artist), (&None, &None));
+  assert_eq!(*start, crate::blind_test::start_of(&real));
+  told.extend(
+    effects
+      .into_iter()
+      .filter(|effect| !matches!(effect, Effect::Prepare { .. })),
+  );
+  told.extend(app.update(Message::Player(PlayerMessage::Prepared {
+    id,
+    result: Ok(crate::stream::Prepared {
+      playable: AudioSource::File("next".into()).into(),
+      expires: None,
+    }),
+  })));
+  let told = format!("{told:?} {} {:?}", outside(&mut app), app.ready);
+  assert!(!told.contains(&video), "{told}");
+  silent_outside(&mut app);
+  // The list itself may show the cover of any of its tracks: what counts is that nothing is asked for more.
+  assert_eq!(app.wanted_images(), images);
+  heard(&mut app, 16.0);
+  let effects = heard(&mut app, 30.0);
+  assert!(
+    effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::ServeTrack { .. })),
+    "{effects:?}"
+  );
+  assert_eq!(resolved_track(&effects), None);
+}
+
+fn silent_outside(app: &mut App) {
+  let outside = outside(app);
+  for (title, artist) in NAMES {
+    assert!(
+      !outside.contains(title) && !outside.contains(artist),
+      "{outside}"
+    );
+  }
+}
+
+#[test]
+fn a_finished_game_throws_the_prepared_extract_away() {
+  let mut app = app_with((0..6).map(track).collect());
+  start(&mut app);
+  resolved(&mut app, Ok(()));
+  prepared(&sound(&mut app)).expect("preparation");
+  assert!(app.ready.is_some());
+  blind(&mut app, BlindMessage::Stop);
+  assert!(app.ready.is_none());
 }
 
 fn lookup(effects: &[Effect]) -> (u64, usize) {

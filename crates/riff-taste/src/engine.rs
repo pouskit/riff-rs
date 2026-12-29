@@ -23,6 +23,8 @@ pub(crate) const HEARD_AHEAD: i64 = 366 * DAY_MS;
 const ASKED_BACK: i64 = 5 * 366 * DAY_MS;
 /// Choices learned again by a replay: what came before them is forgotten by then.
 const REPLAYED: usize = 3000;
+/// Times the worlds are made again during a replay, at most or so.
+const RENEWED: i64 = 50;
 
 /// What a question is answered from.
 pub(crate) struct Asked<'a> {
@@ -108,6 +110,9 @@ impl Engine {
     let to_learn = |l: &Listen| l.start.ms > since_ms && l.start.ms >= oldest && teaches(l, &[]);
     let choices = listens.iter().rev().filter(|l| to_learn(l));
     let first = choices.take(REPLAYED).last().map(|l| l.start.ms);
+    // Every day, as when the choices were made, unless they span too many.
+    let span = config.origin.saturating_sub(first.unwrap_or(config.origin));
+    let days = (span / DAY_MS / RENEWED).max(1);
     for listen in &listens {
       table.intern(&listen.song);
     }
@@ -144,6 +149,7 @@ impl Engine {
         engine.state.settle(&engine.table, config, None);
       }
       if first.is_some_and(|first| listen.start.ms >= first) {
+        engine.worlds.renew(&engine.table, &engine.state, days);
         engine.lesson(listen, &[]);
       }
       engine.take(listen);
@@ -171,6 +177,7 @@ impl Engine {
     self.table.intern(&listen.song);
     self.state.grow(&self.table);
     self.take(listen);
+    self.worlds.renew(&self.table, &self.state, 1);
   }
 
   /// Whether the title and the length of a song are known: what a listen of it is worth depends on them.
@@ -360,6 +367,7 @@ impl Engine {
       worlds: &self.worlds,
       current: asked.current,
       places,
+      at: &asked.at,
     };
     list::fill(pool, &caps, twice, &mut rng)
       .into_iter()
@@ -392,6 +400,7 @@ impl Engine {
       worlds: &self.worlds,
       current,
       places,
+      at: &at,
     };
     fresh::picks(&self.table, &caps, &at, now)
   }

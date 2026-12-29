@@ -3,18 +3,23 @@
 use crate::account_worker::{AccountLikes, PageError, Verb};
 use crate::app::{App, Effect, Message};
 use crate::import_report::ImportReport;
+use crate::library;
+use crate::listen_log::{ImportFailure, ImportFrom, Imported};
+use crate::past_listens::{Mostly, Past, library_of};
 use crate::screens::Screen;
 use crate::settings::{LegacyStorage, NativeSettings};
 use crate::ui::{Modal, PlayerMessage, ReplyTag};
 use crate::user_data::{Playlist, Track, UserData};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::toast::ToastKind;
-use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library};
+use crate::ytm_sync::{HISTORY_UNREAD, HISTORY_UNWRITTEN, songs};
+use riff_core::import_files::{ExportSource, FilesRead, ImportError, Library, Played};
 use riff_core::net::system_proxy::{self, SystemProxy};
 use riff_core::services::tools::{Tool, ToolState};
 use riff_core::util::{nested_over, now_millis, too_many_values};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Interval for reading the installation state.
@@ -294,6 +299,24 @@ pub struct ImportUi {
   /// `Liked songs` and `Playlists` checkboxes.
   pub likes: bool,
   pub playlists: bool,
+  /// Listens of the Spotify history files chosen, their first and last day.
+  pub played: Arc<Vec<Played>>,
+  pub days: (String, String),
+  /// `Listening history` switch.
+  pub history: bool,
+  /// The files do not tell the device: asked before the import, nothing chosen in advance.
+  pub asks_device: bool,
+  pub mostly: Option<Mostly>,
+  /// What the import of the likes and playlists added, said again with the listens.
+  pub added: Option<String>,
+}
+
+impl ImportUi {
+  /// The import button waits for the device question.
+  #[must_use]
+  pub fn unanswered(&self) -> bool {
+    self.history && self.asks_device && self.mostly.is_none() && !self.played.is_empty()
+  }
 }
 
 /// Compte Spotify.
@@ -342,6 +365,11 @@ pub struct YoutubeUi {
   pub takeout_busy: bool,
   /// Songs of the Takeout file, until the user confirms.
   pub takeout: Option<Box<crate::ytm_sync::TakeoutSongs>>,
+  /// What the question about a Takeout history says.
+  pub takeout_body: String,
+  /// Songs of the history still to name, and the number of its import.
+  pub takeout_rest: Option<Box<crate::ytm_sync::TakeoutRest>>,
+  pub takeout_token: u64,
 }
 
 impl YoutubeUi {
@@ -491,6 +519,15 @@ pub enum ManageMessage {
   /// `None`: no file chosen.
   TakeoutRead(Option<Result<Box<crate::ytm_sync::TakeoutSongs>, String>>),
   TakeoutApply,
+  /// "Where did you mostly listen?" of a Takeout history, which confirms it.
+  TakeoutListens(Mostly),
+  /// A minute after a request for names: the next one.
+  TakeoutNext(u64),
+  /// Names of one request, and whether all could be looked up; `None`: it failed.
+  TakeoutNamed(u64, Option<(Vec<Track>, bool)>),
+  /// "Listening history" switch and question of the Spotify files.
+  ImportHistory(bool),
+  ImportMostly(Mostly),
   // Stockage.
   /// A copy was made: the list is read again if it was shown.
   RefreshBackups,
@@ -982,10 +1019,105 @@ impl App {
     count
   }
 
+  /// A history file went into the archive: the log in memory, the history and the statistics follow.
+  pub(crate) fn past_imported(
+    &mut self,
+    from: ImportFrom,
+    done: Result<Box<Imported>, ImportFailure>,
+  ) -> Vec<Effect> {
+    let mut imported = match done {
+      Ok(imported) if !imported.cancel.is_set() => imported,
+      done => {
+        let cancelled = !matches!(done, Err(ImportFailure::Unwritable));
+        self.past_refused(from, cancelled);
+        return Vec::new();
+      }
+    };
+    let mut effects = self.listens_imported(&mut imported);
+    // The choices of the listener are in the first part: the later names of a Takeout history bring none.
+    if matches!(from, ImportFrom::TakeoutRest(_)) {
+      self.taste_stale();
+    } else {
+      self.taste_replaced();
+    }
+    if !imported.tracks.is_empty() {
+      self
+        .data
+        .import_history(&imported.tracks, &imported.listened);
+      let platform = self.data.platform.clone();
+      self
+        .stats
+        .import_listens(&imported.tracks, &imported.listened, &platform);
+      effects.push(self.data_changed());
+      effects.push(self.stats_write());
+    }
+    if let ImportFrom::TakeoutRest(token) = from {
+      effects.extend(self.takeout_later(token));
+      return effects;
+    }
+    let listens = songs(
+      &self.i18n,
+      imported.count,
+      "Imported 1 listen.",
+      "Imported {count} listens.",
+    );
+    effects.push(Effect::Toast(listens.clone(), ToastKind::Success));
+    if from == ImportFrom::Takeout {
+      let youtube = &mut self.ui.manage.youtube;
+      youtube.takeout_busy = false;
+      youtube.progress = Progress::Done(listens);
+      effects.extend(self.takeout_first_logged(&imported.unnamed));
+    } else {
+      let import = &mut self.ui.manage.import;
+      // Opened again meanwhile: that window has its own state.
+      if import.progress == Progress::Running {
+        import.progress = Progress::Done(match import.added.take() {
+          Some(added) => format!("{added}. {listens}"),
+          None => listens,
+        });
+      }
+    }
+    effects
+  }
+
+  /// Nothing was written, or the log was cleared meanwhile.
+  fn past_refused(&mut self, from: ImportFrom, cancelled: bool) {
+    let failed = || Progress::Failed(self.i18n.t(HISTORY_UNWRITTEN));
+    let progress = if cancelled { Progress::Idle } else { failed() };
+    match from {
+      ImportFrom::Takeout => {
+        let youtube = &mut self.ui.manage.youtube;
+        youtube.takeout_busy = false;
+        youtube.takeout_rest = None;
+        youtube.progress = progress;
+      }
+      // Without a blocking message: importing the file again takes up what is missing.
+      ImportFrom::TakeoutRest(token) => {
+        let rest = &mut self.ui.manage.youtube.takeout_rest;
+        rest.take_if(|rest| rest.token == token);
+      }
+      ImportFrom::Spotify => {
+        let import = &mut self.ui.manage.import;
+        if import.progress == Progress::Running {
+          import.progress = progress;
+        }
+      }
+    }
+  }
+
   /// `handleSpotifyFileImport` et `handleAppleImportAction` (file mode). No matching
   /// by search: a track without an ID is searched on playback.
   fn import_exported_files(&mut self, kind: ImportKind) -> Vec<Effect> {
     let import = &self.ui.manage.import;
+    if import.progress == Progress::Running || import.unanswered() {
+      return Vec::new();
+    }
+    let history = kind == ImportKind::Spotify && import.history && !import.played.is_empty();
+    if history && self.journal.read_log().is_none() {
+      let message = self.i18n.t(HISTORY_UNREAD);
+      self.ui.manage.import.progress = Progress::Failed(message);
+      return Vec::new();
+    }
     let export = &import.export;
     let (likes, playlists, missing) = if kind == ImportKind::Apple {
       let (has_likes, has_playlists) = (!export.likes.is_empty(), !export.playlists.is_empty());
@@ -1002,7 +1134,7 @@ impl App {
           "No tracks selected or found to import",
         )
       }
-    } else if !import.likes && !import.playlists {
+    } else if !import.likes && !import.playlists && !history {
       let message = self.i18n.t("Select at least Liked songs or Playlists");
       self.ui.manage.import.progress = Progress::Failed(message);
       return Vec::new();
@@ -1013,24 +1145,44 @@ impl App {
         "No tracks found in the selected files",
       )
     };
-    if export.track_count(likes, playlists) == 0 {
+    let tracks = export.track_count(likes, playlists);
+    if tracks == 0 && !history {
       let message = self.i18n.t(missing);
       self.ui.manage.import.progress = Progress::Failed(message);
       return Vec::new();
     }
     let value = export.to_value(likes, playlists);
-    let before = self.backup_before_import();
-    let (liked, lists) = self.apply_library(&value);
-    let message = format!(
-      "{liked} {}, {lists} {}",
-      self.i18n.t("liked tracks"),
-      self.i18n.t("playlists")
-    );
+    let mut effects = vec![self.backup_before_import()];
+    let message = (tracks > 0).then(|| {
+      let (liked, lists) = self.apply_library(&value);
+      format!(
+        "{liked} {}, {lists} {}",
+        self.i18n.t("liked tracks"),
+        self.i18n.t("playlists")
+      )
+    });
+    if message.is_some() {
+      effects.push(self.data_changed());
+    }
     let import = &mut self.ui.manage.import;
+    let played = std::mem::take(&mut import.played);
+    let mostly = import.mostly.unwrap_or(Mostly::Both);
     import.export = Library::default();
     import.files.clear();
-    import.progress = Progress::Done(message);
-    vec![before, self.data_changed()]
+    if history {
+      import.added = message;
+      import.progress = Progress::Running;
+      // After the likes: a title just added is found by the listens.
+      let past = Past::Spotify {
+        played,
+        mostly,
+        library: library_of(&self.data),
+      };
+      effects.extend(self.import_past(ImportFrom::Spotify, past));
+    } else if let Some(message) = message {
+      import.progress = Progress::Done(message);
+    }
+    effects
   }
 
   /// Told once, at the launch after a crash. A dialog already open is left in place.
@@ -1290,6 +1442,7 @@ impl App {
           target: NEW_TARGET.to_string(),
           likes: true,
           playlists: true,
+          history: true,
           ..ImportUi::default()
         };
         self.open_modal(Modal::Import(kind))
@@ -1317,20 +1470,34 @@ impl App {
           names,
           library,
           errors,
+          played,
         } = *read;
+        let day = |ms: i64| {
+          let at = self.clock.moment_at(ms);
+          library::local_day(at.ms, i64::from(at.offset_minutes))
+        };
+        let starts = || played.iter().map(|listen| listen.end_ms);
+        let days = (
+          starts().min().map(day).unwrap_or_default(),
+          starts().max().map(day).unwrap_or_default(),
+        );
         let import = &mut self.ui.manage.import;
         import.files = names;
         import.export = library;
+        import.days = days;
+        import.asks_device = !played.iter().any(|listen| listen.full);
+        import.mostly = None;
+        import.played = Arc::new(played);
         // Riff ticks both boxes on each Apple file choice, not Spotify.
         if matches!(self.ui.modal, Some(Modal::Import(ImportKind::Apple))) {
           import.likes = true;
           import.playlists = true;
         }
-        import.progress = if errors
-          .iter()
-          .any(|(_, error)| *error == ImportError::TooLarge)
-        {
+        let refused = |wanted: ImportError| errors.iter().any(|(_, error)| *error == wanted);
+        import.progress = if refused(ImportError::TooLarge) {
           Progress::Failed(self.i18n.t("File too large (20 MB max)"))
+        } else if refused(ImportError::TooManyListens) {
+          Progress::Failed(self.i18n.t("Too many listens (1,000,000 at most)"))
         } else {
           Progress::Idle
         };
@@ -1526,7 +1693,23 @@ impl App {
       ManageMessage::TakeoutRead(result) => {
         self.takeout_read(result.map(|read| read.map(|songs| *songs)))
       }
-      ManageMessage::TakeoutApply => self.takeout_apply(),
+      ManageMessage::TakeoutApply => self.takeout_apply(Mostly::Both),
+      ManageMessage::TakeoutListens(mostly) => {
+        self.ui.modal = None;
+        let mut effects = self.restore_focus_effects();
+        effects.extend(self.takeout_apply(mostly));
+        effects
+      }
+      ManageMessage::TakeoutNext(token) => self.takeout_next(token),
+      ManageMessage::TakeoutNamed(token, named) => self.takeout_named(token, named),
+      ManageMessage::ImportHistory(checked) => {
+        self.ui.manage.import.history = checked;
+        Vec::new()
+      }
+      ManageMessage::ImportMostly(mostly) => {
+        self.ui.manage.import.mostly = Some(mostly);
+        Vec::new()
+      }
       ManageMessage::RefreshBackups => self
         .ui
         .manage
