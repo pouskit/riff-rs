@@ -1312,7 +1312,7 @@ impl App {
 
   /// Scrobble: called on each playback position.
   pub(crate) fn lastfm_tick(&mut self, position: f64, duration: f64) -> Vec<Effect> {
-    if !self.settings.lastfm_enabled || !self.ui.manage.lastfm.connected || self.private() {
+    if !self.settings.lastfm_enabled || !self.ui.manage.lastfm.connected {
       return Vec::new();
     }
     let Some(track) = self.player.current.clone() else {
@@ -1388,9 +1388,7 @@ impl App {
     let keep_ytm = (self.settings.ytm_account, self.settings.ytm_daily);
     // What was read of the account: a second first read would note its history twice.
     let keep_home = std::mem::take(&mut self.data.ytm_sync.home);
-    let keep_private = self.settings.private_listening;
     self.settings = NativeSettings::imported_from(&storage);
-    self.settings.private_listening = keep_private;
     self.settings.screen = keep_window;
     (self.settings.ytm_account, self.settings.ytm_daily) = keep_ytm;
     crate::motion::apply_settings(self.settings.reduce_motion, self.settings.perf_mode);
@@ -2081,7 +2079,6 @@ impl App {
       && lastfm.connected
       && !self.settings.lastfm_user.is_empty()
       && self.settings.home_wave
-      && !self.private()
       && !self.ui.home.offline
       && self.journal.read_log().is_some();
     if !due {

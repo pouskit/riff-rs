@@ -1,6 +1,6 @@
 //! The mixes of the home: the moment of the day, what is on repeat, what is worth hearing again, then one Daily Mix per
 //! world of the listener, all chosen by the recommendation engine on this computer. Nothing is asked of any service,
-//! not even a cover.
+//! except the covers on screen.
 
 use crate::app::{App, Effect};
 use crate::library::split_artists;
@@ -10,7 +10,6 @@ use crate::refusals::Slot;
 use crate::screens::Screen;
 use crate::taste::{MIXES, NOW, Songs, Wanted, song_id};
 use crate::user_data::{DailyMix, DailyMixes, Track};
-use crate::visuals::state::quiet_url;
 use riff_taste::{Mixes, Pick, SongId, Usage, Why, WorldMix};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -178,7 +177,7 @@ pub struct MixRow {
   asked: Option<(String, Slot)>,
 }
 
-/// The covers of a mix card: four for a mosaic, else one. Remote ones show only if already on the disk.
+/// The covers of a mix card: four for a mosaic, else one.
 pub(crate) fn mix_covers(mix: &DailyMix) -> Vec<String> {
   let kept: Vec<String> = mix
     .extra
@@ -197,7 +196,7 @@ pub(crate) fn mix_covers(mix: &DailyMix) -> Vec<String> {
   };
   let mut seen = HashSet::new();
   let covers = urls.into_iter().filter(|url| seen.insert(url.clone()));
-  covers.take(4).map(quiet_url).collect()
+  covers.take(4).collect()
 }
 
 /// Takes songs out of a mix.

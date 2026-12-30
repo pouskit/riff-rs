@@ -57,8 +57,6 @@ pub struct Opening {
   pub token: Option<u64>,
   /// Opened without a click, whether a "Refresh" waits for it since or not: a sign of Google then counts.
   pub by_itself: bool,
-  /// Private listening was on at some point while it was read.
-  pub private: bool,
 }
 
 /// The proposals of the account, waiting for the engine.
@@ -232,8 +230,7 @@ impl App {
   /// Opens the page for the home. `token`: the "Refresh" that waits for it.
   fn open_for_home(&mut self, token: Option<u64>) -> Vec<Effect> {
     let now = self.clock.ms();
-    let history = !self.private()
-      && self.journal.read_log().is_some()
+    let history = self.journal.read_log().is_some()
       && !done_today(
         self.data.ytm_sync.home.history_ms,
         now,
@@ -251,7 +248,6 @@ impl App {
       serial: reads.serial,
       token,
       by_itself: token.is_none(),
-      private: self.settings.private_listening,
     });
     let serial = reads.serial;
     // Written before the answer: a launch after a crash does not open it again.
@@ -326,7 +322,6 @@ impl App {
     let allowed = self.settings.ytm_daily
       && self.ytm_ready()
       && self.home_section_shown(FOR_YOU)
-      && !self.private()
       && !self.ui.home.offline
       // Hidden in the tray too.
       && !self.is_minimized()
@@ -395,7 +390,6 @@ impl App {
       return Vec::new();
     }
     let unasked = opening.token.is_none();
-    let private = opening.private || self.private();
     let mut effects = Vec::new();
     let visit = match result {
       Ok(visit) => visit,
@@ -418,11 +412,11 @@ impl App {
         effects.extend(self.stop_opening(error));
       }
     }
-    if unasked && (private || !self.settings.home_wave) {
+    if unasked && !self.settings.home_wave {
       return effects;
     }
     let held = match visit.history {
-      Some(Ok(shelves)) if !private && self.settings.home_wave => {
+      Some(Ok(shelves)) if self.settings.home_wave => {
         let (held, imported) = self.history_read(&shelves);
         effects.extend(imported);
         held
@@ -568,7 +562,7 @@ impl App {
     };
     let waited = proposed.token == Some(self.ui.home.songs_token) && self.ui.home.songs_busy;
     let by_itself = proposed.token.is_none();
-    let unwanted = by_itself && (self.private() || !self.settings.home_wave);
+    let unwanted = by_itself && !self.settings.home_wave;
     if !self.settings.ytm_account || unwanted || (!by_itself && !waited) {
       return Vec::new();
     }
@@ -668,9 +662,6 @@ impl App {
   /// A listen of `track` just counted: started from the row of the account, it counts for its side.
   pub(crate) fn ytm_heard(&mut self, track: &Track) -> Option<Effect> {
     let id = track.id.as_deref()?;
-    if self.private() {
-      return None;
-    }
     let mixes = self.data.song_mixes.as_ref()?;
     if self.player.asked.origin != riff_taste::Origin::ForYou || !is_sorted(mixes) {
       return None;

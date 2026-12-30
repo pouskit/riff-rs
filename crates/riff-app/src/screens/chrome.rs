@@ -1,15 +1,12 @@
 //! Around the screens: top bar, search history, sidebar, playbar, windows.
 
 use super::Screen;
-use super::common::{cover, placeholder_style, plain_column, playlist_cover_url};
-pub use super::jam_panel::jam_panel;
+use super::common::{cover, plain_column, playlist_cover_url};
 pub use super::queue_panel::next_up_cover_urls;
 use crate::app::{App, Message};
-use crate::images::{ImageKey, SIZE_ROW};
+use crate::images::SIZE_ROW;
 use crate::library::{SIDEBAR_COLLAPSED_WIDTH, format_duration};
 use crate::lyrics::update::LyricsMessage;
-use crate::prefs::SettingsMessage;
-use crate::prefs_visual::{ArtSlider, MediaTarget, VisualMessage};
 use crate::rule_lists::RulesMessage;
 use crate::theme::{icons, tokens};
 use crate::ui::{Modal, SidePanel, SidebarTab, UiMessage, VersionList};
@@ -22,8 +19,8 @@ use crate::widgets::text_field::text_field;
 use crate::widgets::view_transition::view_transition;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
-  Column, button, column, container, image, mouse_area, opaque, row, rule, scrollable, slider,
-  space, stack, text, toggler, tooltip,
+  Column, button, column, container, mouse_area, opaque, row, rule, scrollable, space, stack, text,
+  tooltip,
 };
 use iced::{Color, Element, Fill, Length, Theme, border, mouse};
 
@@ -39,7 +36,6 @@ pub const PLAYER_HEIGHT: f32 = tokens::playbar::HEIGHT;
 const FEED_COVER: f32 = 36.0;
 pub(crate) const MODAL_WIDTH: f32 = 420.0;
 const DOWNLOAD_WIDTH: f32 = 560.0;
-const ART_WIDTH: f32 = 460.0;
 const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.5);
 
 fn ui(message: UiMessage) -> Message {
@@ -132,8 +128,7 @@ pub mod tips {
   pub const PREVIOUS: &str = "Previous";
   pub const NEXT: &str = "Next";
   pub const LYRICS: &str = "Lyrics";
-  pub const AUDIO: &str = "Audio settings";
-  pub const RENAME: &str = "Rename track";
+  pub const AUDIO: &str = "Sound";
   pub const DOWNLOAD: &str = "Download track";
   pub const SHARE: &str = "Share link";
   pub const BACK: &str = "Back";
@@ -170,7 +165,6 @@ pub mod tips {
     NEXT,
     LYRICS,
     AUDIO,
-    RENAME,
     DOWNLOAD,
     SHARE,
     BACK,
@@ -254,13 +248,6 @@ pub fn feed_cover_urls(app: &App, out: &mut Vec<String>) {
   match app.ui.sidebar_tab {
     SidebarTab::Playlists => {
       out.extend(app.data.liked_custom_cover().map(str::to_string));
-      out.extend(
-        app
-          .data
-          .sidebar_pinned_tracks
-          .iter()
-          .filter_map(|track| app.cover_of(track)),
-      );
       out.extend(app.data.playlists.iter().filter_map(playlist_cover_url));
     }
     SidebarTab::Albums => out.extend(
@@ -319,12 +306,7 @@ fn rail_glyph(screen: Screen) -> &'static str {
 fn rail_entry(app: &App, id: String, screen: Screen) -> Element<'_, Message> {
   let message = Message::Navigate(screen);
   let glyph = rail_glyph(screen);
-  let px = if screen == Screen::Home {
-    icons::css_size(glyph).unwrap_or(RAIL_ICON_PX)
-  } else {
-    RAIL_ICON_PX
-  };
-  let entry = button(container(icons::glyph_px(glyph, px)).center(Fill))
+  let entry = button(container(icons::glyph_px(glyph, RAIL_ICON_PX)).center(Fill))
     .padding(0)
     .width(RAIL_ENTRY)
     .height(RAIL_ENTRY)
@@ -351,9 +333,9 @@ fn rail_entry(app: &App, id: String, screen: Screen) -> Element<'_, Message> {
   )
 }
 
-/// `btn-sb-presets`: opens the audio window, where the presets are (no drawer).
+/// `btn-sb-presets`: opens the audio window, where the presets are (no drawer), or closes it.
 pub fn presets_message() -> Message {
-  Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open)
+  ui(UiMessage::Side(SidePanel::Sound))
 }
 
 fn presets_button(app: &App) -> Element<'_, Message> {
@@ -493,7 +475,6 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       app.i18n.t("Import from Google Takeout?"),
       super::manage::listen_device_window(app),
     ),
-    Modal::TrackArt(track) => track_art_window(app, track),
     Modal::ImportReport(report) => sized_modal(
       app.i18n.t("Import report"),
       super::import::report_view(app, report),
@@ -626,33 +607,6 @@ pub fn modal(app: &App) -> Option<Element<'_, Message>> {
       app.i18n.t("Rename folder"),
       crate::folders::rename_window(app, name),
     ),
-    Modal::Rename { title, artist, .. } => modal_frame(
-      app.i18n.t("Rename track"),
-      column![
-        text_field(
-          "modal-title",
-          &app.i18n.t("Track title"),
-          title,
-          |value| ui(UiMessage::ModalTitle(value)),
-          Some(ui(UiMessage::ModalConfirm))
-        ),
-        text_field(
-          "modal-artist",
-          &app.i18n.t("Artist"),
-          artist,
-          |value| ui(UiMessage::ModalArtist(value)),
-          Some(ui(UiMessage::ModalConfirm))
-        ),
-        row![
-          space().width(Fill),
-          cancel(),
-          filled(app.i18n.t("Save"), Some(ui(UiMessage::ModalConfirm)))
-        ]
-        .spacing(8),
-      ]
-      .spacing(12)
-      .into(),
-    ),
     Modal::Versions { track, found, .. } => modal_frame(
       app.i18n.t("Choose another version"),
       column![
@@ -751,148 +705,6 @@ fn versions<'a>(app: &'a App, track: &'a Track, found: &'a VersionList) -> Eleme
   column![automatic, results].spacing(8).into()
 }
 
-/// Message of a visual control.
-fn visual(message: VisualMessage) -> Message {
-  Message::Settings(SettingsMessage::Visual(message))
-}
-
-/// Preview image: the loaded image, otherwise a flat color.
-fn art_preview<'a>(app: &App, url: Option<&str>, width: f32, height: f32) -> Element<'a, Message> {
-  match url.and_then(|url| app.images.get(&ImageKey::new(url, SIZE_ROW))) {
-    Some(handle) => image(handle.clone())
-      .width(width)
-      .height(height)
-      .content_fit(iced::ContentFit::Cover)
-      .border_radius(8)
-      .into(),
-    None => container(space())
-      .width(width)
-      .height(height)
-      .style(|theme: &Theme| placeholder_style(theme).border(border::rounded(8)))
-      .into(),
-  }
-}
-
-/// "Cover" or "Banner" row: preview, name, state, choose, reset.
-fn art_row<'a>(
-  app: &App,
-  preview: Element<'a, Message>,
-  name: &str,
-  status: &str,
-  target: MediaTarget,
-) -> Element<'a, Message> {
-  row![
-    preview,
-    column![
-      text(app.i18n.t(name)).size(14),
-      text(app.i18n.t(status)).size(12)
-    ]
-    .spacing(2)
-    .width(Fill),
-    text_button(
-      app.i18n.t("Choose file"),
-      Some(visual(VisualMessage::PickMedia(target)))
-    ),
-    text_button(
-      app.i18n.t("Reset"),
-      Some(visual(VisualMessage::ClearMedia(target)))
-    ),
-  ]
-  .spacing(10)
-  .align_y(Vertical::Center)
-  .into()
-}
-
-/// "Customize cover & banner" window (`track-art-modal`).
-fn track_art_window<'a>(app: &'a App, track: &'a Track) -> Element<'a, Message> {
-  let visual_settings = &app.settings.visual;
-  let id = track.canonical_id(&app.data.platform);
-  let entry = visual_settings.track_art.get(&id);
-  let has = |key: &str| {
-    entry
-      .and_then(|entry| entry.get(key))
-      .and_then(serde_json::Value::as_str)
-      .is_some_and(|value| !value.is_empty())
-  };
-  let cover_url = app.cover_of(track);
-  let own_banner = visual_settings.track_banner(&id);
-  let banner_url = app.banner_preview(track);
-  let banner_status = if own_banner.is_some() {
-    "Custom banner"
-  } else {
-    "Default art"
-  };
-  let fx = visual_settings.track_fx(&id);
-  let mut effects = column![
-    row![
-      column![
-        text(app.i18n.t("Custom banner effects")).size(14),
-        text(app.i18n.t("Per-track blur, opacity and fade")).size(12),
-      ]
-      .spacing(2)
-      .width(Fill),
-      focusable(toggler(fx.enabled).on_toggle(|next| visual(VisualMessage::TrackArtFxOn(next))))
-        .on_activate(Some(visual(VisualMessage::TrackArtFxOn(!fx.enabled)))),
-    ]
-    .align_y(Vertical::Center),
-  ]
-  .spacing(10);
-  if fx.enabled {
-    for key in ArtSlider::ALL {
-      let value = key.value(fx);
-      effects = effects.push(
-        column![
-          row![
-            text(app.i18n.t(key.label())).size(13).width(Fill),
-            text(key.format(value)).size(13)
-          ],
-          slider(key.range().0..=key.range().1, value, move |next| visual(
-            VisualMessage::TrackArtFx(key, next)
-          ))
-          .step(key.step())
-          .on_release(Message::Settings(SettingsMessage::CommitInt)),
-        ]
-        .spacing(4),
-      );
-    }
-  }
-  sized_modal(
-    format!(
-      "{} {}",
-      app.i18n.t("Art:"),
-      app.i18n.name(track.title_text())
-    ),
-    column![
-      art_row(
-        app,
-        art_preview(app, cover_url.as_deref(), 48.0, 48.0),
-        "Cover",
-        if has("cover") {
-          "Custom cover"
-        } else {
-          "Default art"
-        },
-        MediaTarget::TrackCover,
-      ),
-      art_row(
-        app,
-        art_preview(app, banner_url.as_deref(), 80.0, 48.0),
-        "Banner",
-        banner_status,
-        MediaTarget::TrackBanner,
-      ),
-      effects,
-      row![
-        space().width(Fill),
-        text_button(app.i18n.t("Close"), Some(ui(UiMessage::ModalClose)))
-      ],
-    ]
-    .spacing(14)
-    .into(),
-    ART_WIDTH,
-  )
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -910,15 +722,16 @@ mod tests {
   }
 
   #[test]
-  fn the_presets_button_opens_the_audio_window() {
+  fn the_presets_button_opens_the_audio_window_and_closes_it() {
     let mut app = App::new(
       crate::window::PersistedWindowState::default(),
       crate::settings::NativeSettings::default(),
       crate::i18n::I18n::default(),
     );
-    assert!(app.ui.modal.is_none());
     app.update(presets_message());
-    assert_eq!(app.ui.modal, Some(Modal::Audio));
+    assert!(app.sound_window_open());
+    app.update(presets_message());
+    assert!(!app.sound_window_open());
   }
 
   #[test]

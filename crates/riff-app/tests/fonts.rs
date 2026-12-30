@@ -149,18 +149,21 @@ fn a_tinted_svg_icon_takes_the_text_color_and_its_opacity() {
   assert!(half > 0 && half < draw(red, 0));
 }
 
+/// The house of "Home" follows the text like its neighbours; only the marks of other services keep their colors.
 #[test]
-fn the_home_logo_keeps_its_own_colors() {
-  let draw = |color| shot(icons::glyph_px(icons::HOME, 48.0), color);
-  let white = draw(Color::WHITE);
+fn a_brand_mark_keeps_its_own_colors_and_the_home_icon_does_not() {
+  let draw = |glyph, color| shot(icons::glyph_px(glyph, 48.0), color);
+  let red = Color::from_rgb(1.0, 0.0, 0.0);
+  assert!(draw(icons::HOME, Color::WHITE) != draw(icons::HOME, red));
+  let white = draw(icons::PROMO_YTMUSIC, Color::WHITE);
   assert!(
-    white == draw(Color::from_rgb(1.0, 0.0, 0.0)),
-    "the logo is not tinted"
+    white == draw(icons::PROMO_YTMUSIC, red),
+    "the mark is not tinted"
   );
   assert!(
     white
       .pixels()
       .any(|pixel| pixel[1] != pixel[0] || pixel[2] != pixel[0]),
-    "the logo has colors"
+    "the mark has colors"
   );
 }

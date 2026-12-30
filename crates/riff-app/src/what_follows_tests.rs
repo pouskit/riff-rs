@@ -926,3 +926,250 @@ fn the_page_of_a_song_radio_is_sorted_before_it_enters_the_queue() {
   assert_eq!(number(&app.player.queue[1]), 5);
   assert_eq!(app.player.radio_continuation.as_deref(), Some("TOKEN"));
 }
+
+/// The rest of the queue.
+fn upcoming(app: &App) -> Vec<String> {
+  ids(app.player.up_next())
+}
+
+fn shares(some: &[String], others: &[String]) -> bool {
+  some.iter().any(|id| others.contains(id))
+}
+
+fn undo(app: &mut App, dir: &Path) {
+  let (offered, _) = app.undo.as_ref().expect("an offer to undo");
+  let message = Message::Undo(*offered);
+  send(app, message, dir);
+}
+
+fn toasts(effects: &[Effect]) -> Vec<String> {
+  effects
+    .iter()
+    .filter_map(|effect| match effect {
+      Effect::Toast(message, _) => Some(message.clone()),
+      _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn a_refresh_replaces_the_songs_of_riff_and_keeps_the_current_one_and_those_added_by_hand() {
+  type Start = fn(&Path) -> App;
+  let starts: [(&str, Start); 4] = [
+    ("autoplay", chained),
+    ("for you", |dir| {
+      let mut app = for_you(dir);
+      player(&mut app, PlayerMessage::PlayMyWave, dir);
+      app
+    }),
+    ("right now", |dir| {
+      let mut app = app(dir);
+      play_favorite(&mut app, 0, dir);
+      app.player.came_from(Origin::Now);
+      app
+    }),
+    ("mix", |dir| {
+      let mut app = app(dir);
+      play_favorite(&mut app, 0, dir);
+      app.player.came_from(Origin::Mix);
+      app
+    }),
+  ];
+  for (name, start) in starts {
+    let dir = TempDir::new("next-refresh");
+    let mut app = start(&dir);
+    app.queue_by_hand(vec![track(900), track(901)], false);
+    let before = app.player.clone();
+    let old = upcoming(&app)[2..].to_vec();
+    assert!(old.len() > 2, "{name}: {old:?}");
+    assert_eq!(app.renewal(), Some(Renewal::Songs), "{name}");
+    let effects = ui(&mut app, UiMessage::RenewQueue, &dir);
+    assert_eq!(requests(&effects), Vec::<&str>::new(), "{name}");
+    let new = upcoming(&app);
+    assert_eq!(app.player.current, before.current, "{name}");
+    assert_eq!(new[..2], ["video000900", "video000901"], "{name}");
+    assert_eq!(app.player.pending_manual(), 2, "{name}");
+    assert!(new.len() > ENOUGH && !shares(&new, &old), "{name}: {new:?}");
+    // Twice in a row: other songs again.
+    ui(&mut app, UiMessage::RenewQueue, &dir);
+    assert!(!shares(&upcoming(&app)[2..], &new[2..]), "{name}");
+    undo(&mut app, &dir);
+    assert_eq!(upcoming(&app), new, "{name}: one step back");
+    assert_eq!(app.player.index, before.index, "{name}");
+  }
+}
+
+#[test]
+fn undo_gives_back_the_queue_a_refresh_changed() {
+  let dir = TempDir::new("next-refresh-undo");
+  let mut app = chained(&dir);
+  let before = app.player.clone();
+  ui(&mut app, UiMessage::RenewQueue, &dir);
+  assert_ne!(app.player.queue, before.queue);
+  undo(&mut app, &dir);
+  assert_eq!(app.player.queue, before.queue);
+  assert_eq!(app.player.index, before.index);
+  assert_eq!(
+    app.player.asked_places(0, 99).collect::<Vec<_>>(),
+    before.asked_places(0, 99).collect::<Vec<_>>()
+  );
+}
+
+/// The radio of a YouTube song, three songs waiting.
+fn song_radio(dir: &Path) -> App {
+  let mut app = app_with(dir, Vec::new(), 0, 0);
+  let effects = app.start_track_radio(track(1));
+  run(&mut app, effects, dir);
+  let tag = ReplyTag::RadioRefill(app.player.radio_gen);
+  let page = json!({ "continuation": "TWO", "tracks": [track(2), track(3), track(4)] });
+  ui(&mut app, UiMessage::Reply(tag, Ok(page)), dir);
+  assert_eq!(upcoming(&app).len(), 3);
+  app
+}
+
+#[test]
+fn the_radio_of_a_song_is_refreshed_with_its_next_page_once_it_is_there() {
+  let dir = TempDir::new("next-refresh-radio");
+  let mut app = song_radio(&dir);
+  let before = app.player.queue.clone();
+  let effects = ui(&mut app, UiMessage::RenewQueue, &dir);
+  let body = effects.iter().find_map(|effect| match effect {
+    Effect::CoreJson {
+      path: "/api/radio",
+      body,
+      ..
+    } => body.clone(),
+    _ => None,
+  });
+  let body: Value = serde_json::from_str(&body.expect("asked")).expect("json");
+  assert_eq!(body["continuation"], "TWO");
+  assert!(app.renewing(), "the button is greyed");
+  assert_eq!(
+    app.player.queue, before,
+    "nothing leaves before the others are there"
+  );
+  assert!(
+    ui(&mut app, UiMessage::RenewQueue, &dir).is_empty(),
+    "asked once"
+  );
+  let tag = ReplyTag::Renewal(app.player.queue_gen);
+  // A song of the page is one of those leaving.
+  let page = json!({ "continuation": "THREE", "tracks": [track(3), track(5), track(6)] });
+  ui(&mut app, UiMessage::Reply(tag, Ok(page)), &dir);
+  assert_eq!(upcoming(&app), ["video000005", "video000006"]);
+  assert_eq!(
+    app.player.asked_places(1, 2).next(),
+    Some(Asked::of(Origin::Radio))
+  );
+  assert!(!app.renewing());
+  undo(&mut app, &dir);
+  assert_eq!(app.player.queue, before);
+}
+
+#[test]
+fn without_network_a_refresh_loses_nothing_and_says_so() {
+  let failed = || Err("offline".to_string());
+  let nothing_new = || Ok(json!({ "tracks": [track(2)] }));
+  for reply in [failed(), nothing_new()] {
+    let dir = TempDir::new("next-refresh-offline");
+    let mut app = song_radio(&dir);
+    let before = app.player.queue.clone();
+    ui(&mut app, UiMessage::RenewQueue, &dir);
+    let tag = ReplyTag::Renewal(app.player.queue_gen);
+    let effects = ui(&mut app, UiMessage::Reply(tag, reply), &dir);
+    assert_eq!(app.player.queue, before);
+    assert_eq!(
+      toasts(&effects),
+      ["No other songs found, the queue stays as it is"]
+    );
+    assert!(app.undo.is_none() && !app.renewing());
+    assert_eq!(app.renewal(), Some(Renewal::Songs), "it can be tried again");
+  }
+  // The engine off and no network: no request, the same message.
+  let dir = TempDir::new("next-refresh-alone");
+  let mut app = chained(&dir);
+  let before = app.player.queue.clone();
+  app.settings.home_wave = false;
+  app.ui.home.offline = true;
+  let effects = ui(&mut app, UiMessage::RenewQueue, &dir);
+  assert_eq!(requests(&effects), Vec::<&str>::new());
+  assert_eq!(toasts(&effects).len(), 1);
+  assert_eq!(app.player.queue, before);
+}
+
+#[test]
+fn a_queue_that_ends_while_a_refresh_waits_goes_on_with_its_answer() {
+  for found in [vec![track(5)], Vec::new()] {
+    let dir = TempDir::new("next-refresh-end");
+    let mut app = song_radio(&dir);
+    ui(&mut app, UiMessage::RenewQueue, &dir);
+    let mut asked = Vec::new();
+    for _ in 0..4 {
+      asked.extend(player(&mut app, PlayerMessage::Next, &dir));
+    }
+    assert_eq!(current(&app), 4);
+    assert!(app.ui.radio_waiting);
+    assert_eq!(
+      requests(&asked),
+      Vec::<&str>::new(),
+      "one request at a time"
+    );
+    let tag = ReplyTag::Renewal(app.player.queue_gen);
+    let more = !found.is_empty();
+    let reply = json!({ "tracks": found });
+    let effects = ui(&mut app, UiMessage::Reply(tag, Ok(reply)), &dir);
+    if more {
+      assert_eq!(current(&app), 5);
+      assert!(!app.ui.radio_waiting);
+    } else {
+      assert_eq!(
+        requests(&effects),
+        ["/api/radio"],
+        "asked as without a refresh"
+      );
+    }
+  }
+}
+
+#[test]
+fn a_shuffled_list_is_drawn_again_and_never_the_same() {
+  for left in [2, 3, 9] {
+    for _ in 0..20 {
+      let dir = TempDir::new("next-refresh-draw");
+      let mut app = app_with(&dir, (0..=left).map(track).collect(), 0, 0);
+      let list = app.data.favorites.clone();
+      app.play_all(list, "favorites".to_string(), true);
+      send(&mut app, Message::NoOp, &dir);
+      app.queue_by_hand(vec![track(900)], false);
+      let before = app.player.clone();
+      assert_eq!(app.renewal(), Some(Renewal::Draw));
+      ui(&mut app, UiMessage::RenewQueue, &dir);
+      assert_eq!(app.player.queue[..2], before.queue[..2]);
+      let (mut old, mut new) = (ids(&before.queue), ids(&app.player.queue));
+      assert_ne!(old, new);
+      undo(&mut app, &dir);
+      assert_eq!(app.player.queue, before.queue);
+      old.sort();
+      new.sort();
+      assert_eq!(old, new, "the same songs");
+    }
+  }
+}
+
+#[test]
+fn a_list_in_its_order_and_a_jam_have_no_refresh() {
+  let dir = TempDir::new("next-refresh-none");
+  let mut app = app(&dir);
+  play_favorite(&mut app, 0, &dir);
+  assert_eq!(app.renewal(), None);
+  app.player.came_from(Origin::Radio);
+  assert_eq!(app.renewal(), Some(Renewal::Songs));
+  app.jam = Some(Box::new(crate::jam::state::JamState::new(
+    crate::jam::Role::Host,
+    "Ana",
+  )));
+  assert_eq!(app.renewal(), None);
+  let before = app.player.queue.clone();
+  ui(&mut app, UiMessage::RenewQueue, &dir);
+  assert_eq!(app.player.queue, before);
+}

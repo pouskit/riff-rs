@@ -1705,6 +1705,7 @@ fn a_click_starts_a_ripple_and_pressed_then_the_frames_stop() {
 #[test]
 fn cover_hover_grows_the_halo_then_the_frames_stop_when_paused() {
   let mut app = app();
+  app.settings.visual.animated_cover = true;
   app.player.current = Some(track("a"));
   app.playback.is_playing = false;
   let rest = app.visuals.shape.rotation_rate;
@@ -1825,9 +1826,9 @@ fn a_settings_category_change_replays_settings_in_but_opening_the_window_does_no
     app.update(Message::Settings(SettingsMessage::OpenCategory(category)))
   };
   let mut app = launched_on(Screen::Home);
-  assert_eq!(app.settings.settings_cat, "appearance");
+  assert_eq!(app.settings.settings_cat, "general");
   // Same category: the `cat-hidden` class does not change, nothing restarts.
-  open(&mut app, Category::Appearance);
+  open(&mut app, Category::General);
   assert_eq!(app.entry_motion.section, None);
   open(&mut app, Category::Playback);
   assert_eq!(app.settings.settings_cat, "playback");
@@ -2034,9 +2035,6 @@ fn riff_re_renders_replay_the_fade_up_on_the_liked_screen() {
     UiMessage::Track(Box::new(track("a")), TrackCommand::ToggleFavorite),
   );
   assert!(app.entry_motion.rows.take().is_some(), "like ou unlike");
-  let pin = TrackCommand::PinToTop(crate::library::FAVORITES_SCOPE.to_string());
-  ui(&mut app, UiMessage::Track(Box::new(track("b")), pin));
-  assert!(app.entry_motion.rows.take().is_some(), "pinning");
   ui(&mut app, UiMessage::LocalQuery("a".to_string()));
   assert!(
     app.entry_motion.rows.is_none(),
@@ -2824,13 +2822,10 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
       "Play next",
       "Add to queue",
       "Start radio",
-      "Pin to sidebar",
       "Choose another version",
       "Share link",
       "Create an image",
       "Download",
-      "Change banner",
-      "Rename track",
       "Block track",
       "Block artist"
     ]
@@ -2951,35 +2946,66 @@ fn escape_and_a_choice_fade_the_menu_and_a_new_menu_replaces_the_fading_one() {
   assert!(app.menu.is_none() && app.menu_leaving.is_some());
 }
 
+/// Pins, renames and banners are gone from every menu; the rest leaves only the menu of the playing track.
 #[test]
-fn pinning_to_top_is_offered_on_favorites_and_playlists() {
+fn the_menu_of_the_playing_track_keeps_only_what_the_bar_has_not() {
+  const GONE: [&str; 6] = [
+    "Pin to top",
+    "Unpin",
+    "Pin to sidebar",
+    "Unpin from sidebar",
+    "Rename track",
+    "Change banner",
+  ];
+  const ELSEWHERE: [&str; 4] = [
+    "Remove from Favorites",
+    "Favorite",
+    "Play next",
+    "Add to queue",
+  ];
   let mut app = app();
-  app.update(Message::Navigate(Screen::Liked));
-  ui(
-    &mut app,
-    UiMessage::RowMenu(ListId::Favorites, 2, Point::ORIGIN),
-  );
-  assert!(
-    app
-      .menu
-      .as_ref()
-      .unwrap()
-      .items
-      .iter()
-      .any(|item| item.label == "Pin to top")
-  );
-  let track = app.list_track(ListId::Favorites, 2).cloned().unwrap();
-  ui(
-    &mut app,
-    UiMessage::Track(
-      Box::new(track),
-      TrackCommand::PinToTop(crate::library::FAVORITES_SCOPE.to_string()),
-    ),
-  );
+  play_first(&mut app);
+  let labels = |app: &mut App, open: UiMessage| -> Vec<String> {
+    ui(app, open);
+    let menu = app.menu.take().expect("menu");
+    menu.items.into_iter().map(|item| item.label).collect()
+  };
+  let current = labels(&mut app, UiMessage::CurrentMenu(Point::ORIGIN));
   assert_eq!(
-    app.list_track(ListId::Favorites, 0).unwrap().id.as_deref(),
-    Some("c")
+    current,
+    [
+      "Expand player",
+      "Add to playlist",
+      "Start radio",
+      "Choose another version",
+      "Share link",
+      "Create an image",
+      "Download",
+      "Block track",
+      "Block artist"
+    ]
   );
+  // The pins depended on the page.
+  for screen in [Screen::Liked, Screen::Search] {
+    app.update(Message::Navigate(screen));
+    let row = labels(
+      &mut app,
+      UiMessage::RowMenu(ListId::Favorites, 1, Point::ORIGIN),
+    );
+    for label in ELSEWHERE.iter().filter(|label| **label != "Favorite") {
+      assert!(row.iter().any(|found| found == label), "{label}: {row:?}");
+    }
+    let bar = labels(&mut app, UiMessage::CurrentMenu(Point::ORIGIN));
+    for label in GONE {
+      assert!(
+        row.iter().chain(&bar).all(|found| found != label),
+        "{label}"
+      );
+    }
+    for label in ELSEWHERE {
+      assert!(bar.iter().all(|found| found != label), "{label}");
+    }
+  }
 }
 
 #[test]
@@ -3018,32 +3044,8 @@ fn track_commands_do_what_their_label_says() {
   );
   command(&mut app, TrackCommand::BlockTrack);
   assert_eq!(app.data.blocked_tracks.len(), 1);
-  command(&mut app, TrackCommand::PinToSidebar);
-  assert_eq!(app.data.sidebar_pinned_tracks.len(), 1);
   command(&mut app, TrackCommand::OpenArtist("Muse".to_string()));
   assert_eq!(app.screen, Screen::Artist);
-}
-
-#[test]
-fn renaming_a_track_updates_the_playing_one_and_is_published() {
-  let mut app = app();
-  play_first(&mut app);
-  ui(&mut app, UiMessage::CurrentCommand(TrackCommand::Rename));
-  ui(&mut app, UiMessage::ModalTitle("Neuf".to_string()));
-  ui(&mut app, UiMessage::ModalArtist("Autre".to_string()));
-  let effects = ui(&mut app, UiMessage::ModalConfirm);
-  assert_eq!(
-    app.player.current.as_ref().unwrap().title.as_deref(),
-    Some("Neuf")
-  );
-  assert_eq!(app.data.favorites[0].artist.as_deref(), Some("Autre"));
-  assert_eq!(app.player.queue[0].title.as_deref(), Some("Neuf"));
-  assert!(app.ui.modal.is_none());
-  assert!(
-    effects
-      .iter()
-      .any(|effect| matches!(effect, Effect::PublishAppState(state) if state["title"] == "Neuf"))
-  );
 }
 
 #[test]
@@ -3279,7 +3281,10 @@ fn outside_a_list_the_global_shuffle_applies_again() {
   liked_button(&mut app, ListCommand::Shuffle);
   assert!(app.player.shuffle);
   let single = tracks(&["s"]).remove(0);
-  ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(single)));
+  ui(
+    &mut app,
+    UiMessage::Track(Box::new(single), TrackCommand::StartRadio),
+  );
   assert!(!app.player.shuffle && app.player.scope.is_none());
   player(&mut app, PlayerMessage::ToggleShuffle);
   assert!(app.data.shuffle && app.data.shuffle_lists == [FAVORITES_SCOPE]);
@@ -3587,7 +3592,7 @@ fn dropped_files_are_gathered_then_scanned_together() {
 }
 
 #[test]
-fn clearing_history_and_queue() {
+fn clearing_history() {
   let mut app = app();
   play_first(&mut app);
   app.loudness.record("ytmusic:a", -10.0);
@@ -3599,9 +3604,6 @@ fn clearing_history_and_queue() {
       .iter()
       .any(|effect| matches!(effect, Effect::WriteLoudness(..)))
   );
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.player.queue.is_empty());
-  assert!(app.player.current.is_some());
 }
 
 #[test]
@@ -3712,18 +3714,6 @@ fn an_imported_order_keeps_known_entries_and_adds_the_missing_ones() {
 }
 
 #[test]
-fn the_sidebar_tab_changes_and_pinned_tracks_play() {
-  let mut app = app();
-  ui(&mut app, UiMessage::SidebarTab(SidebarTab::Albums));
-  assert_eq!(app.ui.sidebar_tab, SidebarTab::Albums);
-  app.data.sidebar_pinned_tracks = tracks(&["p"]);
-  let pinned = app.data.sidebar_pinned_tracks[0].clone();
-  ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(pinned)));
-  assert_eq!(current_id(&app), "p");
-  assert_eq!(app.player.queue.len(), 1);
-}
-
-#[test]
 fn changing_the_sidebar_tab_resets_the_feed() {
   let mut app = app();
   ui(&mut app, UiMessage::SidebarRowEntered(3));
@@ -3772,30 +3762,6 @@ fn a_sidebar_row_stays_hovered_until_its_own_exit() {
   assert_eq!(app.ui.sidebar_hover, Some(2));
   ui(&mut app, UiMessage::SidebarRowLeft(2));
   assert_eq!(app.ui.sidebar_hover, None);
-}
-
-#[test]
-fn a_sidebar_track_plays_alone_from_its_fullest_copy() {
-  let mut app = app();
-  let mut saved = track("f");
-  saved.album = Some("Album complet".to_string());
-  app.data.favorites = vec![saved];
-  app
-    .player
-    .play_list(track("a"), tracks(&["a", "b"]), 0, "ytmusic");
-  let mut light = track("f");
-  light.album = None;
-  ui(&mut app, UiMessage::SidebarPlayTrack(Box::new(light)));
-  assert_eq!(current_id(&app), "f");
-  assert_eq!(app.player.queue.len(), 1);
-  assert_eq!(
-    app
-      .player
-      .current
-      .as_ref()
-      .and_then(|track| track.album.as_deref()),
-    Some("Album complet")
-  );
 }
 
 #[test]
@@ -3931,16 +3897,13 @@ fn the_sidebar_covers_stay_inside_the_budget_prefix_on_a_long_playlists_grid() {
       ..crate::user_data::Playlist::default()
     })
     .collect();
-  app.data.sidebar_pinned_tracks = vec![Track {
-    thumbnail: Some("pinned".to_string()),
-    ..track("pin")
-  }];
+  app.data.liked_cover = Some("liked".to_string());
   app.update(Message::Navigate(Screen::Playlists));
   let wanted = app.wanted_images();
   let position = wanted
     .iter()
-    .position(|key| key.url == "pinned" && key.size == crate::images::SIZE_ROW)
-    .expect("the pinned cover of the sidebar is wanted");
+    .position(|key| key.url == "liked" && key.size == crate::images::SIZE_ROW)
+    .expect("the first cover of the sidebar is wanted");
   let before: usize = wanted[..position]
     .iter()
     .map(|key| key.size as usize * key.size as usize * 4)
@@ -4400,17 +4363,6 @@ fn the_end_of_track_timer_blocks_the_crossfade_until_it_is_turned_off() {
   assert_eq!(resolved(&effects).unwrap().1, Some(6));
 }
 
-#[test]
-fn the_art_command_opens_the_art_window_for_its_track() {
-  let mut app = app();
-  let effects = ui(
-    &mut app,
-    UiMessage::RowCommand(ListId::Favorites, 1, TrackCommand::Art),
-  );
-  assert_eq!(effects, [Effect::FocusOverlay]);
-  assert_eq!(app.ui.modal, Some(Modal::TrackArt(Box::new(track("b")))));
-}
-
 fn numbered(count: usize) -> Vec<Track> {
   (0..count)
     .map(|index| track(&format!("t{index}")))
@@ -4541,25 +4493,37 @@ fn the_column_view_is_read_back_at_the_next_launch() {
 }
 
 #[test]
-fn the_expanded_player_buttons_close_it_and_open_their_view() {
+fn the_expanded_player_changes_tab_without_closing_nor_touching_the_column() {
   let mut app = playing_in(1280.0);
+  let column = app.side_shown();
+  ui(&mut app, UiMessage::ExpandPlayer);
+  assert_eq!(app.seen_view(), SidePanel::Next, "the first tab");
   for view in [
-    SidePanel::Next,
-    SidePanel::Next,
     SidePanel::Lyrics,
+    SidePanel::Sound,
+    SidePanel::Jam,
+    SidePanel::Next,
+    SidePanel::Next,
     SidePanel::Lyrics,
   ] {
-    ui(&mut app, UiMessage::ExpandPlayer);
-    assert!(app.ui.expanded.open);
-    ui(&mut app, UiMessage::ExpandedSide(view));
-    assert!(!app.ui.expanded.open);
-    assert_eq!(app.side_shown(), view, "never closes");
+    ui(&mut app, UiMessage::Side(view));
+    assert!(app.ui.expanded.open, "{view:?} never closes the pane");
+    assert_eq!(app.seen_view(), view);
+    assert_eq!(app.side_shown(), column, "the column under it");
   }
-  // The letter L says the same over the pane, where the column cannot be seen.
+  // The other ways to the same views: the "…" menu, the presets of the sidebar and the Jam button.
+  audio_msg(&mut app, AudioMessage::Open);
+  assert_eq!(app.seen_view(), SidePanel::Sound);
+  app.update(Message::Jam(crate::jam::JamMessage::TogglePanel));
+  assert_eq!(app.seen_view(), SidePanel::Jam);
+  assert!(app.ui.expanded.open);
+  ui(&mut app, UiMessage::Side(SidePanel::Closed));
+  assert!(app.ui.expanded.open && app.seen_view() == SidePanel::Jam);
+  // Closed then opened again: the column is as it was, the pane on its last tab.
+  ui(&mut app, UiMessage::CollapsePlayer);
+  assert_eq!(app.seen_view(), column);
   ui(&mut app, UiMessage::ExpandPlayer);
-  ui(&mut app, UiMessage::Side(SidePanel::Lyrics));
-  assert!(!app.ui.expanded.open);
-  assert_eq!(app.side_shown(), SidePanel::Lyrics);
+  assert_eq!(app.seen_view(), SidePanel::Jam);
 }
 
 fn audio_msg(app: &mut App, message: AudioMessage) -> Vec<Effect> {
@@ -4622,7 +4586,7 @@ fn only_a_new_audio_tab_replays_the_panel_animation() {
   let mut app = app();
   app.visuals.warmup_frames = 0;
   app.overlay_motion = crate::motion::OverlayMotion::launched();
-  app.ui.modal = Some(crate::ui::Modal::Audio);
+  app.ui.modal = Some(Modal::Audio);
   app.ui.audio.tab = AudioTab::Tempo;
   audio_msg(&mut app, AudioMessage::Tab(AudioTab::Tempo));
   assert!(!app.animation_needed(), "same tab: no class changes");
@@ -4639,7 +4603,7 @@ fn the_sleep_dot_starts_with_the_timer_and_keeps_the_frames_while_shown() {
   let mut app = app();
   app.visuals.warmup_frames = 0;
   app.overlay_motion = crate::motion::OverlayMotion::launched();
-  app.ui.modal = Some(crate::ui::Modal::Audio);
+  app.ui.modal = Some(Modal::Audio);
   app.ui.audio.tab = AudioTab::Sleep;
   assert!(!app.animation_needed());
   audio_msg(&mut app, AudioMessage::Sleep(SleepChoice::Minutes(15)));
@@ -4688,6 +4652,7 @@ fn the_splash_starts_at_the_first_frame_and_is_removed_after_1340_ms() {
 #[test]
 fn the_wave_asks_for_frames_while_playing_and_the_button_transition_ends_at_rest() {
   let mut app = app();
+  app.settings.visual.wavy_progress = true;
   app.visuals.warmup_frames = 0;
   app.player.current = Some(track("a"));
   app.playback.is_playing = true;
@@ -4778,16 +4743,6 @@ fn removing_an_upcoming_title_keeps_the_current_one() {
   assert_eq!(current_id(&app), "t0");
 }
 
-#[test]
-fn clear_empties_next_up_and_keeps_the_column() {
-  let mut app = with_queue(5, 1);
-  side(&mut app, SidePanel::Next);
-  ui(&mut app, UiMessage::ClearQueue);
-  assert!(app.player.up_next().is_empty());
-  assert_eq!(current_id(&app), "t1");
-  assert_eq!(app.side_shown(), SidePanel::Next);
-}
-
 /// "Next up" scrolled down in the column.
 fn scrolled_next_up() -> App {
   let mut app = with_queue(50, 0);
@@ -4800,9 +4755,24 @@ fn scrolled_next_up() -> App {
 }
 
 #[test]
-fn a_new_track_sends_next_up_back_to_its_top() {
+fn a_new_track_leaves_next_up_where_it_was_scrolled() {
   let mut app = scrolled_next_up();
   let effects = player(&mut app, PlayerMessage::Next);
+  assert!(!effects.contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
+  // At its top, it stays there.
+  let top = UiMessage::ListScrolled(ListId::Queue, 0.0, 300.0);
+  ui(&mut app, top);
+  assert!(player(&mut app, PlayerMessage::Next).contains(&Effect::NextUpTop));
+  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
+}
+
+#[test]
+fn another_queue_is_read_from_its_top() {
+  let mut app = scrolled_next_up();
+  app.data.favorites = tracks(&["x", "y", "z"]);
+  app.refresh_orders();
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
   assert!(effects.contains(&Effect::NextUpTop));
   assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
   // Not shown: nothing to scroll.
@@ -5887,17 +5857,6 @@ fn clicking_a_favorite_keeps_the_list_as_the_queue_without_radio() {
 }
 
 #[test]
-fn a_sidebar_track_starts_its_radio() {
-  let mut app = app();
-  let effects = ui(
-    &mut app,
-    UiMessage::SidebarPlayTrack(Box::new(youtube_track("SXoQHp2cQQc"))),
-  );
-  assert!(app.player.radio_seed.is_some());
-  assert_eq!(radio_request(&effects).expect("radio").0, "/api/radio");
-}
-
-#[test]
 fn playing_a_list_ends_the_track_radio() {
   let mut app = app();
   start_radio(&mut app, youtube_track("SXoQHp2cQQc"));
@@ -6820,7 +6779,6 @@ fn the_chosen_version_is_written_in_every_copy_and_survives_a_save() {
     tracks: tracks(&["a", "b"]),
     ..Playlist::default()
   }];
-  app.data.sidebar_pinned_tracks = tracks(&["a"]);
   open_versions(&mut app, "a");
   let effects = ui(
     &mut app,
@@ -6833,7 +6791,6 @@ fn the_chosen_version_is_written_in_every_copy_and_survives_a_save() {
     &saved.favorites[0],
     &saved.playlists[0].tracks[0],
     &saved.history[0],
-    &saved.sidebar_pinned_tracks[0],
     &app.player.queue[0],
     app.player.current.as_ref().unwrap(),
   ] {
@@ -7181,6 +7138,16 @@ fn next_ready(app: &mut App, id: u64, loudness: Option<f64>) -> Vec<Effect> {
 }
 
 /// The first favorite playing, a second from its end, the second one handed to the engine.
+/// Every song taken out of the queue by its row: the current one plays on.
+fn empty_queue(app: &mut App) -> Vec<Effect> {
+  let mut effects = Vec::new();
+  while !app.player.queue.is_empty() {
+    let remove = TrackCommand::RemoveFromQueue(0);
+    effects.extend(ui(app, UiMessage::RowCommand(ListId::Queue, 0, remove)));
+  }
+  effects
+}
+
 fn queued_ahead(app: &mut App) -> u64 {
   play_first(app);
   loaded(app);
@@ -7224,7 +7191,7 @@ fn a_late_reply_for_a_dropped_preparation_is_ignored() {
   play_first(&mut app);
   loaded(&mut app);
   let (id, _) = asked_next(&position(&mut app, 181)).expect("preparation");
-  assert!(drops_next(&ui(&mut app, UiMessage::ClearQueue)));
+  assert!(drops_next(&empty_queue(&mut app)));
   assert_eq!(next_ready(&mut app, id, None), Vec::new());
 }
 
@@ -7410,7 +7377,7 @@ fn an_advance_to_a_track_no_longer_wanted_is_paused_over() {
 fn an_advance_after_the_queue_was_emptied_is_paused_over() {
   let mut app = app();
   let id = queued_ahead(&mut app);
-  assert!(drops_next(&ui(&mut app, UiMessage::ClearQueue)));
+  assert!(drops_next(&empty_queue(&mut app)));
   let effects = audio(&mut app, AudioEvent::Advanced { id });
   assert_eq!(effects.first(), Some(&Effect::AudioPause));
   assert_eq!(resolved(&effects), None);
@@ -7829,9 +7796,9 @@ fn each_way_of_leaving_a_track_says_why() {
       End::Ended,
     ),
     (
-      "cleared queue",
+      "emptied queue",
       |app| {
-        ui(app, UiMessage::ClearQueue);
+        empty_queue(app);
         audio(app, AudioEvent::Ended);
       },
       End::Ended,
@@ -7912,7 +7879,7 @@ fn next_with_nothing_after_pauses_the_listen_without_closing_it() {
   let mut app = app();
   play_first(&mut app);
   hear(&mut app, 0, 0..=40);
-  ui(&mut app, UiMessage::ClearQueue);
+  empty_queue(&mut app);
   player(&mut app, PlayerMessage::Next);
   assert!(!app.playback.is_playing);
   assert_eq!(closed(&app), []);
@@ -8222,17 +8189,6 @@ fn a_shuffle_moves_each_origin_with_its_place() {
   assert_eq!(current_id(&app), "x");
   assert_eq!(asked(&app), (Origin::List, true));
   assert_eq!(after_next(&mut app), (Origin::List, false));
-}
-
-#[test]
-fn a_cleared_queue_given_back_after_another_song_keeps_its_origins() {
-  let mut app = app();
-  set_row(&mut app, &["r", "s", "t"]);
-  player(&mut app, PlayerMessage::PlayMyWave);
-  let saved = app.player.clear_queue();
-  app.play_alone(track("z"));
-  assert!(!app.player.restore_queue(saved));
-  assert_eq!(after_next(&mut app), (Origin::ForYou, false));
 }
 
 /// An app whose sources of gestures are set by the test.

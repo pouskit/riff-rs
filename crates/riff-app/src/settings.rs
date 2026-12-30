@@ -27,11 +27,11 @@ const DEFAULT_BRIGHTNESS: u8 = 20;
 const DEFAULT_INTENSITY: u8 = 85;
 const DEFAULT_PALETTE_STYLE: &str = "classic";
 /// Bornes de `settings-slider-scale`.
-pub const UI_SCALE_RANGE: (u32, u32) = (80, 130);
+pub const UI_SCALE_RANGE: (u32, u32) = (80, 150);
 /// Value of `settings-slider-scale` in Riff.
-const DEFAULT_UI_SCALE: u32 = 105;
+pub const DEFAULT_UI_SCALE: u32 = 105;
 const DEFAULT_NICKNAME: &str = "User";
-const DEFAULT_CATEGORY: &str = "appearance";
+const DEFAULT_CATEGORY: &str = "general";
 const DEFAULT_DOWNLOAD_FORMAT: &str = "mp3";
 /// Home sections, in the order of `DEFAULT_HOME_ORDER`.
 pub const DEFAULT_HOME_ORDER: [&str; 6] = [
@@ -222,8 +222,6 @@ pub struct NativeSettings {
   pub reduce_motion: Option<bool>,
   /// Performance mode (`riff_perf_mode`): absent or other than `1` = disabled.
   pub perf_mode: bool,
-  /// `Check for updates` button in `About`. No automatic request, whatever this setting.
-  pub update_check: bool,
   /// Looks for new releases of followed artists on MusicBrainz, at launch then every 6 h. Off by default.
   pub release_check: bool,
   /// The typed text of the search bar may be sent to YouTube for ideas. `None` until the question is answered.
@@ -235,13 +233,11 @@ pub struct NativeSettings {
   /// The account page is also opened once a day without a click, to read the home page and the history. Off unless
   /// the warning that says so was accepted.
   pub ytm_daily: bool,
-  /// Nothing played is noted nor sent to Last.fm or Discord, until switched off, restarts included.
-  pub private_listening: bool,
   /// Sync of the Windows wallpaper with the cover of the current track.
   pub wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig,
   /// Full-frame ambient background and translucent panels for immersive mode.
   pub immersive: ImmersiveConfig,
-  /// Audio window.
+  /// "Sound" view of the right column.
   pub sound: SoundPrefs,
   /// Lyrics, visualizers and backgrounds.
   pub visual: Box<VisualSettings>,
@@ -301,12 +297,10 @@ impl Default for NativeSettings {
       discord_rpc: true,
       discord_status: DiscordStatus::default(),
       discord_paused: false,
-      update_check: true,
       release_check: false,
       search_suggestions: None,
       ytm_account: false,
       ytm_daily: false,
-      private_listening: false,
       reduce_motion: None,
       perf_mode: false,
       wallpaper_sync: crate::system::wallpaper::WallpaperSyncConfig::default(),
@@ -426,12 +420,10 @@ impl NativeSettings {
       discord_rpc: storage.text("devsize_discord_rpc") != Some("false"),
       discord_status: discord_status_from(storage),
       discord_paused: storage.text("riff_rs_discord_paused") == Some("true"),
-      update_check: defaults.update_check,
       release_check: defaults.release_check,
       search_suggestions: defaults.search_suggestions,
       ytm_account: defaults.ytm_account,
       ytm_daily: defaults.ytm_daily,
-      private_listening: defaults.private_listening,
       reduce_motion: storage
         .text("riff_adv_reduce_motion")
         .map(|value| value == "true"),
@@ -1173,7 +1165,7 @@ mod tests {
     assert_eq!(settings.ui_scale, 105);
     assert!(settings.show_explicit);
     assert_eq!(settings.nickname, "User");
-    assert_eq!(settings.settings_cat, "appearance");
+    assert_eq!(settings.settings_cat, "general");
   }
 
   #[test]
@@ -1316,7 +1308,9 @@ mod tests {
         "trAuto": true,
         "tvkVisualizerLyrics": false,
         "tvkVisualizerOpacity": 30,
-        "tvkBgBlur": 50
+        "tvkBgBlur": 50,
+        "banners": false,
+        "trackArt": { "ytmusic:a": { "banner": "file:///b.png", "bannerFx": { "blur": 5 }, "cover": "c.png" } }
     });
     settings
   }
@@ -1360,6 +1354,11 @@ mod tests {
       thumbnail: Some("https://img/a.jpg".into()),
       ..crate::user_data::Track::default()
     });
+    let own = crate::user_data::Track {
+      id: Some("a".into()),
+      ..crate::user_data::Track::default()
+    };
+    assert_eq!(app.cover_of(&own).as_deref(), Some("c.png"));
     app.playback.is_playing = true;
     let start = crate::system::bridge::discord_start(&app, 0);
     let activity = crate::system::bridge::discord_info(&app, start, None).expect("activity");
@@ -1372,11 +1371,7 @@ mod tests {
     // No request for the home page, which `homeWave` cut.
     assert!(app.home_loads().is_empty());
     assert!(!app.has_backdrop(), "neither mesh nor blurred cover");
-    assert!(app.m3_cover_on());
-    assert!(
-      app.banner_url().is_none(),
-      "no banner without one chosen for the track"
-    );
+    assert!(!app.m3_cover_on(), "the plain cover until chosen");
     assert_eq!(
       app.visual_choice(crate::prefs_visual::VisualChoice::BarViz),
       "wide"

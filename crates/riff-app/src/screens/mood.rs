@@ -75,6 +75,7 @@ fn playlists<'a>(app: &'a App, roles: Roles, index: usize, near: bool) -> Elemen
   let strip = albums_strip(
     app,
     roles,
+    format!("mood-{index}"),
     found.playlists.len(),
     app.ui.mood.strips.get(index).copied().unwrap_or(0.0),
     move |offset| {

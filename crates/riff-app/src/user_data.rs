@@ -1121,6 +1121,13 @@ fn is_default_home(value: &YtmHome) -> bool {
   *value == YtmHome::default()
 }
 
+/// Keys of removed features (tracks pinned to the top of a list or to the sidebar), and their name in a Riff export.
+/// Nothing reads them: they only go from file to file, so that nothing the user made is erased.
+const RETIRED_KEYS: [(&str, &str); 2] = [
+  ("pinnedTracks", "riff_pinned_tracks"),
+  ("sidebarPinnedTracks", "riff_sidebar_pinned_tracks"),
+];
+
 /// Contenu de `user-data.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -1186,10 +1193,6 @@ pub struct UserData {
     skip_serializing_if = "Vec::is_empty"
   )]
   pub starter_artists: Vec<StarterArtist>,
-  /// Pinned canonical IDs, per scope (`favorites`, `pl:<id>`).
-  pub pinned_tracks: Map<String, Value>,
-  #[serde(deserialize_with = "de_vec_lenient")]
-  pub sidebar_pinned_tracks: Vec<Track>,
   pub sidebar_order: Vec<String>,
   pub sidebar_width: u32,
   pub favorites_sort: SortMode,
@@ -1268,7 +1271,7 @@ pub struct UserData {
   /// Discovery mode: `For you` and its radio without liked tracks or favorite artists.
   pub discovery: bool,
   pub audio_quality: String,
-  /// Keys this version does not know (written by a newer one), kept on save.
+  /// Keys this version does not know (written by a newer one) or no longer reads ([`RETIRED_KEYS`]), kept on save.
   #[serde(flatten)]
   pub extra: Map<String, Value>,
 }
@@ -1298,8 +1301,6 @@ impl Default for UserData {
       daily_mixes: None,
       song_mixes: None,
       starter_artists: Vec::new(),
-      pinned_tracks: Map::new(),
-      sidebar_pinned_tracks: Vec::new(),
       sidebar_order: Vec::new(),
       sidebar_width: crate::library::SIDEBAR_DEFAULT_WIDTH,
       favorites_sort: SortMode::default(),
@@ -1408,7 +1409,10 @@ impl UserData {
     };
     let mut data = Self {
       version: CURRENT_VERSION,
-      extra: Map::new(),
+      extra: RETIRED_KEYS
+        .iter()
+        .filter_map(|&(key, legacy)| Some((key.to_string(), stored_json(storage, legacy)?)))
+        .collect(),
       trending_cache: track_cache("riff_trending_cache"),
       favorites,
       playlists,
@@ -1431,8 +1435,6 @@ impl UserData {
         .and_then(|value| serde_json::from_value(value).ok()),
       song_mixes: None,
       starter_artists: Vec::new(),
-      pinned_tracks: stored_map(storage, "riff_pinned_tracks"),
-      sidebar_pinned_tracks: stored_items(storage, "riff_sidebar_pinned_tracks"),
       sidebar_order: stored_items(storage, "riff_sidebar_order"),
       sidebar_width: stored_sidebar_width(storage),
       favorites_sort: stored_sort(storage, "riff_favorites_sort"),
@@ -1512,14 +1514,11 @@ impl UserData {
       "riff_search_history_v2".to_string(),
       encoded(&self.search_history),
     );
-    out.insert(
-      "riff_pinned_tracks".to_string(),
-      encoded(&self.pinned_tracks),
-    );
-    out.insert(
-      "riff_sidebar_pinned_tracks".to_string(),
-      encoded(&self.sidebar_pinned_tracks),
-    );
+    for (key, legacy) in RETIRED_KEYS {
+      if let Some(kept) = self.extra.get(key) {
+        out.insert(legacy.to_string(), encoded(kept));
+      }
+    }
     out.insert(
       "riff_sidebar_order".to_string(),
       encoded(&self.sidebar_order),
@@ -1679,7 +1678,7 @@ impl UserData {
 }
 
 /// Top-level keys read by `de_vec_lenient`: an element or a value they drop does not make `lenient` report anything.
-const LENIENT_LIST_KEYS: [&str; 18] = [
+const LENIENT_LIST_KEYS: [&str; 17] = [
   "sidebarFolders",
   "starterArtists",
   "trackSounds",
@@ -1694,7 +1693,6 @@ const LENIENT_LIST_KEYS: [&str; 18] = [
   "seenReleaseGroups",
   "newReleases",
   "searchHistory",
-  "sidebarPinnedTracks",
   "riff_rs_shuffle_lists",
   "blockedTracks",
   "offlineLists",
@@ -2120,11 +2118,12 @@ mod tests {
         .as_deref(),
       Some("m")
     );
+    // Removed features: kept as they are, for the next export.
     assert_eq!(
-      data.pinned_tracks.get("favorites"),
-      Some(&json!(["ytmusic:a"]))
+      data.extra["pinnedTracks"],
+      json!({ "favorites": ["ytmusic:a"] })
     );
-    assert_eq!(data.sidebar_pinned_tracks[0].id.as_deref(), Some("p"));
+    assert_eq!(data.extra["sidebarPinnedTracks"][0]["id"], json!("p"));
     assert_eq!(data.sidebar_order, ["queue", "favorites"]);
     assert_eq!(data.favorites_sort, SortMode::AddedDesc);
     assert_eq!(data.playlist_sort, SortMode::AddedAsc);
@@ -2559,6 +2558,55 @@ mod tests {
     );
   }
 
+  /// Tracks pinned, renamed or given a cover and a banner by an older version: the file opens, and everything is still
+  /// in it after a save, a second launch, and an export read back.
+  #[test]
+  fn pins_and_renames_of_an_older_version_are_never_lost() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let pins = json!({ "favorites": ["ytmusic:a"], "pl:p": ["ytmusic:b"] });
+    let side = json!([{ "id": "a", "title": "Pinned", "platform": "ytmusic", "odd": 1 }]);
+    let renames = json!({ "ytmusic:a": { "title": "My name", "artist": "Me", "updatedAt": 5 } });
+    let old = json!({
+      "version": CURRENT_VERSION,
+      "favorites": [{ "id": "a", "title": "My name", "artist": "Me", "platform": "ytmusic" }],
+      "playlists": [{ "id": "p", "name": "P", "tracks": [{ "id": "b", "platform": "ytmusic" }] }],
+      "pinnedTracks": pins,
+      "sidebarPinnedTracks": side,
+      "trackRenames": renames,
+    });
+    fs::write(&path, old.to_string()).unwrap();
+    for launch in 0..2 {
+      let mut data = load(&path);
+      assert_eq!(data.favorites[0].title.as_deref(), Some("My name"));
+      let mut found = Track {
+        id: Some("a".into()),
+        title: Some("Its first name".into()),
+        ..Track::default()
+      };
+      data.apply_rename(&mut found);
+      assert_eq!(found.title.as_deref(), Some("My name"));
+      // Deleting a playlist erases none of it either.
+      data.volume = 0.3;
+      data.save(&path).unwrap();
+      let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+      for (key, kept) in [
+        ("pinnedTracks", &pins),
+        ("sidebarPinnedTracks", &side),
+        ("trackRenames", &renames),
+      ] {
+        assert_eq!(&saved[key], kept, "{key}, launch {launch}");
+      }
+      assert!(corrupt_copies(&path).is_empty(), "nothing set aside");
+    }
+    let exported = load(&path).to_legacy_entries();
+    let (_, storage) = storage_of(&Value::Object(exported));
+    let back = UserData::imported_from(&storage, NOW);
+    assert_eq!(back.extra["pinnedTracks"], pins);
+    assert_eq!(back.extra["sidebarPinnedTracks"], side);
+    assert_eq!(Value::Object(back.track_renames), renames);
+  }
+
   #[test]
   fn a_riff_import_merges_the_youtube_duplicates() {
     let (_, storage) = storage_of(&json!({
@@ -2566,15 +2614,10 @@ mod tests {
         { "id": VIDEO, "platform": "youtube", "addedAt": 5 },
         { "id": VIDEO, "platform": "ytmusic", "addedAt": 3 },
       ]).to_string(),
-      "riff_pinned_tracks": json!({ "favorites": [format!("youtube:{VIDEO}")] }).to_string(),
     }));
     let data = UserData::imported_from(&storage, NOW);
     assert_eq!(data.favorites.len(), 1);
     assert_eq!(data.favorites[0].added_at, Some(3));
-    assert_eq!(
-      data.pinned_tracks["favorites"],
-      json!([format!("ytmusic:{VIDEO}")])
-    );
   }
 
   #[test]

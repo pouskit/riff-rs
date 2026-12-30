@@ -8,6 +8,7 @@ pub mod inert;
 pub mod list;
 pub mod list_focus;
 pub mod menu;
+pub mod paged_row;
 pub mod reveal;
 pub mod spinner;
 pub mod text_field;

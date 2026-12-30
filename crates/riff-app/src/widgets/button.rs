@@ -17,7 +17,7 @@ use iced::{Background, Border, Color, Element, Fill, Length, Theme};
 use std::panic::Location;
 
 const RADIUS: f32 = tokens::radius::BUTTON;
-const LABEL_SIZE: f32 = tokens::text::CARD_TITLE;
+const LABEL_SIZE: f32 = tokens::text::SUBTITLE;
 const DISABLED_OPACITY: f32 = 0.38;
 /// Focus ring radius of icon buttons.
 const ICON_FOCUS_RADIUS: f32 = 4.0;

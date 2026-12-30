@@ -40,7 +40,7 @@ use crate::screens::{
   Screen, backdrop, chrome as screen_chrome, common, compact, home as home_screen,
   lyrics as lyrics_screen, right_panel, window_frame,
 };
-use crate::settings::{self, LegacyStorage, NativeSettings, ThemeMode};
+use crate::settings::{self, DEFAULT_UI_SCALE, LegacyStorage, NativeSettings, ThemeMode};
 use crate::share_card::output::{self, ClipboardError};
 use crate::share_card::window::{CardImage, ShareMessage};
 use crate::stream::{self, ResolveOptions};
@@ -63,6 +63,7 @@ use crate::widgets::list_focus::{self, Reveal, RowKey};
 use crate::widgets::menu::{self, Menu};
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
+use crate::widgets::wheel::zoom_wheel;
 use crate::window::{
   self as chrome, MINI_MIN, MINI_SIZE, MaximizedQuery, PersistedWindowState, WindowBounds,
   WindowTracker,
@@ -450,8 +451,6 @@ pub enum Effect {
   CloseListenLog(Box<listen_log::CloseJob>),
   /// Asks YouTube Music what it lists around this video, for the title of this id.
   AskNeighbours(SongId, String),
-  /// Fetches the covers of a page that are not on the disk.
-  KeepCovers(Vec<String>),
   WriteReserve(Box<Reserve>, PathBuf, u64),
   /// Closing write of `neighbours.json`.
   CloseReserve(Box<Reserve>),
@@ -466,8 +465,8 @@ pub enum Effect {
   PickFolder,
   PickPlaylistCover(String),
   PickFavoritesCover,
-  /// Image of a banner or a background.
-  PickMedia(crate::prefs_visual::MediaTarget),
+  /// Image of the background.
+  PickBackground,
   ExportPlaylist {
     name: String,
     content: String,
@@ -698,8 +697,6 @@ pub struct App {
   pub(crate) gestures: Gestures,
   /// The message being applied comes from a terminal command: no gesture.
   pub(crate) scripted: bool,
-  /// Loudness keys whose measure was asked for before their playback turned private.
-  pub(crate) unmeasured: HashSet<String>,
   /// What the listening log was told.
   #[cfg(test)]
   pub(crate) told: Vec<crate::update::Told>,
@@ -790,7 +787,6 @@ impl App {
   pub fn new(window_state: PersistedWindowState, settings: NativeSettings, i18n: I18n) -> Self {
     let now = Instant::now();
     let theme = ActiveTheme::from_accent(&settings);
-    let (body, play) = theme_fade_targets(&theme);
     crate::motion::apply_settings(settings.reduce_motion, settings.perf_mode);
     Self {
       window: WindowTracker::new(window_state),
@@ -833,7 +829,7 @@ impl App {
       play_wait: crate::visuals::spinner::PlayWait::default(),
       shape_loop: crate::visuals::spinner::ShapeSpinnerLoop::default(),
       playbar_motion: crate::visuals::playbar::BarMotion::default(),
-      theme_fade: crate::motion::ThemeFade::at(body, play),
+      theme_fade: crate::motion::ThemeFade::default(),
       spinner_seed: riff_core::util::now_millis(),
       splash: None,
       view_motion: crate::motion::ViewMotion::default(),
@@ -858,7 +854,6 @@ impl App {
       #[cfg(test)]
       gestures: Gestures::new(Arc::new(crate::system::idle::tests::Fake::default())),
       scripted: false,
-      unmeasured: HashSet::new(),
       reserve: Reserve::default(),
       taste: Taste::default(),
       listen: None,
@@ -915,6 +910,7 @@ impl App {
     let next_may_change =
       resume_watch.is_some() && !matches!(message, Message::Audio(AudioEvent::Position(_)));
     let track_before = self.player.track_gen;
+    let queue_before = self.player.queue_gen;
     let data_before = self.data_generation;
     let mut effects = self.dispatch(message);
     // The masked track left the player by a way that does not start another: the game cannot go on.
@@ -931,7 +927,7 @@ impl App {
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
     if self.player.track_gen != track_before {
-      effects.extend(self.next_up_moved());
+      effects.extend(self.next_up_moved(self.player.queue_gen != queue_before));
       effects.extend(self.offline_track_changed());
     }
     if self.data_generation != data_before && !self.data.offline_lists.is_empty() {
@@ -956,7 +952,7 @@ impl App {
     self.track_home_spinner();
     self.track_bars();
     self.track_playbar();
-    self.track_theme();
+    self.sync_theme(self.now);
     self.close_expanded_without_track();
     effects.extend(self.forget_expired_undo());
     self
@@ -967,8 +963,9 @@ impl App {
     self.suspend_writes(effects)
   }
 
-  /// A new track: "Next up" is read from its top again, unless one of its rows is being dragged.
-  fn next_up_moved(&mut self) -> Option<Effect> {
+  /// A new track: "Next up" stays where it was scrolled, and at its top if it was there or if another list became the
+  /// queue (`replaced`). A row being dragged keeps its place.
+  fn next_up_moved(&mut self, replaced: bool) -> Option<Effect> {
     if let Some(press) = self.ui.press.filter(|press| press.list == ListId::Queue) {
       // The pressed row may just have left "Next up": releasing it would move the track now playing.
       if self.player.index.is_some_and(|index| press.from <= index) {
@@ -976,8 +973,12 @@ impl App {
       }
       return None;
     }
+    let list = self.ui.list(ListId::Queue);
+    if !replaced && list.offset >= list.row_height {
+      return None;
+    }
     self.ui.lists.remove(&ListId::Queue);
-    (self.side_shown() == SidePanel::Next || self.expanded_shown()).then_some(Effect::NextUpTop)
+    (self.seen_view() == SidePanel::Next).then_some(Effect::NextUpTop)
   }
 
   /// After a move or a resize, see [`WindowTracker::maximized_query`].
@@ -1008,7 +1009,11 @@ impl App {
         effects
       }
       Message::WindowMoved(position) => {
-        self.window.moved(position);
+        // iced divides it by the scale of the interface too, which the position it is asked for ignores.
+        let scale = self.scale_factor();
+        self
+          .window
+          .moved(Point::new(position.x * scale, position.y * scale));
         self.maximized_query()
       }
       Message::WindowResized(size) => {
@@ -1041,6 +1046,16 @@ impl App {
         effects
       }
       Message::MonitorSizeKnown(screen) => {
+        let mut saved = Vec::new();
+        // On a wide screen the default size leaves a third of the page empty.
+        if self.window.first_launch
+          && self.settings.ui_scale == DEFAULT_UI_SCALE
+          && screen.is_some_and(|screen| screen.width > WIDE_SCREEN)
+        {
+          self.settings.ui_scale = WIDE_SCREEN_UI_SCALE;
+          saved = self.save_settings();
+        }
+        self.window.ui_scale = Some(self.scale_factor());
         let mut restored = self.window.screen_known(screen);
         if self.window.first_launch {
           restored = Some(self.window.first_launch_bounds(screen));
@@ -1052,7 +1067,7 @@ impl App {
           .is_none()
           .then(|| Effect::SetMinSize(self.window.minimum()));
         let bounds = restored.map(|(position, size)| Effect::ApplyBounds(position, size));
-        minimum.into_iter().chain(bounds).collect()
+        saved.into_iter().chain(minimum).chain(bounds).collect()
       }
       Message::MaximizedCheckDue => {
         if self.window.maximized_check(Instant::now()) {
@@ -1132,10 +1147,7 @@ impl App {
       Message::SetThemeMode(mode) => {
         self.settings.theme_mode = mode;
         if self.settings.native_theme.is_none() {
-          self.theme = match (&self.theme.source, self.follows_cover()) {
-            (ThemeSource::Cover(source), true) => ActiveTheme::from_cover(*source, &self.settings),
-            _ => ActiveTheme::from_accent(&self.settings),
-          };
+          self.refresh_theme();
         }
         self.save_and_sync_cover()
       }
@@ -1143,7 +1155,7 @@ impl App {
       Message::CoverBytes(_) => Vec::new(),
       Message::CoverColor(source) => {
         if self.follows_cover() {
-          self.theme = ActiveTheme::from_cover(source, &self.settings);
+          self.set_theme(ActiveTheme::from_cover(source, &self.settings));
         }
         Vec::new()
       }
@@ -1151,7 +1163,7 @@ impl App {
       Message::ThemeFileLoaded(id, Ok(loaded)) => {
         self.last_theme_error = None;
         self.settings.native_theme = Some(id.clone());
-        self.theme = ActiveTheme::from_file(id, *loaded);
+        self.set_theme(ActiveTheme::from_file(id, *loaded));
         vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
       }
       Message::ThemeFileLoaded(_, Err(reason)) => {
@@ -1160,7 +1172,7 @@ impl App {
       }
       Message::ClearThemeFile => {
         self.settings.native_theme = None;
-        self.theme = ActiveTheme::from_accent(&self.settings);
+        self.set_theme(ActiveTheme::from_accent(&self.settings));
         self.save_and_sync_cover()
       }
       Message::SetLanguage(lang) => {
@@ -1322,6 +1334,13 @@ impl App {
             self
               .images
               .insert(key.clone(), Arc::unwrap_or_clone(decoded));
+            if images::FULL_SIZES.contains(&key.size) {
+              let keep = self.wanted_images();
+              self.images.release_full(&keep);
+            } else if key.size == images::SIZE_BANNER {
+              let keep = self.wanted_images();
+              self.images.release_size(images::SIZE_BANNER, &keep);
+            }
             self.share_cover_settled(&key);
           }
           Err(reason) => {
@@ -1345,9 +1364,7 @@ impl App {
       Message::Shortcut(message) => self.update(*message),
       Message::ScenePause => self.update(Message::Player(PlayerMessage::TogglePlay)),
       Message::ReleaseCheck => self.release_check_tick(),
-      Message::UpdateCheck
-        if self.settings.update_check && self.update != updates::UpdateState::Checking =>
-      {
+      Message::UpdateCheck if self.update != updates::UpdateState::Checking => {
         self.update = updates::UpdateState::Checking;
         vec![Effect::CheckUpdate]
       }
@@ -1360,8 +1377,7 @@ impl App {
         Vec::new()
       }
       Message::UpdateInstall
-        if self.settings.update_check
-          && update_install::can_install()
+        if update_install::can_install()
           && matches!(
             self.install,
             update_install::InstallState::Idle | update_install::InstallState::Failed(_)
@@ -1428,13 +1444,29 @@ impl App {
     }
   }
 
-  /// Dates each theme change: Riff sets the variables at once and only the `body` background and the play button background
-  /// fade (see `ThemeFade`). The start is the message instant, without simulated waiting.
-  fn track_theme(&mut self) {
-    let (body, play) = theme_fade_targets(&self.theme);
-    if self.theme_fade.differs(body, play) {
+  /// Leaves the colors on screen for those of `theme`, all together: with the blurred background when a cover brings
+  /// them, faster when they come from the settings. The only way to change the theme.
+  pub(crate) fn set_theme(&mut self, theme: ActiveTheme) {
+    let another_cover =
+      matches!(theme.source, ThemeSource::Cover(_)) && theme.source != self.theme.source;
+    let timing = if another_cover {
+      crate::motion::THEME_COVER
+    } else {
+      crate::motion::THEME_SET
+    };
+    if self.theme_fade.enabled {
       self.now = Instant::now();
-      self.theme_fade.set(body, play, self.now);
+    }
+    let shown = self.theme.scheme;
+    self.theme_fade.start(shown, theme.scheme, self.now, timing);
+    self.theme = theme;
+    self.sync_theme(self.now);
+  }
+
+  /// Puts the colors of the fade at `at` in the theme, the one place every screen reads them from.
+  pub fn sync_theme(&mut self, at: Instant) {
+    if let Some(colors) = self.theme_fade.step(at) {
+      self.theme = self.theme.clone().in_colors(colors);
     }
   }
 
@@ -1635,12 +1667,13 @@ impl App {
     if let Some(effects) = self.escape_lyrics() {
       return effects;
     }
-    if self.close_expanded() {
-      return Vec::new();
+    if let Some(effects) = self.close_expanded() {
+      return effects;
     }
     // Without a track the column over the page is not drawn: Escape forgets it and goes on.
     let over = std::mem::replace(&mut self.lyrics.side_over, SidePanel::Closed);
-    if over != SidePanel::Closed && self.player.current.is_some() {
+    let tool = self.panel_floats() && self.ui.side_tool.take().is_some();
+    if tool || (over != SidePanel::Closed && self.player.current.is_some()) {
       return Vec::new();
     }
     if let Some(id) = self.toasts.active.as_ref().map(|toast| toast.id) {
@@ -1733,6 +1766,7 @@ impl App {
             | UiMessage::ControlHover(..)
             | UiMessage::SearchScrolled(..)
             | UiMessage::HomeRowScrolled(..)
+            | UiMessage::HomeRowSeen(..)
             | UiMessage::Now(_)
             | UiMessage::RowEntered(..)
             | UiMessage::RowRested(_)
@@ -1807,7 +1841,7 @@ impl App {
       // Outside animation, `now` dates from the last frame: the view starts from the real instant.
       self.now = Instant::now();
     }
-    self.close_expanded();
+    let mut effects = self.close_expanded().unwrap_or_default();
     self.ui.forget_row_focus();
     self.view_motion.navigate(self.screen, screen, self.now);
     self.ui.playlist_sort_open = false;
@@ -1851,11 +1885,15 @@ impl App {
       self.ui.playlists_size = None;
     }
     self.ui.search.history_open = false;
-    if !screen.is_remembered() {
-      return Vec::new();
+    // Six megabytes that only the page of an artist shows.
+    if screen != Screen::Artist {
+      self.images.release_size(images::SIZE_BANNER, &[]);
     }
-    self.settings.screen = screen;
-    vec![Effect::SaveSettings(Box::new(self.settings.clone()))]
+    if screen.is_remembered() {
+      self.settings.screen = screen;
+      effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
+    }
+    effects
   }
 
   /// A failed now-playing cover is looked up again by artist and title, once per player token.
@@ -1945,7 +1983,6 @@ impl App {
         .and_then(|track| self.cover_of(track)),
       images::SIZE_CARD,
     );
-    add(self.banner_url(), images::SIZE_CARD);
     // The cover of the right answer, on the page of the game only.
     if self.screen == Screen::BlindTest {
       add(
@@ -1971,17 +2008,13 @@ impl App {
           .current
           .as_ref()
           .and_then(|track| self.cover_of(track)),
-        images::SIZE_HERO,
+        self.expanded_cover_size(),
       );
     }
     if let (Some(crate::ui::Modal::Download), Some(track)) =
       (&self.ui.modal, &self.ui.download.track)
     {
       add(track.thumb_url(), images::SIZE_CARD);
-    }
-    if let Some(crate::ui::Modal::TrackArt(track)) = &self.ui.modal {
-      add(self.cover_of(track), images::SIZE_ROW);
-      add(self.banner_preview(track), images::SIZE_ROW);
     }
     add(self.background_url().map(str::to_string), images::SIZE_HERO);
     let list = match self.screen {
@@ -2007,8 +2040,7 @@ impl App {
         }
       }
     }
-    // An album page shows no thumbnail, and those of a mix are not asked of anyone.
-    let list = list.filter(|&list| list != ListId::Album || !self.ui.album.is_mix());
+    let list = list.filter(|&list| !self.ui.plain_rows(list));
     if let Some(list) = list {
       for index in self.visible_rows(list) {
         add(
@@ -2123,7 +2155,7 @@ impl App {
       }
       Screen::Artist => {
         let view = &self.ui.artist;
-        add(view.banner.clone(), images::SIZE_HERO);
+        add(view.banner.clone(), images::SIZE_BANNER);
         view
           .albums
           .iter()
@@ -2182,7 +2214,12 @@ impl App {
   /// Application view. The buttons read their hover, press and ripples from the `ui.controls` state at `self.now`.
   #[must_use]
   pub fn view(&self) -> Element<'_, Message> {
-    crate::motion::with_view_scope(&self.ui.controls, self.now, || self.view_content())
+    let content =
+      crate::motion::with_view_scope(&self.ui.controls, self.now, || self.view_content());
+    zoom_wheel(content, |step| {
+      Message::Settings(SettingsMessage::Zoom(step))
+    })
+    .into()
   }
 
   fn view_content(&self) -> Element<'_, Message> {
@@ -2231,49 +2268,43 @@ impl App {
     page = page.push(crate::screens::playbar::player_bar(self));
     let has_backdrop = self.has_backdrop();
     let immersive_active = self.immersive_active();
-    let body = self.theme_fade.body.value(self.now);
     let content = container(page).style(move |theme: &Theme| {
       if has_backdrop {
         transparent_surface_style(theme)
       } else {
-        surface_style(theme).background(body)
+        surface_style(theme)
       }
     });
-    let mut layers = Stack::new().width(Fill).height(Fill);
-    if has_backdrop {
+    let backdrop = has_backdrop.then(|| {
+      let mut layers = Stack::new().width(Fill).height(Fill);
       if !immersive_active {
         layers = layers.push(
           container(space())
             .width(Fill)
             .height(Fill)
-            .style(move |theme: &Theme| surface_style(theme).background(body)),
+            .style(surface_style),
         );
       }
-      layers = layers.extend(backdrop::layers(self));
-    }
-    layers = layers.push(content);
-    if self.main_ticker() {
-      layers = layers.push(ticker());
-    }
-    if let Some(visualizer) = backdrop::bar_visualizer(self, screen_chrome::PLAYER_HEIGHT) {
-      layers = layers.push(visualizer);
-    }
-    if let Some(expanded) = crate::screens::expanded_player::view(self) {
-      layers = layers.push(expanded);
-    }
-    if self.tvk_shown() {
-      layers = layers.push(lyrics_screen::tvk(self));
-    }
-    if let Some(jam) = screen_chrome::jam_panel(self) {
-      layers = layers.push(jam);
-    }
-    if let Some(history) = crate::screens::search_panel::view(self) {
-      layers = layers.push(history);
-    }
-    // iced matches the children of a `Stack` by index: the conditional layers below (timer started by a hover,
-    // visualizer, backgrounds) would shift the settings window and recreate its state (scrolling, hover, ongoing press).
+      layers.extend(backdrop::layers(self)).into()
+    });
+    // iced matches the children of a `Stack` by index: each layer keeps its own place, empty when it is absent. Without
+    // it, the timer a hover starts would shift the expanded player and recreate it: hover lost then found again without
+    // end, lists back at their top.
+    let layers = Stack::new()
+      .width(Fill)
+      .height(Fill)
+      .push(slot(backdrop))
+      .push(content)
+      .push(slot(self.main_ticker().then(ticker)))
+      .push(slot(backdrop::bar_visualizer(
+        self,
+        screen_chrome::PLAYER_HEIGHT,
+      )))
+      .push(slot(crate::screens::expanded_player::view(self)))
+      .push(slot(self.tvk_shown().then(|| lyrics_screen::tvk(self))))
+      .push(slot(crate::screens::search_panel::view(self)));
     let mut layers = Stack::new().width(Fill).height(Fill).push(layers);
-    // Same for the editors above it: an empty slot keeps their index (cursor, scrolling) when the settings close.
+    // An empty slot keeps the index of the editors above it (cursor, scrolling) when the settings close.
     layers = layers.push(
       if self.screen == Screen::Settings || self.overlay_motion.settings_leaving(self.now) {
         crate::screens::settings::modal(self)
@@ -2383,14 +2414,9 @@ pub(crate) fn ticker<'a>() -> Element<'a, Message> {
   .into()
 }
 
-/// Theme `body` background (`--md-sys-color-background`) and play button background (`--md-sys-color-primary`).
-#[must_use]
-pub fn theme_fade_targets(theme: &ActiveTheme) -> (Color, Color) {
-  let primary = theme.scheme.primary;
-  (
-    theme.theme.extended_palette().background.base.color,
-    Color::from_rgb8(primary.red, primary.green, primary.blue),
-  )
+/// A layer that may be absent from a `Stack`: its place stays, empty, so that those above it keep their state.
+pub(crate) fn slot(layer: Option<Element<'_, Message>>) -> Element<'_, Message> {
+  layer.unwrap_or_else(|| space().into())
 }
 
 fn transparent_surface_style(theme: &Theme) -> container::Style {
@@ -2435,6 +2461,10 @@ impl Playback {
   }
 }
 
+/// Width of a screen, in logical pixels, over which a first launch starts with a larger interface.
+const WIDE_SCREEN: f32 = 2200.0;
+const WIDE_SCREEN_UI_SCALE: u32 = 120;
+
 /// Internal shortcuts (`runKeyboardShortcut`). Keys from an input field do not reach here.
 pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<Message> {
   let player = |message| Some(Message::Player(message));
@@ -2468,7 +2498,12 @@ pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> O
     }
     keyboard::Key::Character(text) => {
       let letter = |message| Some(Message::Shortcut(Box::new(message)));
+      let zoom = |step| Some(Message::Settings(SettingsMessage::Zoom(step)));
       match (text.to_lowercase().as_str(), command) {
+        // Alt with Ctrl is AltGr, which types.
+        ("+" | "=", true) if !modifiers.alt() => zoom(1),
+        ("-", true) if !modifiers.alt() => zoom(-1),
+        ("0", true) if !modifiers.alt() => zoom(0),
         ("k", true) => Some(Message::Ui(UiMessage::FocusSearch)),
         ("z", true) if !modifiers.shift() && !modifiers.alt() => letter(Message::UndoLast),
         ("m", false) => letter(Message::Player(PlayerMessage::ToggleMute)),
@@ -2490,10 +2525,11 @@ pub(crate) fn shortcut(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> O
   }
 }
 
-/// The digit of the keys that answer a blind test, whatever the layout types with them.
+/// The digit of the keys that answer a blind test or go back to the default size, whatever the layout types with them.
 fn digit_key(key: keyboard::key::Physical) -> Option<&'static str> {
   use keyboard::key::{Code, Physical};
   match key {
+    Physical::Code(Code::Digit0 | Code::Numpad0) => Some("0"),
     Physical::Code(Code::Digit1 | Code::Numpad1) => Some("1"),
     Physical::Code(Code::Digit2 | Code::Numpad2) => Some("2"),
     Physical::Code(Code::Digit3 | Code::Numpad3) => Some("3"),
@@ -2885,6 +2921,7 @@ impl Program {
     // Real startup only: neither the scenes nor the scroll bench, which the black layer would hide.
     if args.scene.is_none() && args.bench_scroll.is_none() {
       app.splash = plan.splash.then(crate::splash::Splash::default);
+      app.theme_fade.enabled = true;
       app.view_motion.enabled = true;
       app.entry_motion.enabled = true;
       app.home_spinner.enabled = true;
@@ -3282,6 +3319,7 @@ impl Program {
   fn animation_frame(&mut self, at: Instant) -> Task<Message> {
     self.app.now = at;
     self.app.sync_shape_loop(at);
+    self.app.sync_theme(at);
     self.app.ui.controls.prune(at);
     self.app.splash_frame(at);
     if let Some(frames) = &self.scene_frames
@@ -5186,9 +5224,6 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         Message::Neighbours(neighbours::Reply::Page(id, page.map(Arc::new)))
       })
     }
-    Effect::KeepCovers(urls) => {
-      Task::future(neighbours::keep_covers(Arc::clone(&backend.core), urls)).discard()
-    }
     Effect::WriteReserve(reserve, path, generation) => {
       Task::future(tokio::task::spawn_blocking(move || {
         let store = riff_core::persist::Store::for_path(&path);
@@ -5446,14 +5481,13 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
         ))
       })
     }),
-    Effect::PickMedia(target) => pick_dialog().then(move |dialog| {
+    Effect::PickBackground => pick_dialog().then(move |dialog| {
       Task::future(async move {
         let file = dialog
           .add_filter("Image", &["png", "jpg", "jpeg"])
           .pick_file()
           .await;
-        Message::Settings(SettingsMessage::Visual(VisualMessage::MediaPicked(
-          target,
+        Message::Settings(SettingsMessage::Visual(VisualMessage::BackgroundPicked(
           file.map(|file| file.path().to_path_buf()),
         )))
       })
@@ -6717,46 +6751,89 @@ mod tests {
     assert_ne!(app.theme.scheme, first);
   }
 
-  #[test]
-  fn a_new_cover_fades_the_play_button_and_the_background() {
+  /// App at rest in the colors of a first cover, its theme fading as in the running application.
+  fn app_fading_between_covers() -> App {
     let mut app = app();
-    app.update(Message::SetThemeMode(ThemeMode::Auto));
-    let (body, play) = theme_fade_targets(&app.theme);
-    app.theme_fade = crate::motion::ThemeFade::at(body, play);
-    assert!(!app.theme_fade.running(app.now), "repos");
-    let (body_before, play_before) = theme_fade_targets(&app.theme);
-    app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
-    let (body, play) = theme_fade_targets(&app.theme);
-    assert_eq!(body, body_before, "the background stays grey");
-    assert_ne!(play, play_before);
+    app.update(Message::SetThemeMode(ThemeMode::Immersive));
+    app.update(Message::CoverColor(Rgb::new(0x20, 0x80, 0x20)));
+    app.visuals.warmup_frames = 0;
+    app.splash = None;
+    app.theme_fade.enabled = true;
+    assert!(!app.animation_needed(), "at rest");
+    app
+  }
+
+  #[test]
+  fn a_new_cover_fades_every_color_then_asks_for_no_frame() {
+    let mut app = app_fading_between_covers();
+    let before = app.theme.scheme;
+    let source = Rgb::new(0x80, 0x20, 0x20);
+    let after = ActiveTheme::from_cover(source, &app.settings).scheme;
+    app.update(Message::CoverColor(source));
     let start = app.now;
-    assert_eq!(app.theme_fade.play.value(start), play_before, "start");
+    assert_eq!(app.theme.scheme, before, "start");
+    assert_eq!(app.theme.source, ThemeSource::Cover(source));
     assert!(app.animation_needed());
-    // 150 ms `ease` for the button.
-    app.now = start + Duration::from_millis(150);
-    assert_eq!(app.theme_fade.play.value(app.now), play);
-    app.now = start + Duration::from_millis(400);
-    assert!(!app.animation_needed(), "set: the subscription stops");
+    let frame = |app: &mut App, ms| {
+      app.now = start + Duration::from_millis(ms);
+      app.update(Message::NoOp);
+    };
+    frame(&mut app, 500);
+    // The button of the bar, and the widgets that read the iced theme.
+    let shown = app.theme.scheme;
+    for (from, now, to) in [
+      (before.primary, shown.primary, after.primary),
+      (
+        before.secondary_container,
+        shown.secondary_container,
+        after.secondary_container,
+      ),
+    ] {
+      assert!(now != from && now != to, "{from:?} {now:?} {to:?}");
+    }
+    assert_eq!(
+      app.theme.theme.palette().primary,
+      Color::from_rgb8(shown.primary.red, shown.primary.green, shown.primary.blue)
+    );
+    assert!(app.animation_needed());
+    frame(&mut app, 1000);
+    assert_eq!(app.theme.scheme, after);
+    assert!(!app.animation_needed(), "the frames stop");
     // A message without theme change restarts nothing.
-    app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
+    app.update(Message::CoverColor(source));
     assert!(!app.theme_fade.running(app.now));
   }
 
   #[test]
   fn a_cover_change_during_a_fade_starts_from_the_displayed_color() {
-    let mut app = app();
-    app.update(Message::SetThemeMode(ThemeMode::Auto));
+    let mut app = app_fading_between_covers();
+    let first = app.theme.source.clone();
     app.update(Message::CoverColor(Rgb::new(0x80, 0x20, 0x20)));
-    let start = app.now;
-    app.now = start + Duration::from_millis(60);
-    let shown = app.theme_fade.play.value(app.now);
-    assert_ne!(shown, app.theme_fade.play.target());
-    app.theme_fade.set(
-      app.theme_fade.body.target(),
-      Color::from_rgb8(0, 0, 0xff),
-      app.now,
-    );
-    assert_eq!(app.theme_fade.play.value(app.now), shown);
+    app.now += Duration::from_millis(400);
+    app.update(Message::NoOp);
+    let shown = app.theme.scheme;
+    // Back to the first cover before the end: its colors come back, and stay.
+    let ThemeSource::Cover(source) = first else {
+      panic!("no cover")
+    };
+    app.update(Message::CoverColor(source));
+    assert_eq!(app.theme.scheme, shown);
+    app.now += Duration::from_millis(1000);
+    app.update(Message::NoOp);
+    let expected = ActiveTheme::from_cover(source, &app.settings).scheme;
+    assert_eq!(app.theme.scheme, expected);
+  }
+
+  #[test]
+  fn reduced_motion_changes_the_colors_at_once() {
+    let mut app = app_fading_between_covers();
+    crate::motion::set_reduced(true);
+    let source = Rgb::new(0x80, 0x20, 0x20);
+    app.update(Message::CoverColor(source));
+    crate::motion::set_reduced(false);
+    let expected = ActiveTheme::from_cover(source, &app.settings).scheme;
+    assert_eq!(app.theme.scheme, expected);
+    assert!(!app.animation_needed());
   }
 
   #[test]
@@ -6971,12 +7048,13 @@ mod tests {
     );
   }
 
+  /// The switch that hid the button is gone: a file where it was off still reads, and the click asks.
   #[test]
-  fn a_disabled_update_check_sends_nothing() {
+  fn an_update_check_switched_off_by_an_older_version_answers_the_click() {
     let mut app = app();
-    app.settings.update_check = false;
-    assert!(app.update(Message::UpdateCheck).is_empty());
+    app.settings = serde_json::from_str(r#"{ "updateCheck": false }"#).expect("older settings");
     assert_eq!(app.update, updates::UpdateState::Idle);
+    assert_eq!(app.update(Message::UpdateCheck), vec![Effect::CheckUpdate]);
   }
 
   #[test]
@@ -7022,7 +7100,7 @@ mod tests {
       assert!(effects.is_empty(), "Linux and macOS: release page");
       assert_eq!(app.install, update_install::InstallState::Idle);
     }
-    app.settings.update_check = false;
+    app.update(Message::UpdateChecked(Ok(updates::Outcome::UpToDate)));
     app.install = update_install::InstallState::Idle;
     assert!(app.update(Message::UpdateInstall).is_empty());
   }
@@ -7108,8 +7186,8 @@ mod tests {
     let screen = |width, height| Some(Size::new(width, height));
     assert_eq!(apply(None), to(540.0, 100.0, 80.0, 1280.0, 800.0));
     assert_eq!(
-      apply(screen(2560.0, 1440.0)),
-      to(540.0, 640.0, 320.0, 1280.0, 800.0)
+      apply(screen(1920.0, 1080.0)),
+      to(540.0, 320.0, 140.0, 1280.0, 800.0)
     );
     assert_eq!(
       apply(screen(1280.0, 720.0)),
@@ -7119,6 +7197,41 @@ mod tests {
       apply(screen(800.0, 480.0)),
       to(432.0, 0.0, 24.0, 800.0, 432.0)
     );
+  }
+
+  #[test]
+  fn a_first_launch_on_a_wide_screen_starts_with_a_larger_interface() {
+    let start = |first_launch, percent, width| {
+      let mut app = app();
+      app.window.first_launch = first_launch;
+      app.settings.ui_scale = percent;
+      app.update(Message::ScaleKnown(1.0));
+      let effects = app.update(Message::MonitorSizeKnown(Some(Size::new(width, 1440.0))));
+      (app.settings.ui_scale, effects)
+    };
+    let (percent, effects) = start(true, DEFAULT_UI_SCALE, 2560.0);
+    assert_eq!(percent, 120);
+    assert!(
+      matches!(effects.first(), Some(Effect::SaveSettings(_))),
+      "{effects:?}"
+    );
+    // Centered: 1280 x 800 at this scale is 1463 x 914 of the screen.
+    let Some(Effect::ApplyBounds(position, size)) = effects.last() else {
+      panic!("no bounds: {effects:?}")
+    };
+    assert_eq!(*size, Size::new(1280.0, 800.0));
+    assert!((position.x - 548.57).abs() < 0.1 && (position.y - 262.86).abs() < 0.1);
+    assert_eq!(
+      start(true, DEFAULT_UI_SCALE, 2048.0).0,
+      105,
+      "ordinary screen"
+    );
+    assert_eq!(
+      start(false, DEFAULT_UI_SCALE, 2560.0).0,
+      105,
+      "not a first launch"
+    );
+    assert_eq!(start(true, 90, 2560.0).0, 90, "already chosen");
   }
 
   /// Vertical offset of each scrolling list of the view, in tree order.
@@ -7149,6 +7262,8 @@ mod tests {
     use iced_test::runtime::user_interface::{Cache, UserInterface};
     let mut app = app();
     app.screen = Screen::Settings;
+    // A page taller than the window.
+    app.settings.settings_cat = "appearance".to_string();
     app.splash = None;
     app.visuals.warmup_frames = 0;
     assert!(!app.main_ticker(), "no animation at the start");

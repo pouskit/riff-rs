@@ -3,13 +3,15 @@
 use crate::app::{App, Effect};
 use crate::library::split_artists;
 use crate::listen_log::ListenLog;
-use crate::player::Asked;
+use crate::player::{Asked, Renewal};
 use crate::prefs::FOR_YOU;
 use crate::taste::{NEXT, Songs, Wanted, song_id};
 use crate::ui::ReplyTag;
+use crate::undo::Undo;
 use crate::update::{post_json, toast_effect};
 use crate::user_data::Track;
 use riff_taste::{Engine, Now, Origin, Pick, SongId, Usage, WorldId, spread};
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const PLACES: usize = 24;
@@ -33,6 +35,8 @@ pub(crate) enum Goal {
   ListEnd(u64),
   /// More of the radio of this generation.
   Refill(u64),
+  /// "Refresh" of the queue of this generation.
+  Renew(u64),
 }
 
 /// What was taken out of the queue for another world, until the engine answers.
@@ -55,6 +59,8 @@ pub struct Next {
   left: Option<Left>,
   /// The few songs of the engine, while the radio of the current song is asked for.
   spare: Vec<Track>,
+  /// Generation of the queue whose other songs are on their way, asked by "Refresh".
+  renewing: Option<u64>,
 }
 
 impl Next {
@@ -139,6 +145,11 @@ impl App {
         Vec::new()
       }
       Goal::Refill(_) => self.refill(found),
+      Goal::Renew(queue) if taken || queue != self.player.queue_gen => {
+        self.ui.next.renewing = None;
+        Vec::new()
+      }
+      Goal::Renew(_) => self.renewal_rescue(found),
     }
   }
 
@@ -243,6 +254,128 @@ impl App {
     };
     effects.extend(self.apply_next(step, None));
     effects
+  }
+
+  /// What "Refresh" of "Next up" can change. The queue of a jam is everybody's, that of a blind test is hidden.
+  pub(crate) fn renewal(&self) -> Option<Renewal> {
+    if self.jam.is_some() || self.blind_active() {
+      return None;
+    }
+    self.player.renewal()
+  }
+
+  /// "Refresh" waits for its songs: until they are there, the queue stays as it is and nothing else lengthens it.
+  pub(crate) fn renewing(&self) -> bool {
+    self.ui.next.renewing == Some(self.player.queue_gen)
+  }
+
+  /// "Refresh" of "Next up".
+  pub(crate) fn renew_queue(&mut self) -> Vec<Effect> {
+    if self.renewing() {
+      return Vec::new();
+    }
+    match self.renewal() {
+      None => Vec::new(),
+      Some(Renewal::Draw) => {
+        self.ui.mix.settle();
+        let saved = self.player.draw_again();
+        self.offer_undo(
+          Undo::Queue(Box::new(saved)),
+          &self.i18n.t("Queue refreshed"),
+        )
+      }
+      Some(Renewal::Songs) => {
+        // A page on its way would follow songs that are leaving.
+        self.player.radio_gen = self.player.radio_gen.wrapping_add(1);
+        self.ui.radio_loading = false;
+        self.ui.autoplay_loading = false;
+        let queue = self.player.queue_gen;
+        self.ui.next.renewing = Some(queue);
+        if let Some(seed) = &self.player.radio_seed {
+          let page = self.player.radio_continuation.as_deref();
+          return vec![self.renewal_radio(seed, page)];
+        }
+        if self.ask_next(Goal::Renew(queue)) {
+          return Vec::new();
+        }
+        self.renewal_rescue(Vec::new())
+      }
+    }
+  }
+
+  fn renewal_radio(&self, seed: &Track, continuation: Option<&str>) -> Effect {
+    let avoid = self.data.wave_avoid(self.clock.ms());
+    let body = self.radio_body(seed, continuation, &avoid);
+    let tag = ReplyTag::Renewal(self.player.queue_gen);
+    post_json(tag, "/api/radio", &body)
+  }
+
+  /// The songs of the engine if they are enough, else the radio of the current song, else those few.
+  fn renewal_rescue(&mut self, found: Vec<Track>) -> Vec<Effect> {
+    if found.len() >= ENOUGH {
+      return self.renewed(found);
+    }
+    let Some(seed) = self.streamed_by_youtube() else {
+      return self.renewed(found);
+    };
+    self.ui.next.spare = found;
+    vec![self.renewal_radio(&seed, None)]
+  }
+
+  /// The radio asked by "Refresh" has answered for the queue of generation `queue`.
+  pub(crate) fn renewal_reply(&mut self, result: Result<Value, String>, queue: u64) -> Vec<Effect> {
+    if queue != self.player.queue_gen || !self.renewing() {
+      return Vec::new();
+    }
+    if self.jam.is_some() || self.blind_active() {
+      self.ui.next.renewing = None;
+      return Vec::new();
+    }
+    let page = self.radio_page(result);
+    let spare = self.ui.next.take_spare();
+    self.renewed(if page.is_empty() { spare } else { page })
+  }
+
+  /// Other songs than those that waited, or none: then the queue stays as it is.
+  fn renewed(&mut self, mut found: Vec<Track>) -> Vec<Effect> {
+    self.ui.next.renewing = None;
+    found.retain(|track| !self.data.is_blocked(track));
+    let mut effects = if found.is_empty() {
+      vec![toast_effect(
+        "No other songs found, the queue stays as it is",
+      )]
+    } else {
+      self.ui.next.left = None;
+      let saved = self.player.renew(found);
+      self.offer_undo(
+        Undo::Queue(Box::new(saved)),
+        &self.i18n.t("Queue refreshed"),
+      )
+    };
+    effects.extend(self.after_renewal());
+    effects
+  }
+
+  /// The queue ended while "Refresh" waited: playback goes on with what came, or asks as it would have.
+  fn after_renewal(&mut self) -> Vec<Effect> {
+    let more = !self.player.up_next().is_empty();
+    if self.ui.radio_waiting {
+      return if more {
+        self.radio_go_on(true)
+      } else {
+        self.request_radio_refill()
+      };
+    }
+    if !self.ui.autoplay_waiting {
+      return Vec::new();
+    }
+    if !more {
+      return self.prepare_autoplay();
+    }
+    self.ui.autoplay_waiting = false;
+    let data = &self.data;
+    let step = self.player.advance(&|track| data.is_blocked(track));
+    self.apply_next(step, None)
   }
 
   /// `track` was skipped. The third song of Riff in a row: what Riff had put after it makes way for another world.

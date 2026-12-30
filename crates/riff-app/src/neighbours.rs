@@ -8,11 +8,8 @@ use crate::ui::ReplyTag;
 use crate::user_data::{Track, YOUTUBE_IDENTITY, is_youtube_id};
 use crate::ytm_daily::LIKES_A_DAY;
 use iced::Task;
-use riff_core::core::Core;
-use riff_core::covers;
 use riff_core::persist::{Loaded, Store};
 use riff_core::radio::NoPage;
-use riff_core::reply::Params;
 use riff_core::services::ytm_radio::{Kind, Listed, Panel, small_cover};
 use riff_taste::{MAX_NEIGHBOURS, Moment, Page, Song, SongId, Video};
 use serde::{Deserialize, Serialize};
@@ -22,7 +19,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
 pub const FILE_NAME: &str = "neighbours.json";
 const VERSION: u64 = 1;
@@ -46,7 +42,6 @@ const EMPTY_STREAK: u8 = 3;
 const OUTAGE: usize = 3;
 /// What `song_of` writes for a duration YouTube did not give.
 const INVENTED_SECONDS: f64 = 180.0;
-static COVER_SLOTS: Semaphore = Semaphore::const_new(2);
 
 /// What the reserve learns out of the UI thread.
 #[derive(Debug, Clone)]
@@ -129,7 +124,6 @@ pub struct Reserve {
   pub(crate) songs: HashMap<SongId, Arc<Described>>,
   pages: HashMap<SongId, Arc<Beside>>,
   /// When the covers of a page were last wanted.
-  covers_at: HashMap<SongId, i64>,
   tries: HashMap<SongId, Tried>,
   lost: HashMap<SongId, i64>,
   paused_at: Option<i64>,
@@ -227,7 +221,6 @@ impl Reserve {
     keep_latest(&mut self.pages, MAX_PAGES, |page| page.at_ms);
     keep_latest(&mut self.tries, MAX_PAGES, |tried| tried.at_ms);
     keep_latest(&mut self.lost, MAX_PAGES, |at| *at);
-    self.covers_at.retain(|id, _| self.pages.contains_key(id));
   }
 
   fn keep(&mut self, id: SongId, listed: Listed, at_ms: i64) {
@@ -436,47 +429,7 @@ impl Reserve {
     }
   }
 
-  /// `id` was not listened to after all: neither its page nor the answer still awaited are kept.
-  fn forget(&mut self, id: &SongId) {
-    let mut any = self.pages.remove(id).is_some();
-    self.covers_at.remove(id);
-    self.asking.remove(id);
-    if let Some(song) = self.songs.get_mut(id)
-      && song.heard
-    {
-      Arc::make_mut(song).heard = false;
-      any = true;
-    }
-    if any {
-      self.changed();
-    }
-  }
-
-  /// The covers of the page of `id`, once a day at most.
-  pub fn covers_due(&mut self, id: &SongId, now: Moment) -> Vec<String> {
-    let Some(page) = self.pages.get(id) else {
-      return Vec::new();
-    };
-    if self
-      .covers_at
-      .get(id)
-      .is_some_and(|at| day_of(*at, now) >= now.day(0))
-    {
-      return Vec::new();
-    }
-    let urls: Vec<String> = page
-      .neighbours
-      .iter()
-      .filter_map(|id| Some(trusted(&self.songs.get(id)?.listed.cover)?.to_string()))
-      .collect();
-    if !urls.is_empty() {
-      self.covers_at.insert(id.clone(), now.ms);
-      self.changed();
-    }
-    urls
-  }
-
-  /// The cover of a title, to show by [`crate::app::App::quiet_cover_of`] until it plays.
+  /// The cover of a title.
   #[must_use]
   pub fn cover(&self, id: &SongId) -> Option<String> {
     trusted(&self.songs.get(id)?.listed.cover).map(str::to_string)
@@ -542,7 +495,6 @@ impl Reserve {
         self.pages.insert(id, page);
       }
     }
-    self.covers_at.extend(live.covers_at);
     self.tries.extend(live.tries);
     self.lost.extend(live.lost);
     self.paused_at = self.paused_at.max(live.paused_at);
@@ -610,7 +562,6 @@ impl Reserve {
         s: table.index(id),
         at: page.at_ms,
         n: page.neighbours.iter().map(|id| table.index(id)).collect(),
-        c: self.covers_at.get(id).copied(),
       })
       .collect();
     let tries = self
@@ -684,7 +635,6 @@ impl Reserve {
         Some((id, Arc::new(described)))
       })
       .collect();
-    let mut covers_at = HashMap::new();
     let pages = list("pages")
       .filter_map(|entry| {
         let id = id_at(&entry["s"])?;
@@ -702,9 +652,6 @@ impl Reserve {
           at_ms: date(&entry["at"])?,
           neighbours,
         };
-        if let Some(at) = date(&entry["c"]) {
-          covers_at.insert(id.clone(), at);
-        }
         Some((id, Arc::new(page)))
       })
       .collect();
@@ -724,7 +671,6 @@ impl Reserve {
     let mut read = Self {
       songs,
       pages,
-      covers_at,
       tries,
       lost,
       paused_at: map.get("pause").and_then(date),
@@ -823,8 +769,6 @@ struct PageOut {
   s: usize,
   at: i64,
   n: Vec<usize>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  c: Option<i64>,
 }
 
 #[must_use]
@@ -842,33 +786,10 @@ pub(crate) fn read_later(delay: Duration) -> Task<Message> {
   })
 }
 
-async fn keep_cover(core: Arc<Core>, url: String) {
-  let Ok(_slot) = COVER_SLOTS.acquire().await else {
-    return;
-  };
-  let params = Params {
-    query: HashMap::from([("url".to_string(), url)]),
-    ..Params::default()
-  };
-  // A cover that does not come is asked again another day.
-  let _ = covers::image_proxy(&core, params).await;
-}
-
-/// Fetches the covers that are not on the disk, two requests at a time.
-pub(crate) async fn keep_covers(core: Arc<Core>, urls: Vec<String>) {
-  let Ok(missing) = tokio::task::spawn_blocking(move || covers::missing(urls)).await else {
-    return;
-  };
-  let fetches = missing
-    .into_iter()
-    .map(|url| keep_cover(Arc::clone(&core), url));
-  iced::futures::future::join_all(fetches).await;
-}
-
 impl App {
   /// Whether anything may enter the reserve.
   fn harvests(&self) -> bool {
-    self.settings.home_wave && !self.private()
+    self.settings.home_wave
   }
 
   /// Whether something may be asked of YouTube for the reserve at all.
@@ -898,11 +819,6 @@ impl App {
     Some(Effect::WriteReserve(Box::new(snapshot), path, generation))
   }
 
-  fn covers_effect(&mut self, id: &SongId) -> Option<Effect> {
-    let urls = self.reserve.covers_due(id, self.clock.moment());
-    (!urls.is_empty()).then(|| Effect::KeepCovers(urls))
-  }
-
   /// The listen of `track` just counted.
   pub(crate) fn neighbours_counted(&mut self, track: &Track) -> Vec<Effect> {
     if !self.harvests() {
@@ -915,23 +831,20 @@ impl App {
     self.reserve.describe(std::slice::from_ref(track), now);
     self.reserve.played(&id);
     let mut effects = Vec::new();
-    // Neither the page nor its covers when the sound does not come from YouTube: they would tell what is playing.
+    // No page when the sound does not come from YouTube: it would tell what is playing.
     if self.may_ask_neighbours(track) {
       // The video YouTube streams: the chosen one, if any.
       let video = track.chosen_video().or(track.id.as_deref());
-      match video.filter(|_| self.reserve.page_due(&id, now)) {
-        Some(video) => {
-          self.reserve.asked(&id);
-          effects.push(Effect::AskNeighbours(id, video.to_string()));
-        }
-        None => effects.extend(self.covers_effect(&id)),
+      if let Some(video) = video.filter(|_| self.reserve.page_due(&id, now)) {
+        self.reserve.asked(&id);
+        effects.push(Effect::AskNeighbours(id, video.to_string()));
       }
     }
     effects.extend(self.reserve_write());
     effects
   }
 
-  /// A first page of radio received from YouTube Music: its covers wait for a counted listen.
+  /// A first page of radio received from YouTube Music.
   pub(crate) fn neighbours_page(&mut self, panel: &Panel) -> Vec<Effect> {
     if !self.harvests() {
       return Vec::new();
@@ -959,9 +872,6 @@ impl App {
           Ok(panel) => {
             if self.reserve.receive_for(Some(&id), &panel, now) {
               self.taste_page(&id);
-              if self.neighbours_allowed() {
-                effects.extend(self.covers_effect(&id));
-              }
             } else {
               self.reserve.no_page(&id, now);
             }
@@ -1070,13 +980,6 @@ impl App {
     {
       self.reserve.lost(&id, self.clock.moment());
     }
-  }
-
-  /// Private listening was turned on while `track` plays: its page would tell it was listened to.
-  pub(crate) fn neighbours_forget(&mut self, track: &Track) -> Option<Effect> {
-    let id = title_key(track, &self.data.platform)?;
-    self.reserve.forget(&id);
-    self.reserve_write()
   }
 
   /// Empties the reserve with the listening: its pages tell which titles were heard.

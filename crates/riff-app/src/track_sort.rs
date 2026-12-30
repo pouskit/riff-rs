@@ -55,32 +55,6 @@ pub const fn remap_after_move(index: usize, from: usize, to: usize) -> usize {
   }
 }
 
-/// Floats pinned tracks up: the last pinned one at the top (`floatPinned`).
-pub fn float_pinned(
-  order: &mut Vec<usize>,
-  tracks: &[Track],
-  pinned_ids: &[&str],
-  default_platform: &str,
-) {
-  if pinned_ids.is_empty() {
-    return;
-  }
-  let rank = |index: usize| {
-    let id = tracks[index].canonical_id(default_platform);
-    pinned_ids.iter().position(|pinned| *pinned == id)
-  };
-  let mut pinned: Vec<(usize, usize)> = Vec::new();
-  order.retain(|&index| match rank(index) {
-    Some(at) => {
-      pinned.push((at, index));
-      false
-    }
-    None => true,
-  });
-  pinned.sort_by_key(|&(at, _)| Reverse(at));
-  order.splice(0..0, pinned.into_iter().map(|(_, index)| index));
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -212,23 +186,5 @@ mod tests {
     assert_eq!(remap_after_move(1, 3, 1), 2);
     assert_eq!(remap_after_move(2, 3, 1), 3);
     assert_eq!(remap_after_move(3, 3, 1), 1);
-  }
-
-  #[test]
-  fn pinned_tracks_float_with_the_last_pinned_first() {
-    let list = [plain("a"), plain("b"), plain("c"), plain("d")];
-    let mut order = vec![0, 1, 2, 3];
-    float_pinned(&mut order, &list, &["ytmusic:c", "ytmusic:b"], "ytmusic");
-    assert_eq!(order, [1, 2, 0, 3]);
-  }
-
-  #[test]
-  fn without_a_pin_the_order_is_unchanged() {
-    let list = [plain("a"), plain("b")];
-    let mut order = vec![1, 0];
-    float_pinned(&mut order, &list, &[], "ytmusic");
-    assert_eq!(order, [1, 0]);
-    float_pinned(&mut order, &list, &["ytmusic:absent"], "ytmusic");
-    assert_eq!(order, [1, 0]);
   }
 }

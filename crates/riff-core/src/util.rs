@@ -390,9 +390,63 @@ pub fn upgrade_artwork_url(u: &str) -> String {
   r4.replace(&s3, "-t1080x1080.$1").into_owned()
 }
 
+/// Addresses to try for the cover `thumb`, from best size to worst. YouTube keeps `maxresdefault.jpg` (1280 x 720) for
+/// some videos only; `hqdefault.jpg`, 480 x 360 with black bands, is always there.
+#[must_use]
+pub fn cover_candidates(thumb: &str) -> Vec<String> {
+  if let Some((host, path)) = thumb.split_once("ytimg.com/vi/")
+    && let Some((id, name)) = path.split_once('/')
+  {
+    let base = format!("{host}ytimg.com/vi/{id}");
+    let mut found: Vec<String> = ["maxresdefault", "sddefault", "hqdefault"]
+      .map(|size| format!("{base}/{size}.jpg"))
+      .into();
+    if name.split('?').next() != Some("hqdefault.jpg") {
+      found.push(thumb.to_string());
+    }
+    return found;
+  }
+  let upgraded = upgrade_artwork_url(thumb);
+  if upgraded.is_empty() || upgraded == thumb {
+    return vec![thumb.to_string()];
+  }
+  // A server that refuses the larger size still has the one it gave.
+  vec![upgraded, thumb.to_string()]
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_cover_is_asked_at_the_best_size_first() {
+    let youtube = |last: &[&str]| -> Vec<String> {
+      ["maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg"]
+        .iter()
+        .chain(last)
+        .map(|name| format!("https://i.ytimg.com/vi/abc/{name}"))
+        .collect()
+    };
+    for (thumb, last) in [
+      ("hqdefault.jpg", &[][..]),
+      ("hqdefault.jpg?sqp=x&rs=y", &[]),
+      ("mqdefault.jpg", &["mqdefault.jpg"]),
+    ] {
+      let thumb = format!("https://i.ytimg.com/vi/abc/{thumb}");
+      assert_eq!(cover_candidates(&thumb), youtube(last), "{thumb}");
+    }
+    let google = "https://lh3.googleusercontent.com/x=w544-h544-l90-rj";
+    assert_eq!(
+      cover_candidates(google),
+      [
+        "https://lh3.googleusercontent.com/x=w1400-h1400-l90-rj",
+        google
+      ]
+    );
+    for same in ["https://exemple.org/a.jpg", "C:/a.jpg", ""] {
+      assert_eq!(cover_candidates(same), [same]);
+    }
+  }
 
   #[test]
   fn the_base_of_a_title_is_cut_before_its_suffix_in_any_script() {

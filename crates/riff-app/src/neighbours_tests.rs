@@ -99,13 +99,6 @@ fn asked(effects: &[Effect]) -> Vec<String> {
     .collect()
 }
 
-fn covers(effects: &[Effect]) -> Option<&[String]> {
-  effects.iter().find_map(|effect| match effect {
-    Effect::KeepCovers(urls) => Some(urls.as_slice()),
-    _ => None,
-  })
-}
-
 fn writes(effects: &[Effect]) -> usize {
   effects
     .iter()
@@ -384,25 +377,12 @@ fn a_later_description_keeps_what_it_does_not_tell() {
 }
 
 #[test]
-fn the_cover_of_a_title_is_read_from_the_disk_only() {
+fn the_cover_of_a_title_is_a_small_one_of_youtube() {
   let mut reserve = reserve();
   reserve.receive(&panel(1, 2..3), day(0));
-  let cover = crate::images::on_disk(&reserve.cover(&id(2)).expect("cover"));
-  assert!(cover.contains("/api/image-proxy?"), "{cover}");
-  assert!(cover.ends_with("&disk=1"), "{cover}");
-  assert_eq!(
-    crate::images::origin_of(&cover),
-    Some(crate::images::ImageOrigin::Core(cover.clone()))
-  );
+  let cover = reserve.cover(&id(2)).expect("cover");
+  assert!(cover.starts_with("https://"), "{cover}");
   assert_eq!(reserve.cover(&id(7)), None);
-  for refused in [
-    "",
-    "file:///tmp/a.jpg",
-    "C:\\a.jpg",
-    "riff://local/api/state",
-  ] {
-    assert_eq!(crate::images::on_disk(refused), "", "{refused}");
-  }
 }
 
 #[test]
@@ -415,21 +395,14 @@ fn the_file_reads_back_what_was_kept() {
   reserve.played(&id(8));
   reserve.no_page(&id(6), day(0));
   reserve.lost(&id(7), day(0));
-  let due = reserve.covers_due(&id(1), day(0));
-  assert_eq!(due.len(), 3);
   std::fs::write(&path, reserve.to_json()).expect("file");
-  let mut read = Reserve::load(&path, day(0).ms);
+  let read = Reserve::load(&path, day(0).ms);
   assert!(read.loaded);
   assert_eq!(read.songs().count(), 5);
   assert_eq!(read.pages().next(), reserve.pages().next());
   assert!(!read.page_due(&id(6), day(0)));
   assert!(read.is_lost(&id(7), day(1)));
-  assert!(read.covers_due(&id(1), day(0)).is_empty(), "once a day");
-  assert_eq!(read.covers_due(&id(1), day(1)), due);
-  assert_eq!(read.to_json().len(), {
-    reserve.covers_due(&id(1), day(1));
-    reserve.to_json().len()
-  });
+  assert_eq!(read.to_json().len(), reserve.to_json().len());
 }
 
 #[test]
@@ -465,13 +438,12 @@ fn a_damaged_file_is_set_aside_and_an_unreadable_entry_skipped() {
     "pause": "tomorrow"
   });
   std::fs::write(&path, file.to_string()).expect("file");
-  let mut read = Reserve::load(&path, START);
+  let read = Reserve::load(&path, START);
   assert_eq!(read.songs().count(), 1);
   assert_eq!(read.cover(&id(1)), None, "not an image server");
   let pages: Vec<Page> = read.pages().collect();
   assert_eq!(pages.len(), 1);
   assert_eq!(pages[0].neighbours(), [id(2)]);
-  assert!(read.covers_due(&id(1), day(0)).is_empty());
 }
 
 #[test]
@@ -590,13 +562,7 @@ fn the_video_chosen_for_a_title_is_the_one_asked() {
 #[test]
 fn each_condition_alone_stops_the_request() {
   type Stop = fn(&mut App, &mut Track);
-  let stops: [(&str, Stop); 14] = [
-    ("private listening", |app, _| {
-      app.settings.private_listening = true;
-    }),
-    ("a song that stays private", |app, _| {
-      app.player.private = true
-    }),
+  let stops: [(&str, Stop); 12] = [
     ("jam", |app, _| {
       let jam = crate::jam::state::JamState::new(crate::jam::Role::Guest, "Bo");
       app.jam = Some(Box::new(jam));
@@ -646,7 +612,6 @@ fn each_condition_alone_stops_the_request() {
     assert!(asked(&effects).is_empty(), "{name}");
     if name != "already known" {
       assert!(!app.may_ask_neighbours(&playing), "{name}");
-      assert!(covers(&effects).is_none(), "{name}");
     }
   }
 }
@@ -661,10 +626,7 @@ fn a_saved_title_with_a_page_asks_for_nothing() {
     ..track(1)
   };
   let effects = app.neighbours_counted(&saved);
-  assert!(asked(&effects).is_empty() && covers(&effects).is_none());
-  // Streamed again, YouTube knows it: the covers of the page may come.
-  let effects = app.neighbours_counted(&track(1));
-  assert_eq!(covers(&effects).map(<[String]>::len), Some(2));
+  assert!(asked(&effects).is_empty());
 }
 
 #[test]
@@ -688,18 +650,14 @@ fn ten_counted_listens_ask_ten_times_at_most_and_a_title_once() {
 }
 
 #[test]
-fn an_answer_is_kept_and_its_covers_asked_once_a_day() {
+fn an_answer_is_kept_and_not_asked_again() {
   let mut app = app();
   assert_eq!(writes(&app.neighbours_counted(&track(1))), 1);
   let effects = answer(&mut app, 1, Ok(panel(1, 2..5)));
-  assert_eq!(covers(&effects).map(<[String]>::len), Some(3));
   assert_eq!(writes(&effects), 0, "written less than ten minutes ago");
   assert_eq!(app.reserve.pages().count(), 1);
-  assert!(covers(&app.neighbours_counted(&track(1))).is_none());
   app.clock = Clock::fixed(START + DAY, 60);
-  let again = app.neighbours_counted(&track(1));
-  assert!(asked(&again).is_empty());
-  assert_eq!(covers(&again).map(<[String]>::len), Some(3));
+  assert!(asked(&app.neighbours_counted(&track(1))).is_empty());
 }
 
 #[test]
@@ -751,84 +709,29 @@ fn an_answer_nothing_waits_for_or_after_recommendations_went_off_is_dropped() {
 }
 
 #[test]
-fn covers_are_not_asked_when_the_network_left_before_the_answer() {
-  let mut app = app();
-  app.neighbours_counted(&track(1));
-  app.ui.home.offline = true;
-  let effects = answer(&mut app, 1, Ok(panel(1, 2..4)));
-  assert!(covers(&effects).is_none());
-  assert_eq!(app.reserve.pages().count(), 1);
-}
-
-#[test]
-fn a_page_from_a_radio_is_kept_without_its_covers() {
+fn a_page_from_a_radio_is_kept() {
   let mut app = app();
   let event = CoreEvent::Neighbours(Arc::new(panel(1, 2..4)));
   let effects = app.update(Message::Core(event));
-  assert!(covers(&effects).is_none() && asked(&effects).is_empty());
+  assert!(asked(&effects).is_empty());
   assert_eq!(app.reserve.pages().count(), 1);
-  let effects = app.neighbours_counted(&track(1));
-  assert_eq!(covers(&effects).map(<[String]>::len), Some(2));
 }
 
 #[test]
-fn with_recommendations_off_or_in_private_nothing_is_kept() {
-  for off in [
-    |app: &mut App| app.settings.home_wave = false,
-    |app: &mut App| app.settings.private_listening = true,
-  ] {
-    let mut app = app();
-    off(&mut app);
-    app.update(Message::Core(CoreEvent::Neighbours(Arc::new(panel(
-      1,
-      2..4,
-    )))));
-    app.neighbours_counted(&track(1));
-    app.neighbours_lost(&track(1));
-    app.update(Message::Ui(UiMessage::Reply(
-      ReplyTag::Artist { run: 0 },
-      Ok(json!({ "success": true, "artist": { "tracks": [track(1)] } })),
-    )));
-    assert_eq!(app.reserve, reserve());
-  }
-}
-
-#[test]
-fn private_listening_turned_on_during_a_song_takes_its_page_back() {
+fn with_recommendations_off_nothing_is_kept() {
   let mut app = app();
-  let list = vec![track(1), track(2)];
-  app.player.play_list(list[0].clone(), list, 0, "ytmusic");
-  app.reserve.receive(&panel(2, 5..7), day(0));
-  assert_eq!(asked(&app.neighbours_counted(&track(1))), [video(1)]);
-  answer(&mut app, 1, Ok(panel(1, 2..4)));
-  let pages = |app: &App| {
-    app
-      .reserve
-      .pages()
-      .map(|p| p.song().clone())
-      .collect::<Vec<_>>()
-  };
-  assert_eq!(pages(&app).len(), 2);
-  let effects = app.set_private(true);
-  assert_eq!(pages(&app), [id(2)]);
-  assert!(!app.reserve.songs[&id(1)].heard);
-  assert!(
-    effects
-      .iter()
-      .all(|effect| !matches!(effect, Effect::AskNeighbours(..)))
-  );
-}
-
-#[test]
-fn an_answer_that_comes_once_the_song_turned_private_is_dropped() {
-  let mut app = app();
-  let list = vec![track(1)];
-  app.player.play_list(list[0].clone(), list, 0, "ytmusic");
+  app.settings.home_wave = false;
+  app.update(Message::Core(CoreEvent::Neighbours(Arc::new(panel(
+    1,
+    2..4,
+  )))));
   app.neighbours_counted(&track(1));
-  app.set_private(true);
-  app.set_private(false);
-  answer(&mut app, 1, Ok(panel(1, 2..4)));
-  assert_eq!(app.reserve.pages().count(), 0);
+  app.neighbours_lost(&track(1));
+  app.update(Message::Ui(UiMessage::Reply(
+    ReplyTag::Artist { run: 0 },
+    Ok(json!({ "success": true, "artist": { "tracks": [track(1)] } })),
+  )));
+  assert_eq!(app.reserve, reserve());
 }
 
 #[test]

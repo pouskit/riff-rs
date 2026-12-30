@@ -15,10 +15,10 @@ use crate::images::{ImageKey, SIZE_ROW};
 use crate::motion::ViewPose;
 use crate::theme::tokens::{self, css as z, sidebar as sb};
 use crate::theme::{fonts, icons};
-use crate::ui::{ListId, ListRef, SidebarTab, TrackCommand, UiMessage};
+use crate::ui::{ListRef, SidebarTab, UiMessage};
 use crate::ui_ids::named;
 use crate::update::tab_title;
-use crate::user_data::{Playlist, SidebarFolder, Track};
+use crate::user_data::{Playlist, SidebarFolder};
 use crate::widgets::button::outlined;
 use crate::widgets::focus::focusable;
 use crate::widgets::view_transition::view_transition;
@@ -445,7 +445,7 @@ fn line<'a>(
   .into()
 }
 
-/// `.sb-lib-sub`: detail line, preceded by the pin for pinned entries. With the pin
+/// `.sb-lib-sub`: detail line, preceded by a pin on the liked songs. With the pin
 /// the detail is a child of the flex container: it is cut by the column, without "…".
 fn sub<'a>(c: Roles, dim: Dim, value: String, pinned: bool) -> Element<'a, Message> {
   if !pinned {
@@ -696,60 +696,6 @@ fn empty_hint<'a>(c: Roles, label: String) -> Element<'a, Message> {
   .into()
 }
 
-/// Track card (`makeTrackCard`): a click plays the track alone. `list` designates the row for the menu
-/// context, `action` the cross that appears on hover.
-fn track_row<'a>(
-  app: &App,
-  c: Roles,
-  (dim, index, rank): (Dim, usize, usize),
-  track: &Track,
-  pinned: bool,
-  list: Option<(ListId, usize)>,
-  action: Option<Message>,
-) -> Element<'a, Message> {
-  let playing = app
-    .player
-    .current
-    .as_ref()
-    .is_some_and(|current| current.is_same(track, &app.data.platform));
-  let artist = track.artist_text();
-  let artist = app
-    .i18n
-    .name(if artist.is_empty() {
-      "Unknown artist"
-    } else {
-      &artist
-    })
-    .to_string();
-  let context = list.map(|(list, at)| -> Box<dyn Fn(Point) -> Message + 'a> {
-    Box::new(move |position| ui(UiMessage::RowMenu(list, at, position)))
-  });
-  lib_row(
-    app,
-    c,
-    dim,
-    index,
-    rank,
-    Entry {
-      cover: art(
-        app,
-        c,
-        dim,
-        app.cover_of(track).as_deref(),
-        Some(icons::MUSIC_NOTE),
-      ),
-      title: app.i18n.name(track.title_text()).to_string(),
-      detail: sub(c, dim, artist, pinned),
-      active: false,
-      playing,
-      open: ui(UiMessage::SidebarPlayTrack(Box::new(track.clone()))),
-      action,
-      context,
-      filing: Filing::default(),
-    },
-  )
-}
-
 fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
   // The link to the screen is not ranked: `--i` counts the rows alone.
   let mut links = 0;
@@ -758,22 +704,6 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
     let place = (rows.len(), rows.len() - links);
     rows.push(match side {
       SideRow::Liked => liked_row(app, c, place),
-      SideRow::Pinned(at) => {
-        let track = &app.data.sidebar_pinned_tracks[at];
-        let unpin = ui(UiMessage::Track(
-          Box::new(track.clone()),
-          TrackCommand::PinToSidebar,
-        ));
-        track_row(
-          app,
-          c,
-          (Dim::NORMAL, place.0, place.1),
-          track,
-          true,
-          Some((ListId::Pinned, at)),
-          Some(unpin),
-        )
-      }
       SideRow::Link(screen) => {
         links += 1;
         // A row like another for a drop.
@@ -1306,16 +1236,12 @@ mod tests {
   }
 
   #[test]
-  fn the_playlists_link_sits_between_the_pinned_titles_and_the_first_playlist() {
+  fn the_playlists_link_sits_between_the_liked_songs_and_the_first_playlist() {
     let mut app = App::new(
       PersistedWindowState::default(),
       NativeSettings::default(),
       I18n::default(),
     );
-    app.data.sidebar_pinned_tracks = vec![Track {
-      title: Some("Pinned song".into()),
-      ..Track::default()
-    }];
     app.data.playlists = vec![Playlist {
       id: Some("pl".into()),
       name: Some("Night road".into()),
@@ -1335,7 +1261,7 @@ mod tests {
       let text = sim.find(label).expect("text of a row");
       iced_test::selector::Bounded::bounds(&text).y
     };
-    let rows = ["Liked songs", "Pinned song", "PLAYLISTS", "Night road"].map(&mut top);
+    let rows = ["Liked songs", "PLAYLISTS", "Night road"].map(&mut top);
     assert!(rows.is_sorted_by(|above, below| above < below), "{rows:?}");
   }
 

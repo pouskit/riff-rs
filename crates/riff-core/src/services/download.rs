@@ -342,27 +342,6 @@ fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
   (dir, tmp)
 }
 
-/// Addresses to try, from best size to worst. Deliberate deviation from Riff: `hqdefault.jpg` is 480 x 360.
-fn cover_candidates(thumb: &str) -> Vec<String> {
-  let upgraded = upgrade_artwork_url(thumb);
-  let target = if upgraded.is_empty() {
-    thumb.to_string()
-  } else {
-    upgraded
-  };
-  match target
-    .strip_suffix("/hqdefault.jpg")
-    .filter(|_| target.contains("ytimg.com/"))
-  {
-    Some(base) => vec![
-      format!("{base}/maxresdefault.jpg"),
-      format!("{base}/sddefault.jpg"),
-      target.clone(),
-    ],
-    None => vec![target],
-  }
-}
-
 async fn fetch_cover(core: &Core, url: &str, cover: &Path) -> bool {
   let Ok(parsed) = url::Url::parse(url) else {
     return false;

@@ -157,11 +157,7 @@ impl App {
         || (with_album && text_of(&track.album).contains(query))
     };
     let query = self.ui.favorites_query.trim().to_lowercase();
-    let mut favorites = self.data.display_order(
-      &self.data.favorites,
-      self.data.favorites_sort,
-      FAVORITES_SCOPE,
-    );
+    let mut favorites = track_sort::sorted_indices(&self.data.favorites, self.data.favorites_sort);
     if !query.is_empty() {
       favorites.retain(|&index| matches(&self.data.favorites[index], &query, false));
     }
@@ -180,10 +176,9 @@ impl App {
       .and_then(|id| self.data.playlist(id))
     {
       Some(playlist) => {
-        let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
         let query = self.ui.playlist_query.trim().to_lowercase();
-        let mode = self.data.playlist_mode(playlist);
-        let mut order = self.data.display_order(&playlist.tracks, mode, &scope);
+        let mut order =
+          track_sort::sorted_indices(&playlist.tracks, self.data.playlist_mode(playlist));
         if !query.is_empty() {
           order.retain(|&index| matches(&playlist.tracks[index], &query, false));
         }
@@ -209,7 +204,6 @@ impl App {
       ListId::Trending => self.ui.home.trending.len(),
       ListId::Recent => self.recent_tracks().len(),
       ListId::Now => self.ui.home.now.list.tracks.len(),
-      ListId::Pinned => self.data.sidebar_pinned_tracks.len(),
       ListId::SongMixes => self.song_tracks().len(),
       ListId::Listening => self.ui.listening.tracks.len(),
     }
@@ -248,7 +242,6 @@ impl App {
       ListId::Trending => self.ui.home.trending.get(index),
       ListId::Recent => self.recent_tracks().get(index).copied(),
       ListId::Now => self.ui.home.now.list.tracks.get(index),
-      ListId::Pinned => self.data.sidebar_pinned_tracks.get(index),
       ListId::SongMixes => self.song_tracks().get(index),
       ListId::Listening => self.ui.listening.tracks.get(index),
     }
@@ -283,12 +276,7 @@ impl App {
     match list {
       // As `sortTracksFor`: the queue follows the sort but not the filter.
       ListId::Favorites => {
-        let order = self.data.display_order(
-          &self.data.favorites,
-          self.data.favorites_sort,
-          FAVORITES_SCOPE,
-        );
-        order
+        track_sort::sorted_indices(&self.data.favorites, self.data.favorites_sort)
           .into_iter()
           .map(|index| self.data.favorites[index].clone())
           .collect()
@@ -309,10 +297,7 @@ impl App {
   /// Tracks of a playlist, open or not, in its displayed order.
   pub(crate) fn playlist_queue(&self, id: &str) -> Vec<Track> {
     self.data.playlist(id).map_or_else(Vec::new, |playlist| {
-      let scope = format!("pl:{}", playlist.id.as_deref().unwrap_or(""));
-      let mode = self.data.playlist_mode(playlist);
-      let order = self.data.display_order(&playlist.tracks, mode, &scope);
-      order
+      track_sort::sorted_indices(&playlist.tracks, self.data.playlist_mode(playlist))
         .into_iter()
         .map(|index| playlist.tracks[index].clone())
         .collect()
@@ -407,16 +392,6 @@ impl App {
       .map_or_else(|| self.i18n.t("Liked songs"), str::to_string)
   }
 
-  /// Pin scope of the current screen (`currentPinScope`).
-  #[must_use]
-  pub fn pin_scope(&self) -> Option<String> {
-    match self.screen {
-      Screen::Liked => Some(FAVORITES_SCOPE.to_string()),
-      Screen::PlaylistDetail => self.ui.playlist_id.as_ref().map(|id| format!("pl:{id}")),
-      _ => None,
-    }
-  }
-
   /// `playTrack`, from a row.
   fn play_row(&mut self, list: ListId, index: usize) -> Vec<Effect> {
     let Some(track) = self.list_track(list, index).cloned() else {
@@ -430,7 +405,7 @@ impl App {
       };
       return self.jam_divert(op).unwrap_or_default();
     }
-    if list == ListId::Search && !self.settings.private_listening {
+    if list == ListId::Search {
       self.data.record_search_track(&track, self.clock.ms());
     }
     self.ui.search.history_open = false;
@@ -467,25 +442,6 @@ impl App {
     }
     self.player.asked.picked = true;
     self.start_current(None)
-  }
-
-  /// Sidebar library row: `playTrack(fullTrack, [fullTrack], 0, 'sidebar-pinned')`.
-  /// `fullTrack` is the favorites or history version if it exists: it is more complete.
-  fn play_sidebar_track(&mut self, track: Track) -> Vec<Effect> {
-    let platform = self.platform();
-    let full = self
-      .data
-      .favorites
-      .iter()
-      .chain(self.data.history.iter())
-      .find(|saved| saved.is_same(&track, &platform))
-      .cloned()
-      .unwrap_or(track);
-    if self.jam.is_some() {
-      return self.jam_play_now(vec![full]);
-    }
-    self.ui.search.history_open = false;
-    self.start_track_radio(full)
   }
 
   fn radio_toast(&self, seed: &Track) -> Effect {
@@ -670,10 +626,8 @@ impl App {
     if self.player.asked.picked {
       self.ui.next.forget_skips();
     }
-    // A blocked track played in another's jam does not enter the history, nor a private one.
-    if self.private() {
-      self.history_added = None;
-    } else if self.jam.is_none() || !self.data.is_blocked(&track) {
+    // A blocked track played in another's jam does not enter the history.
+    if self.jam.is_none() || !self.data.is_blocked(&track) {
       let older = self.data.record_played(&track, self.clock.ms());
       self.history_added = Some((self.player.track_gen, older));
     }
@@ -989,20 +943,14 @@ impl App {
     key: Option<String>,
     announced: Option<f64>,
   ) -> (Option<f64>, TrackLevel, Option<Effect>) {
-    // A private playback plays at the level already known, and teaches none.
-    let private = self.private();
-    let changed = !private
-      && key
-        .as_deref()
-        .zip(announced)
-        .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
-    if let Some(key) = key.as_deref().filter(|_| !private) {
-      self.unmeasured.remove(key);
-    }
+    let changed = key
+      .as_deref()
+      .zip(announced)
+      .is_some_and(|(key, lkfs)| self.loudness.record(key, lkfs));
     let known = announced.or_else(|| key.as_deref().and_then(|key| self.loudness.get(key)));
     let level = TrackLevel {
       gain_db: self.gain_for(known),
-      measure: key.filter(|_| known.is_none() && !private).map(Into::into),
+      measure: key.filter(|_| known.is_none()).map(Into::into),
     };
     (known, level, changed.then(|| self.loudness_write()))
   }
@@ -1141,7 +1089,6 @@ impl App {
     };
     let mut listen = Listen::new(self.player.track_gen);
     listen.asked = asked;
-    listen.private = self.private();
     listen
   }
 
@@ -1183,10 +1130,6 @@ impl App {
     };
     let before = listen.heard();
     let qualified = listen.tick(position, duration);
-    listen.over = false;
-    if listen.private {
-      return effects;
-    }
     let (heard, counted) = (listen.heard(), listen.counted);
     // Not `duration`, which falls back on the metadata.
     let measured = self
@@ -1202,14 +1145,10 @@ impl App {
     }
     if qualified {
       let platform = self.platform();
-      self.note_stat_before(&track, &platform);
       self.stats.record_play(&track, &platform, now.ms);
       effects.push(self.stats_write());
       if let Some(month) = self.clock.month() {
         self.months.record_play(&track, &platform, heard, month);
-        if let Some(listen) = &mut self.listen {
-          listen.added(month, 1, heard);
-        }
         effects.push(self.months_write());
       }
       if self.screen == Screen::Listening {
@@ -1227,23 +1166,8 @@ impl App {
       self
         .months
         .add_seconds(&track, &platform, heard - before, month);
-      if let Some(listen) = &mut self.listen {
-        listen.added(month, 0, heard - before);
-      }
     }
     effects
-  }
-
-  /// Before the statistics count this playback: what a private switch would give back.
-  fn note_stat_before(&mut self, track: &Track, platform: &str) {
-    let before = self
-      .stats
-      .tracks
-      .get(&track.canonical_id(platform))
-      .cloned();
-    if let Some(listen) = &mut self.listen {
-      listen.stat_before.get_or_insert(before);
-    }
   }
 
   /// Hook: the listen of `track`, playing now, has just counted.
@@ -1279,9 +1203,8 @@ impl App {
     } else {
       end
     };
-    listen.over = end == End::Ended;
     match listen.close() {
-      Some(heard) if !listen.private => self.listen_closed(Box::new(heard), end),
+      Some(heard) => self.listen_closed(Box::new(heard), end),
       _ => Vec::new(),
     }
   }
@@ -1297,7 +1220,6 @@ impl App {
   /// that never sounded.
   fn listen_skipped(&mut self) -> Option<Effect> {
     if self.jam.is_some()
-      || self.private()
       || self.playback.error.is_some()
       || (self.player.loading && self.player.resolve_failures > 0)
     {
@@ -1309,7 +1231,6 @@ impl App {
     })?;
     listen.done = true;
     let platform = self.platform();
-    self.note_stat_before(&track, &platform);
     self.stats.record_skip(&track, &platform, self.clock.ms());
     self.riff_skipped(&track);
     Some(self.stats_write())
@@ -1318,7 +1239,6 @@ impl App {
   pub(crate) fn go_next(&mut self, natural: bool, crossfade: Option<u32>) -> Vec<Effect> {
     self.leave_listen(Some(if natural { End::Ended } else { End::Next }));
     if !natural
-      && !self.private()
       && self.player.my_wave
       && self.playback.position < WAVE_SKIP_BEFORE
       && let Some(track) = self.player.current.clone()
@@ -1371,8 +1291,8 @@ impl App {
   }
 
   /// Autoplay at the end of a list: the engine first, on this computer.
-  fn prepare_autoplay(&mut self) -> Vec<Effect> {
-    if self.ui.autoplay_loading {
+  pub(crate) fn prepare_autoplay(&mut self) -> Vec<Effect> {
+    if self.ui.autoplay_loading || self.renewing() {
       return Vec::new();
     }
     if self.player.current.is_none() {
@@ -1571,8 +1491,8 @@ impl App {
     body
   }
 
-  fn request_radio_refill(&mut self) -> Vec<Effect> {
-    if self.ui.radio_loading {
+  pub(crate) fn request_radio_refill(&mut self) -> Vec<Effect> {
+    if self.ui.radio_loading || self.renewing() {
       return Vec::new();
     }
     self.ui.radio_loading = true;
@@ -1604,6 +1524,14 @@ impl App {
       self.ui.radio_waiting = false;
       return Vec::new();
     }
+    let fresh = self.radio_page(result);
+    let added = !fresh.is_empty();
+    self.player.append_page(fresh);
+    self.radio_go_on(added)
+  }
+
+  /// The songs of a page of radio the listener may hear: not queued, blocked nor liked. The page after it is kept.
+  pub(crate) fn radio_page(&mut self, result: Result<Value, String>) -> Vec<Track> {
     if self.player.radio_seed.is_some() {
       self.player.radio_continuation = result
         .as_ref()
@@ -1621,7 +1549,9 @@ impl App {
         track.title.as_deref().unwrap_or("").trim().to_lowercase()
       )
     };
-    let tail = self.player.queue.len().saturating_sub(60);
+    let queued = self.player.queue.len();
+    let waiting = queued - self.player.up_next().len();
+    let tail = queued.saturating_sub(60).min(waiting);
     let mut ids: HashSet<String> = self.player.queue[tail..]
       .iter()
       .filter_map(|track| track.id.clone())
@@ -1670,14 +1600,11 @@ impl App {
       })
       .collect();
     // The page of a song radio is sorted here, by what was heard.
-    let fresh = if self.player.radio_seed.is_some() && self.settings.home_wave {
+    if self.player.radio_seed.is_some() && self.settings.home_wave {
       rank_page(fresh, &self.journal.log, self.clock.ms())
     } else {
       fresh
-    };
-    let added = !fresh.is_empty();
-    self.player.append_page(fresh);
-    self.radio_go_on(added)
+    }
   }
 
   /// End of the track cut: loop back in repeat mode, otherwise move to the next one.
@@ -1799,7 +1726,7 @@ impl App {
       AudioEvent::Advanced { id } => self.advanced(id),
       // The track being played keeps its level: this one is for the next time.
       AudioEvent::Loudness { key, lkfs } => {
-        if !self.private() && !self.unmeasured.contains(&*key) && self.loudness.record(&key, lkfs) {
+        if self.loudness.record(&key, lkfs) {
           vec![self.loudness_write()]
         } else {
           Vec::new()
@@ -2512,13 +2439,14 @@ impl App {
   pub(crate) fn open_shared_list(&mut self, list: SharedList) -> Vec<Effect> {
     // A link can come from outside while a menu or the playback panel covers the page.
     self.close_menu();
-    self.close_expanded();
+    let closed = self.close_expanded();
     let album = SavedAlbum {
       title: Some(list.name().to_string()),
       kind: Some("Playlist".to_string()),
       ..SavedAlbum::default()
     };
     let mut effects = self.open_album(album, Some(Vec::new()), Vec::new());
+    effects.extend(closed.unwrap_or_default());
     self.ui.album.loading = true;
     effects.push(post_json(
       ReplyTag::SharedTracks {
@@ -2994,30 +2922,6 @@ impl App {
       TrackCommand::StartRadio => self.track_radio_from(track, Origin::Chosen),
       TrackCommand::PlayNext => self.queue_by_hand(vec![track], true),
       TrackCommand::AddToQueue => self.queue_by_hand(vec![track], false),
-      TrackCommand::PinToSidebar => {
-        let pinned = self.data.toggle_sidebar_pin(&track);
-        vec![
-          self.data_changed(),
-          toast_effect(if pinned {
-            "Pinned to sidebar"
-          } else {
-            "Unpinned from sidebar"
-          }),
-        ]
-      }
-      TrackCommand::PinToTop(scope) => {
-        let pinned = self.data.toggle_pin(&scope, &track);
-        self.entered_rows(Screen::Liked);
-        self.entered_rows(Screen::PlaylistDetail);
-        vec![
-          self.data_changed(),
-          toast_effect(if pinned {
-            "Track pinned"
-          } else {
-            "Track unpinned"
-          }),
-        ]
-      }
       TrackCommand::Download => {
         self.update_download(crate::download_ui::DownloadMessage::Open(Box::new(track)))
       }
@@ -3032,16 +2936,6 @@ impl App {
         None => vec![toast_effect("No link to share for this track")],
       },
       TrackCommand::ShareImage => self.share_track(&track),
-      TrackCommand::Rename => {
-        let title = track.title.clone().unwrap_or_default();
-        let artist = track.artist.clone().unwrap_or_default();
-        self.open_modal(Modal::Rename {
-          track: Box::new(track),
-          title,
-          artist,
-        })
-      }
-      TrackCommand::Art => self.open_modal(Modal::TrackArt(Box::new(track))),
       TrackCommand::RemoveFromPlaylist => self.remove_playlist_tracks(std::slice::from_ref(&track)),
       TrackCommand::RemoveFromQueue(index) => {
         if self.jam.is_some() {
@@ -3373,12 +3267,14 @@ impl App {
     effects
   }
 
-  /// Context menu entries of a track (`openTrackContextMenu`).
+  /// Context menu entries of a track (`openTrackContextMenu`), of the row `list` or, without one, of the playback bar.
+  /// The bar has its heart, and the track is already playing: neither like, nor "Play next", nor "Add to queue" there.
   fn track_menu(
     &self,
     track: &Track,
     list: Option<(ListId, usize)>,
   ) -> Vec<MenuItem<crate::app::Message>> {
+    let of_bar = list.is_none();
     let command = |label: &str, icon: &'static str, command: TrackCommand| {
       MenuItem::new(
         self.i18n.t(label),
@@ -3386,10 +3282,16 @@ impl App {
       )
       .icon(icon)
     };
-    let favorite = self.data.is_favorite(track);
-    let pinned_to_sidebar = self.data.is_pinned_to_sidebar(track);
-    let mut items = vec![
-      command(
+    let add = command(
+      "Add to playlist",
+      icons::CTX_PLAYLIST,
+      TrackCommand::AddToPlaylist,
+    );
+    let mut items = if of_bar {
+      vec![add]
+    } else {
+      let favorite = self.data.is_favorite(track);
+      let like = command(
         if favorite {
           "Remove from Favorites"
         } else {
@@ -3402,53 +3304,21 @@ impl App {
         },
         TrackCommand::ToggleFavorite,
       )
-      .active(favorite),
-      command(
-        "Add to playlist",
-        icons::CTX_PLAYLIST,
-        TrackCommand::AddToPlaylist,
-      ),
-      command("Add to queue", icons::CTX_QUEUE, TrackCommand::AddToQueue),
-      command(
-        if pinned_to_sidebar {
-          "Unpin from sidebar"
-        } else {
-          "Pin to sidebar"
-        },
-        if pinned_to_sidebar {
-          icons::CTX_PIN_FILLED
-        } else {
-          icons::CTX_PIN
-        },
-        TrackCommand::PinToSidebar,
-      )
-      .active(pinned_to_sidebar),
-    ];
-    items.insert(
-      3,
+      .active(favorite);
+      let next = command("Play next", icons::NEXT, TrackCommand::PlayNext);
+      let last = command("Add to queue", icons::CTX_QUEUE, TrackCommand::AddToQueue);
       if self.jam.is_some() {
-        command("Play next", icons::NEXT, TrackCommand::PlayNext)
+        vec![like, add, last, next]
       } else {
-        command("Start radio", icons::RADIO, TrackCommand::StartRadio)
-      },
-    );
+        vec![like, add, next, last]
+      }
+    };
     if self.jam.is_none() {
-      items.insert(2, command("Play next", icons::NEXT, TrackCommand::PlayNext));
-    }
-    if let Some(scope) = self.pin_scope() {
-      let pinned = self.data.is_pinned(&scope, track);
-      items.push(
-        command(
-          if pinned { "Unpin" } else { "Pin to top" },
-          if pinned {
-            icons::CTX_PIN_FILLED
-          } else {
-            icons::CTX_PIN
-          },
-          TrackCommand::PinToTop(scope),
-        )
-        .active(pinned),
-      );
+      items.push(command(
+        "Start radio",
+        icons::RADIO,
+        TrackCommand::StartRadio,
+      ));
     }
     if stream::has_versions(track, &self.data.platform) {
       items.push(command(
@@ -3467,16 +3337,6 @@ impl App {
       "Download",
       icons::CTX_DOWNLOAD,
       TrackCommand::Download,
-    ));
-    items.push(command(
-      "Change banner",
-      icons::CTX_BANNER,
-      TrackCommand::Art,
-    ));
-    items.push(command(
-      "Rename track",
-      icons::CTX_RENAME,
-      TrackCommand::Rename,
     ));
     let removal = match list {
       Some((ListId::Playlist, _)) if !self.open_list_is_smart(ListId::Playlist) => Some(command(
@@ -3538,23 +3398,35 @@ impl App {
     if matches!(modal, Modal::AddToPlaylist { .. }) {
       self.entered_picks();
     }
+    let over_sound = self.sound_window_open();
     self.ui.modal = Some(modal);
-    vec![Effect::FocusOverlay]
+    let mut effects = if over_sound {
+      self.side_back()
+    } else {
+      Vec::new()
+    };
+    effects.push(Effect::FocusOverlay);
+    effects
   }
 
-  fn close_modal(&mut self) -> Vec<Effect> {
+  pub(crate) fn close_modal(&mut self) -> Vec<Effect> {
     // The waiting action is dropped; a running install goes on.
     if self.ui.modal == Some(Modal::Tools) {
       let back = self.ui.manage.tools.ask.take().and_then(|ask| ask.back);
       return self.leave_tools_window(back);
     }
     // `closeConnected`: the audio card stays shown for 200 ms (`connectedCollapse`).
-    if self.overlay_motion.enabled && self.ui.modal == Some(Modal::Audio) {
+    let sound = self.sound_window_open();
+    if self.overlay_motion.enabled && sound {
       self.now = std::time::Instant::now();
       self.ui.audio.motion.close(self.now);
     }
     self.ui.modal = None;
-    self.restore_focus_effects()
+    let mut effects = self.restore_focus_effects();
+    if sound {
+      effects.extend(self.side_back());
+    }
+    effects
   }
 
   /// Closes the open window. `true` if it existed (Escape).
@@ -3701,6 +3573,8 @@ impl App {
   pub(crate) fn on_show(&mut self, screen: Screen) -> Vec<Effect> {
     self.ui.card_hover = None;
     if screen == Screen::Home {
+      // The page is built anew: each row tells again when it shows.
+      self.ui.home.on_screen = Default::default();
       self.now_home_shown();
     }
     match screen {
@@ -3964,15 +3838,15 @@ impl App {
         let Some(track) = self.player.current.clone() else {
           return Vec::new();
         };
-        // The masked track has no action of its own: only the controls the bar had no room for.
-        let mut items = if is_masked(&track) && self.blind_active() {
-          Vec::new()
-        } else {
-          let mut items = self.track_menu(&track, None);
-          items.push(crate::screens::playbar::private_entry(self));
-          items
-        };
-        items.extend(crate::screens::playbar::hidden_control_entries(self));
+        let mut items = crate::screens::playbar::hidden_control_entries(self);
+        // The masked track has no action of its own: only the controls that are not in the bar.
+        if !(is_masked(&track) && self.blind_active()) {
+          let mut actions = self.track_menu(&track, None);
+          if let Some(first) = actions.first_mut() {
+            first.divider_before = true;
+          }
+          items.extend(actions);
+        }
         if items.is_empty() {
           return self.blind_unavailable().unwrap_or_default();
         }
@@ -4253,11 +4127,9 @@ Platform: {}
         vec![self.data_changed()]
       }
       UiMessage::OpenSearchArtist(hit) => {
-        if !self.settings.private_listening {
-          self
-            .data
-            .record_search_artist(&hit.name, hit.avatar, false, self.clock.ms());
-        }
+        self
+          .data
+          .record_search_artist(&hit.name, hit.avatar, false, self.clock.ms());
         let mut effects = vec![self.data_changed()];
         effects.extend(self.show_artist(&hit.name, Some(hit.id)));
         effects
@@ -4328,6 +4200,12 @@ Platform: {}
       UiMessage::HomeRowScrolled(row, offset) => {
         if let Some(slot) = row.index() {
           self.ui.home.scroll[slot] = offset;
+        }
+        Vec::new()
+      }
+      UiMessage::HomeRowSeen(row, seen) => {
+        if let Some(slot) = row.index() {
+          self.ui.home.on_screen[slot] = seen;
         }
         Vec::new()
       }
@@ -4534,17 +4412,7 @@ Platform: {}
       }
       UiMessage::ClearListening => self.clear_listening(),
       UiMessage::ProposeAgain(id) => self.propose_again(&id),
-      UiMessage::ClearQueue => {
-        if self.jam.is_some() {
-          return self.jam_divert(Op::Clear).unwrap_or_default();
-        }
-        let saved = self.player.clear_queue();
-        if saved.is_empty() {
-          return Vec::new();
-        }
-        let message = self.i18n.t("Queue cleared");
-        self.offer_undo(Undo::Queue(Box::new(saved)), &message)
-      }
+      UiMessage::RenewQueue => self.renew_queue(),
       UiMessage::OpenPlaylist(id) => {
         if self.release_ends_drag(&id) {
           Vec::new()
@@ -4567,18 +4435,6 @@ Platform: {}
         ) = &mut self.ui.modal
         {
           *name = text;
-        }
-        Vec::new()
-      }
-      UiMessage::ModalTitle(text) => {
-        if let Some(Modal::Rename { title, .. }) = &mut self.ui.modal {
-          *title = text;
-        }
-        Vec::new()
-      }
-      UiMessage::ModalArtist(text) => {
-        if let Some(Modal::Rename { artist, .. }) = &mut self.ui.modal {
-          *artist = text;
         }
         Vec::new()
       }
@@ -4715,7 +4571,6 @@ Platform: {}
         self.ui.sidebar_scroll = 0.0;
         vec![Effect::SidebarFeedTop]
       }
-      UiMessage::SidebarPlayTrack(track) => self.play_sidebar_track(*track),
       UiMessage::SidebarRowEntered(index) => {
         self.ui.sidebar_hover = Some(index);
         Vec::new()
@@ -4731,27 +4586,9 @@ Platform: {}
         self.ui.sidebar_scroll = offset;
         Vec::new()
       }
-      UiMessage::ExpandPlayer => {
-        self.open_expanded();
-        Vec::new()
-      }
-      UiMessage::CollapsePlayer => {
-        self.close_expanded();
-        Vec::new()
-      }
-      // The letter L over the expanded player: the column is under it.
-      UiMessage::Side(view) if self.ui.expanded.open => {
-        self.update(crate::app::Message::Ui(UiMessage::ExpandedSide(view)))
-      }
+      UiMessage::ExpandPlayer => self.open_expanded(),
+      UiMessage::CollapsePlayer => self.close_expanded().unwrap_or_default(),
       UiMessage::Side(view) => self.toggle_side(view),
-      UiMessage::ExpandedSide(view) => {
-        self.close_expanded();
-        if self.side_shown() == view {
-          Vec::new()
-        } else {
-          self.toggle_side(view)
-        }
-      }
       UiMessage::SidebarMenu(id, position) => {
         let item = |label: &str, message: UiMessage| {
           MenuItem::new(self.i18n.t(label), crate::app::Message::Ui(message))
@@ -4931,9 +4768,7 @@ Platform: {}
         let Some(track) = entry.track else {
           return Vec::new();
         };
-        if !self.settings.private_listening {
-          self.data.record_search_track(&track, self.clock.ms());
-        }
+        self.data.record_search_track(&track, self.clock.ms());
         if self.jam.is_some() {
           return self.jam_play_now(vec![track]);
         }
@@ -4947,11 +4782,9 @@ Platform: {}
           .get("verified")
           .and_then(Value::as_bool)
           .unwrap_or(false);
-        if !self.settings.private_listening {
-          self
-            .data
-            .record_search_artist(&name, entry.thumb, verified, self.clock.ms());
-        }
+        self
+          .data
+          .record_search_artist(&name, entry.thumb, verified, self.clock.ms());
         let mut effects = vec![self.data_changed()];
         effects.extend(self.open_artist(&name));
         effects
@@ -5101,46 +4934,6 @@ Platform: {}
         effects.extend(self.open_playlist(id));
         effects
       }
-      Modal::Rename {
-        track,
-        title,
-        artist,
-      } => {
-        self
-          .data
-          .rename_track(&track, &title, &artist, self.clock.ms());
-        let platform = self.platform();
-        let (new_title, new_artist) = (title.trim().to_string(), artist.trim().to_string());
-        let apply = |entry: &mut Track| {
-          if entry.is_same(&track, &platform) {
-            entry.title = Some(if new_title.is_empty() {
-              "Untitled track".to_string()
-            } else {
-              new_title.clone()
-            });
-            entry.artist = Some(if new_artist.is_empty() {
-              "Unknown artist".to_string()
-            } else {
-              new_artist.clone()
-            });
-          }
-        };
-        self.player.queue.iter_mut().for_each(&apply);
-        self.ui.search.tracks_mut().for_each(&apply);
-        self.ui.album.tracks.iter_mut().for_each(&apply);
-        self.ui.artist.tracks.iter_mut().for_each(&apply);
-        self.ui.artist.videos.iter_mut().for_each(&apply);
-        self.ui.listening.tracks.iter_mut().for_each(&apply);
-        self.ui.home.now.tracks_mut().for_each(&apply);
-        if let Some(current) = &mut self.player.current {
-          apply(current);
-        }
-        let mut effects = self.close_modal();
-        effects.push(self.data_changed());
-        effects.push(self.state_effect(self.playback.is_playing));
-        effects.push(toast_effect("Track info updated"));
-        effects
-      }
       Modal::MoveToFolder { playlist, name } => self.file_in_new_folder(&playlist, &name),
       Modal::RenameFolder { id, name } => self.confirm_folder_rename(&id, &name),
       Modal::AddToPlaylist { .. }
@@ -5149,7 +4942,6 @@ Platform: {}
       | Modal::Audio
       | Modal::Tools
       | Modal::Download
-      | Modal::TrackArt(_)
       | Modal::Import(_)
       | Modal::ListenDevice
       | Modal::ImportReport(_)
@@ -5302,6 +5094,7 @@ Platform: {}
         Vec::new()
       }
       ReplyTag::RadioRefill(generation) => self.radio_reply(result, generation),
+      ReplyTag::Renewal(queue) => self.renewal_reply(result, queue),
       ReplyTag::Releases => self.releases_reply(result),
       ReplyTag::Manage(reply) => self.manage_reply(reply, result),
       ReplyTag::Ignored => Vec::new(),
@@ -5412,7 +5205,6 @@ fn starts_radio(list: ListId) -> bool {
       | ListId::Trending
       | ListId::Recent
       | ListId::History
-      | ListId::Pinned
       | ListId::SongMixes
   )
 }

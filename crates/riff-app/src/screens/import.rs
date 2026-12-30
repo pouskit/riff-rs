@@ -1,6 +1,6 @@
 //! First-launch import screen (before home) and import report. Key names only, never values.
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, slot};
 use crate::i18n::I18n;
 use crate::import_flow::{ImportChoice, ImportMessage, PendingImport};
 use crate::import_report::{ImportReport, SecretState};
@@ -172,10 +172,11 @@ pub fn view<'a>(app: &'a App, pending: &'a PendingImport) -> Element<'a, Message
     .width(Fill)
     .height(Fill)
     .style(surface_style);
-  let mut layers = Stack::new().width(Fill).height(Fill).push(page);
-  if app.main_ticker() {
-    layers = layers.push(crate::app::ticker());
-  }
+  let mut layers = Stack::new()
+    .width(Fill)
+    .height(Fill)
+    .push(page)
+    .push(slot(app.main_ticker().then(crate::app::ticker)));
   if let Some(toast) = app.toast_layer() {
     layers = layers.push(toast);
   }

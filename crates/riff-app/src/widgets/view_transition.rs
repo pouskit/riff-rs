@@ -21,8 +21,6 @@ pub struct ViewTransition<'a, Message, Theme, Renderer> {
   pop_radius: Option<f32>,
   /// Origin at the center of the area instead of the top center (default `transform-origin`).
   centered: bool,
-  /// `translateX` applied before the scale, in screen pixels.
-  shift_x: f32,
   /// False: the content is drawn but receives no event (`pointer-events: none`).
   interactive: bool,
   /// Height added below the clip area: the content translated downward overflows `bounds` (no `overflow` in CSS).
@@ -60,7 +58,6 @@ pub fn view_transition<'a, Message, Theme, Renderer>(
     veil,
     pop_radius: None,
     centered: false,
-    shift_x: 0.0,
     interactive: true,
     spill: 0.0,
     reveal: None,
@@ -80,13 +77,6 @@ impl<Message, Theme, Renderer> ViewTransition<'_, Message, Theme, Renderer> {
   #[must_use]
   pub fn centered(mut self) -> Self {
     self.centered = true;
-    self
-  }
-
-  /// `translateX` in screen pixels, applied before the scale.
-  #[must_use]
-  pub fn shift_x(mut self, shift_x: f32) -> Self {
-    self.shift_x = shift_x;
     self
   }
 
@@ -134,7 +124,7 @@ impl<Message, Theme, Renderer> ViewTransition<'_, Message, Theme, Renderer> {
         bounds.y
       },
     );
-    Transformation::translate(origin.0 + self.shift_x, origin.1 + pose.offset_y)
+    Transformation::translate(origin.0, origin.1 + pose.offset_y)
       * Transformation::scale(pose.scale)
       * Transformation::translate(-origin.0, -origin.1)
   }
@@ -249,8 +239,6 @@ where
     let clip = match local_clip {
       Some(local) => local * transformation,
       None => Rectangle {
-        x: bounds.x - self.shift_x.abs(),
-        width: bounds.width + 2.0 * self.shift_x.abs(),
         height: bounds.height + self.spill,
         ..bounds
       },

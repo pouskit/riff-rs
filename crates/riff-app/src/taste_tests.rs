@@ -7,7 +7,6 @@ use crate::listen_log::{ImportFrom, Read};
 use crate::manage::ManageMessage;
 use crate::neighbours::Reply;
 use crate::past_listens::{Mostly, Past};
-use crate::prefs::{BoolKey, SettingsMessage};
 use crate::refusals::Refusal;
 use crate::settings::NativeSettings;
 use crate::test_temp::TempDir;
@@ -213,13 +212,6 @@ fn hear(app: &mut App, seconds: u64) -> Vec<Effect> {
 
 fn next(app: &mut App) -> Vec<Effect> {
   app.update(Message::Player(PlayerMessage::Next))
-}
-
-fn private(app: &mut App, on: bool) -> Vec<Effect> {
-  app.update(Message::Settings(SettingsMessage::SetBool(
-    BoolKey::PrivateListening,
-    on,
-  )))
 }
 
 fn close(app: &mut App) -> Vec<Effect> {
@@ -537,56 +529,6 @@ fn a_clear_empties_the_file_and_its_damaged_copies() {
   assert_eq!(Saved::load(&path, NOW_MS), Saved::default());
   assert!(!fs::read_to_string(&path).unwrap().contains("video"));
   assert!(!aside.exists());
-}
-
-#[test]
-fn private_listening_leaves_nothing_here() {
-  let dir = TempDir::new("taste-private");
-  let mut app = app(&dir);
-  app.taste_shown(&[id(3)]);
-  let before = app.taste.saved();
-  // Turned on during a song: it has told nothing yet.
-  play(&mut app, 3);
-  let mut effects = hear(&mut app, 100);
-  effects.extend(private(&mut app, true));
-  effects.extend(hear(&mut app, 60));
-  effects.extend(next(&mut app));
-  effects.extend(hear(&mut app, 150));
-  assert_eq!(app.taste_shown(&[id(1), id(2)]), None);
-  effects.extend(next(&mut app));
-  assert!(job_of(effects).is_none());
-  assert_eq!(app.taste.saved(), before, "not even that a song was played");
-  assert!(app.taste.orders.is_empty() && app.taste.row.is_empty());
-  // Turned off, the song under way stays private.
-  private(&mut app, false);
-  let mut effects = hear(&mut app, 150);
-  assert_eq!(app.taste_shown(&[id(1)]), None);
-  effects.extend(next(&mut app));
-  assert!(job_of(effects).is_none());
-  hear(&mut app, 150);
-  assert!(job_of(next(&mut app)).is_some(), "the next one counts");
-}
-
-#[test]
-fn a_question_under_way_forgets_the_song_that_turns_private() {
-  let dir = TempDir::new("taste-private-ask");
-  let mut app = app(&dir);
-  let current = |job: &Job| {
-    job.orders.iter().find_map(|order| match order {
-      Order::Ask(question) => Some(question.current.clone()),
-      _ => None,
-    })
-  };
-  play(&mut app, 3);
-  hear(&mut app, 60);
-  let old = job(ask(&mut app), &dir).unwrap();
-  assert_eq!(current(&old), Some(Some(id(3))));
-  private(&mut app, true);
-  let new = job(done(&mut app, old), &dir).expect("asked again");
-  assert!(list(&app).is_empty());
-  assert_eq!(current(&new), Some(None));
-  done(&mut app, new);
-  assert_eq!(list(&app).len(), 5);
 }
 
 #[test]

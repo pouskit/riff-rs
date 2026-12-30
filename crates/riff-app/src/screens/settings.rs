@@ -11,7 +11,7 @@ use crate::prefs::{
   self, BoolKey, Category, Control, Entry, ImmersiveMessage, IntKey, OrderList, Panel,
   SettingsMessage, TextKey, WallpaperSyncMessage,
 };
-use crate::prefs_visual::{self, MediaTarget, VisualChoice, VisualMessage};
+use crate::prefs_visual::{self, VisualChoice, VisualMessage};
 use crate::settings::ThemeMode;
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::tokens::settings as metrics;
@@ -174,7 +174,7 @@ pub(super) fn switch<'a>(p: Palette, on: bool, message: Message) -> Element<'a, 
   )
 }
 
-/// The switch from its colors `[primary, on-primary, outline, surface-container-highest]`: the Audio window has its own roles.
+/// The switch from its colors `[primary, on-primary, outline, surface-container-highest]`: the "Sound" view has its own roles.
 pub(super) fn switch_colors<'a>(
   [primary, on_primary, outline, highest]: [Color; 4],
   on: bool,
@@ -392,7 +392,7 @@ fn int_text(key: IntKey, value: i32) -> String {
 
 fn int_step(key: IntKey) -> i32 {
   match key {
-    IntKey::UiScale => 5,
+    IntKey::UiScale => prefs::UI_SCALE_STEP,
     _ => 1,
   }
 }
@@ -945,13 +945,13 @@ fn media_row<'a>(app: &App, p: Palette, entry: &Entry) -> Element<'a, Message> {
         p,
         app.i18n.t("Choose file"),
         true,
-        Some(visual(VisualMessage::PickMedia(MediaTarget::Background)))
+        Some(visual(VisualMessage::PickBackground))
       ),
       big_pill(
         p,
         app.i18n.t("Remove"),
         false,
-        (!current.is_empty()).then(|| visual(VisualMessage::ClearMedia(MediaTarget::Background)))
+        (!current.is_empty()).then(|| visual(VisualMessage::ClearBackground))
       ),
     ]
     .spacing(metrics::BUTTON_GAP)
@@ -1455,7 +1455,7 @@ fn wide_control<'a>(app: &'a App, control: Control) -> Element<'a, Message> {
 fn has_hint_class(label: &str) -> bool {
   matches!(
     label,
-    "Interface language" | "Visualizer" | "Enable banners" | "Lyrics translation"
+    "Interface language" | "Progress bar" | "Cover" | "Visualizer" | "Lyrics translation"
   )
 }
 
@@ -1464,6 +1464,16 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
     column![label_column(app, p, entry), control]
       .spacing(metrics::ROW_GAP)
       .into()
+  };
+  // A list is always on the right of its name.
+  let beside = |list: Element<'a, Message>| -> Element<'a, Message> {
+    row![
+      label_column(app, p, entry),
+      container(list).width(metrics::DROPDOWN_WIDTH)
+    ]
+    .spacing(metrics::ROW_TOP_GAP)
+    .align_y(Vertical::Center)
+    .into()
   };
   match entry.control {
     Control::Toggle(BoolKey::WallpaperSync) => wallpaper_sync_row(app, p, entry),
@@ -1504,8 +1514,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       )
     }
     Control::Choice(TextKey::PaletteStyle, options) => column![
-      label_column(app, p, entry),
-      named_key(
+      beside(named_key(
         "settings",
         &TextKey::PaletteStyle,
         dropdown(
@@ -1514,7 +1523,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
           app.text_pref(TextKey::PaletteStyle),
           |value| send(SettingsMessage::SetText(TextKey::PaletteStyle, value)),
         )
-      ),
+      )),
       palette_dots(p)
     ]
     .spacing(metrics::ROW_GAP)
@@ -1526,7 +1535,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
       app.text_pref(key),
       move |value| send(SettingsMessage::SetText(key, value)),
     )),
-    Control::Choice(key, options) => stacked(named_key(
+    Control::Choice(key, options) => beside(named_key(
       "settings",
       &key,
       dropdown(
@@ -1536,7 +1545,7 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         move |value| send(SettingsMessage::SetText(key, value)),
       ),
     )),
-    Control::Languages(key) => stacked(named_key(
+    Control::Languages(key) => beside(named_key(
       "settings",
       &key,
       dropdown(
@@ -1556,17 +1565,18 @@ fn entry_body<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Element<'a
         })
         .collect();
       let select = move |value| visual(VisualMessage::Choice(key, value));
-      // The visualizer is buttons on the right of the name; the other choice is a list.
-      if key == VisualChoice::BarViz {
+      // The choices of the playback bar are buttons on the right of the name; the other one is a list.
+      if key != VisualChoice::LyricsEase {
+        let buttons = segmented(p, options, app.visual_choice(key), select);
         row![
           label_column(app, p, entry),
-          segmented(p, options, app.visual_choice(key), select)
+          named_key("settings", &key, buttons)
         ]
         .spacing(metrics::ROW_TOP_GAP)
         .align_y(Vertical::Center)
         .into()
       } else {
-        stacked(named_key(
+        beside(named_key(
           "settings",
           &key,
           dropdown(p, options, app.visual_choice(key), select),
@@ -1684,7 +1694,9 @@ fn entry_view<'a>(
 
 fn category_icon(category: Category) -> &'static str {
   match category {
+    Category::General => icons::SETTINGS,
     Category::Appearance => icons::SET_THEME,
+    Category::HomeLayout => icons::HOME,
     Category::Playback => icons::SET_PLAYBACK,
     Category::Lyrics => icons::SET_LYRICS,
     Category::Integrations => icons::SET_INTEGRATIONS,
@@ -1801,10 +1813,6 @@ fn nav_categories() -> impl Iterator<Item = Category> {
     .filter(|category| *category != Category::Account)
 }
 
-/// `.settings-nav { min-height: calc(100vh - 210px) }`: taller than the window, the navigation scrolls
-/// (bar hidden) and the account button stays under the edge.
-const NAV_MIN_HEIGHT: f32 = tokens::css(870.0);
-
 /// `#view-settings .settings-nav`: `surface-container-lowest` background, left corners of the window.
 fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> {
   let searching = !app.ui.prefs.query.trim().is_empty();
@@ -1812,15 +1820,8 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
     .map(|category| nav_button(app, p, category, !searching && category == current));
   let account =
     super::settings_system::account_nav_button(app, p, !searching && current == Category::Account);
-  // Spacer `flex: 1 1 auto; min-height: 12px`: the account button sits at the bottom of the navigation.
-  let list = column![
-    Column::with_children(entries).spacing(metrics::NAV_GAP),
-    space().height(Fill),
-    account
-  ]
-  .spacing(metrics::NAV_GAP)
-  .height(NAV_MIN_HEIGHT);
-  let nav = scrollable(list)
+  // Only a window too low for the categories scrolls them: the account button stays in sight under them.
+  let nav = scrollable(Column::with_children(entries).spacing(metrics::NAV_GAP))
     .direction(Direction::Vertical(Scrollbar::hidden()))
     .height(Fill);
   let radius = border::Radius {
@@ -1834,7 +1835,7 @@ fn navigation(app: &App, p: Palette, current: Category) -> Element<'_, Message> 
   } else {
     p.lowest
   };
-  container(column![search_box(app, p), nav].spacing(metrics::NAV_GAP))
+  container(column![search_box(app, p), nav, account].spacing(metrics::NAV_GAP))
     .padding([metrics::NAV_PADDING_Y, metrics::NAV_PADDING_X])
     .width(metrics::NAV_WIDTH)
     .height(Fill)
@@ -2098,7 +2099,7 @@ fn replica_icon(list: OrderList, id: &str) -> &'static str {
     (OrderList::Sidebar, "albums") => icons::ALBUM,
     (OrderList::Sidebar, "local") => icons::FOLDER,
     (OrderList::Sidebar, "history") => icons::HISTORY,
-    (OrderList::Sidebar, _) => icons::SECTION_HOME,
+    (OrderList::Sidebar, _) => icons::HOME,
     (OrderList::Home, "sp-now-sec") => icons::HISTORY,
     (OrderList::Home, "sp-made-sec") => icons::SECTION_FOR_YOU,
     (OrderList::Home, "sp-songs-sec") => icons::MUSIC_NOTE,
@@ -2363,7 +2364,7 @@ mod tests {
 
   #[test]
   fn ticks_only_exist_up_to_twenty_steps() {
-    assert!(has_ticks((80, 130), 5));
+    assert!(has_ticks((80, 150), 5));
     assert!(has_ticks((5, 100), 5));
     assert!(has_ticks((5, 25), 1));
     assert!(!has_ticks((0, 100), 1));
@@ -2382,7 +2383,7 @@ mod tests {
       vec![(0, "6s"), (12, "12s")]
     );
     assert_eq!(
-      tick_labels((80, 130), 105, ["Compact", "Default", "Large"]).len(),
+      tick_labels((80, 150), 105, ["Compact", "Default", "Large"]).len(),
       3
     );
   }
@@ -2399,7 +2400,7 @@ mod tests {
 
   #[test]
   fn the_three_settings_with_a_hint_class_pad_wider() {
-    assert!(has_hint_class("Enable banners"));
+    assert!(has_hint_class("Visualizer"));
     assert!(!has_hint_class("Crossfade"));
   }
 

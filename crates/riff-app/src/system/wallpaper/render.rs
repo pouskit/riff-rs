@@ -59,15 +59,9 @@ fn clamp_u8(v: f64) -> u8 {
 ///
 /// # Errors
 /// Returns an error when the bytes cannot be decoded, exceed the limits of
-/// `images::decode` (4096 px, 64 MiB) or dimensions are zero.
+/// `images::read_image` (4096 px, 64 MiB) or dimensions are zero.
 pub fn decode_rgb(bytes: &[u8]) -> Result<RgbImage, image::ImageError> {
-  let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-  let mut limits = image::Limits::default();
-  limits.max_image_width = Some(4096);
-  limits.max_image_height = Some(4096);
-  limits.max_alloc = Some(64 * 1024 * 1024);
-  reader.limits(limits);
-  let decoded = reader.decode()?.into_rgb8();
+  let decoded = crate::images::read_image(bytes)?.into_rgb8();
   let (width, height) = (decoded.width(), decoded.height());
   if width == 0 || height == 0 {
     return Err(image::ImageError::Limits(

@@ -198,6 +198,13 @@ impl<'a, Message, Renderer> Focus<'a, Message, Renderer> {
     self
   }
 
+  /// Not reachable by Tab: only the mouse uses this container, whose content has its own stops.
+  #[must_use]
+  pub fn out_of_tab_order(mut self) -> Self {
+    self.in_tab_order = false;
+    self
+  }
+
   /// Row of a list (`widgets/list_focus.rs`): no stop of Tab. `cursor`: the arrow keys are on it, so it draws the
   /// ring and takes Enter, Menu and Shift+F10, but not Space, which stays play and pause.
   #[must_use]

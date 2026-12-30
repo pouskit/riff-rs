@@ -1063,7 +1063,6 @@ fn account_local_keys_cover_every_path_or_url_key() {
   // Keys that look like a path or a URL but only hold a number, a flag or a name.
   const NOT_A_LOCATION: &[&str] = &[
     "riff_bg_blur",
-    "riff_adv_banners",
     "riff_adv_fav_artists",
     "riff_blocked_artists",
     "riff_discord_artist_status",

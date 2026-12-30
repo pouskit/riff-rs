@@ -10,7 +10,7 @@ use super::chrome::{tip, tips};
 use super::common::list_context;
 use super::right_panel::ellipsize;
 use super::window_frame::overlay;
-use crate::app::{App, Message};
+use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::daily_mixes::{mix_covers, without_lyrics};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
@@ -20,12 +20,13 @@ use crate::song_mixes::{FROM_ACCOUNT, FROM_LIBRARY, NOTHING_YET, columns};
 use crate::theme::tokens::home as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
-use crate::ui_ids::named;
+use crate::ui_ids::{named, named_key};
 use crate::update::mix_summary;
 use crate::user_data::{DailyMix, SOURCE_TASTE, SavedAlbum, SongMixes, Track};
 use crate::visuals::state::bezier_ease;
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
+use crate::widgets::paged_row::{Cards, Page, paged_row};
 use crate::widgets::wheel::horizontal_wheel;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, Path, Stroke};
@@ -37,7 +38,7 @@ use iced::widget::{
 };
 use iced::{
   Background, Color, ContentFit, Element, Fill, Gradient, Length, Padding, Point, Radians,
-  Rectangle, Renderer, Size, Theme, border, gradient, mouse,
+  Rectangle, Renderer, Shadow, Size, Theme, Vector, border, gradient, mouse,
 };
 use material_colors::color::Rgb;
 use std::collections::HashSet;
@@ -49,7 +50,7 @@ const TRENDING_CARDS: usize = 24;
 const QUICK_TILES: usize = 5;
 /// Song grids ("For you", charts): songs per column, column width, row height, row spacing and thumbnail side.
 pub(super) const SONG_ROWS: usize = 4;
-pub(super) const SONG_COLUMN: f32 = tokens::css(280.0);
+pub(super) const SONG_COLUMN: f32 = 320.0;
 const SONG_HEIGHT: f32 = tokens::css(56.0);
 pub(super) const SONG_SPACING: f32 = tokens::css(4.0);
 /// From one song of a column to the next.
@@ -141,7 +142,7 @@ pub(crate) fn grid_covers(tracks: &[Track]) -> Vec<String> {
   covers
 }
 
-/// Cover of a mix card: mosaic from four images (`spCard`, `gridCovers`), none asked of anyone.
+/// Cover of a mix card: mosaic from four images (`spCard`, `gridCovers`).
 fn mix_card_cover(mix: &DailyMix) -> Cover {
   let mut covers = mix_covers(mix);
   if covers.len() >= 4 {
@@ -160,15 +161,53 @@ fn shown_songs(app: &App) -> &[Track] {
   app.song_tracks()
 }
 
-/// Covers of the "For you" thumbnails, shown small: decoded at row size, not card size.
+/// Places of a row of cards `pitch` apart, scrolled to `offset` in `width`, that show, with one more on each side.
+pub(super) fn cards_near(offset: f32, width: f32, pitch: f32) -> std::ops::Range<usize> {
+  let first = (offset.max(0.0) / pitch).floor() as usize;
+  let last = ((offset.max(0.0) + width) / pitch).ceil() as usize;
+  first.saturating_sub(1)..last + 1
+}
+
+/// The `count` cards of `row_id` whose covers are asked for: those on screen, none while the page hides the row.
+fn cards_on_screen(app: &App, row_id: HomeRow, count: usize, width: f32) -> std::ops::Range<usize> {
+  let home = &app.ui.home;
+  let Some(slot) = row_id.index().filter(|&slot| home.on_screen[slot]) else {
+    return 0..0;
+  };
+  let page =
+    app.window.size.unwrap_or(DEFAULT_WINDOW).width - super::window_frame::sidebar_width(app);
+  let near = cards_near(home.scroll[slot], page, width + metrics::CARD_GAP);
+  near.start.min(count)..near.end.min(count)
+}
+
+/// Covers of the "For you" and "Right now" thumbnails, shown small: decoded at row size, not card size.
 pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
+  let mut ask = |row_id, songs: &[Track], columns: &[std::ops::Range<usize>]| {
+    let near = cards_on_screen(app, row_id, columns.len(), SONG_COLUMN);
+    let songs = columns[near]
+      .iter()
+      .filter_map(|column| songs.get(column.clone()));
+    out.extend(
+      songs
+        .flatten()
+        .filter_map(|track| tile_cover(app, row_id, track)),
+    );
+  };
   if app.home_section_shown(FOR_YOU) {
-    let songs = shown_songs(app).iter();
-    out.extend(songs.filter_map(|track| tile_cover(app, HomeRow::Songs, track)));
+    let songs = shown_songs(app);
+    let because = app.data.song_mixes.as_ref().map(|mixes| &mixes.because);
+    let columns = because.map_or_else(Vec::new, |because| columns(songs, because));
+    let columns: Vec<_> = columns.into_iter().map(|(range, _)| range).collect();
+    ask(HomeRow::Songs, songs, &columns);
   }
   if app.home_section_shown(NOW_SECTION) {
-    let songs = app.ui.home.now.list.tracks.iter();
-    out.extend(songs.filter_map(|track| tile_cover(app, HomeRow::Now, track)));
+    let list = &app.ui.home.now.list;
+    let columns: Vec<_> = list
+      .columns
+      .iter()
+      .map(|column| column.range.clone())
+      .collect();
+    ask(HomeRow::Now, &list.tracks, &columns);
   }
 }
 
@@ -182,9 +221,8 @@ pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   }
   let daily = app.home_section_shown(DAILY_MIXES);
   if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| daily) {
-    for mix in &mixes.mixes {
-      out.extend(mix_covers(mix));
-    }
+    let near = cards_on_screen(app, HomeRow::Made, mixes.mixes.len(), metrics::CARD_WIDTH);
+    out.extend(mixes.mixes[near].iter().flat_map(mix_covers));
   }
   out.extend(app.data.liked_custom_cover().map(str::to_string));
   out.extend(
@@ -744,12 +782,13 @@ pub(super) fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Elem
   tip(widget.into(), app.i18n.t("Play"))
 }
 
-/// Columns of a row: card width, gap and row height.
+/// Columns of a row: card width, gap, row height and height of the arrows.
 #[derive(Clone, Copy)]
 struct RowSize {
   item_width: f32,
   gap: f32,
   height: f32,
+  middle: f32,
 }
 
 impl RowSize {
@@ -757,11 +796,73 @@ impl RowSize {
     item_width: metrics::CARD_WIDTH,
     gap: metrics::CARD_GAP,
     height: metrics::CARD_HEIGHT,
+    middle: metrics::COVER_LIFT + metrics::CARD_WIDTH / 2.0,
   };
 }
 
-/// Row of cards that scrolls (`.sp-row`): hidden bar, edge fade beyond 4 px, wheel
-/// vertical left to the page.
+/// Arrow of a row: round, over the cards, readable on any cover.
+fn row_arrow<'a>(roles: Roles, key: &str, page: Page) -> Element<'a, Page> {
+  let (glyph, prefix) = match page {
+    Page::Back => (icons::ROW_BACK, "row-back"),
+    Page::Forward => (icons::ROW_FORWARD, "row-forward"),
+  };
+  let widget = button(container(icons::glyph_px(glyph, metrics::ARROW_ICON)).center(Fill))
+    .padding(0)
+    .width(metrics::ARROW)
+    .height(metrics::ARROW)
+    .style(move |theme, status| {
+      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+      let (fill, label) = if hovered {
+        (roles.primary, roles.on_primary)
+      } else {
+        (roles.highest, roles.on_surface)
+      };
+      button::Style {
+        background: Some(Background::Color(fill)),
+        text_color: label,
+        border: outline(theme, status, tokens::radius::FULL),
+        shadow: Shadow {
+          color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+          offset: Vector::new(0.0, 2.0),
+          blur_radius: 8.0,
+        },
+        ..button::Style::default()
+      }
+    })
+    .on_press(page);
+  let arrow = focusable(widget)
+    .on_activate(Some(page))
+    .radius(metrics::ARROW / 2.0);
+  named_key(prefix, &key, arrow)
+}
+
+/// The one row of cards of the app that scrolls sideways: `cards` in a hidden bar, faded at the cut edges, with an arrow
+/// on each side that has more. The vertical wheel is left to the page. `key` names its arrows and, with `id`, its place.
+pub(super) fn paged_cards<'a>(
+  app: &App,
+  roles: Roles,
+  (key, id): (&str, Option<&'static str>),
+  cards: impl Into<Element<'a, Message>>,
+  (height, spec): (f32, Cards),
+  on_scroll: impl Fn(f32) -> Message + 'a,
+) -> Element<'a, Message> {
+  let mut scroller = scrollable_widget(cards)
+    .direction(Direction::Horizontal(
+      Scrollbar::new().width(0).scroller_width(0).margin(0),
+    ))
+    .style(move |_, status| page_scroll_style(roles, status))
+    .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().x))
+    .width(Fill)
+    .height(height);
+  if let Some(id) = id {
+    scroller = scroller.id(id);
+  }
+  let arrows = [Page::Back, Page::Forward].map(|page| row_arrow(roles, key, page));
+  let fade = text_fade(app, roles).map(|page| (page, metrics::ROW_FADE));
+  paged_row(horizontal_wheel(scroller), arrows, spec, fade).into()
+}
+
+/// Row of cards of the home (`.sp-row`), all of them built.
 fn card_row<'a>(
   app: &'a App,
   roles: Roles,
@@ -770,59 +871,32 @@ fn card_row<'a>(
   build: impl Fn(usize) -> Element<'a, Message> + 'a,
   size: RowSize,
 ) -> Element<'a, Message> {
-  let RowSize {
-    item_width,
-    gap,
-    height,
-  } = size;
-  let offset = row_id.index().map_or(0.0, |slot| app.ui.home.scroll[slot]);
-  let fade = text_fade(app, roles);
-  responsive(move |size: Size| {
-    let cards = Row::with_children((0..count).map(&build)).spacing(gap);
-    let scroller = scrollable_widget(cards)
-      .id(row_id.scroll_id())
-      .direction(Direction::Horizontal(
-        Scrollbar::new().width(0).scroller_width(0).margin(0),
-      ))
-      .style(move |_, status| page_scroll_style(roles, status))
-      .on_scroll(move |viewport| {
-        ui(UiMessage::HomeRowScrolled(
-          row_id,
-          viewport.absolute_offset().x,
-        ))
-      })
-      .width(Fill)
-      .height(height);
-    let scroller: Element<'a, Message> = horizontal_wheel(scroller).into();
-    let Some(page) = fade else {
-      return scroller;
-    };
-    let content = count as f32 * item_width + count.saturating_sub(1) as f32 * gap;
-    let max = (content - size.width).max(0.0);
-    let left = max > 0.0 && offset > metrics::ROW_FADE_THRESHOLD;
-    let right = max > 0.0 && offset < max - metrics::ROW_FADE_THRESHOLD;
-    let mut layers = stack![scroller].width(Fill).height(height);
-    if left {
-      layers = layers.push(
-        container(fade_strip(page, false, metrics::ROW_FADE))
-          .width(Fill)
-          .height(Fill)
-          .align_x(Horizontal::Left),
-      );
-    }
-    if right {
-      layers = layers.push(
-        container(fade_strip(page, true, metrics::ROW_FADE))
-          .width(Fill)
-          .height(Fill)
-          .align_x(Horizontal::Right),
-      );
-    }
-    layers.into()
-  })
-  .width(Fill)
-  .height(height)
-  .into()
+  let cards = Row::with_children((0..count).map(build)).spacing(size.gap);
+  let row = paged_cards(
+    app,
+    roles,
+    (row_id.scroll_id(), Some(row_id.scroll_id())),
+    cards,
+    (
+      size.height,
+      Cards {
+        pitch: size.item_width + size.gap,
+        gap: size.gap,
+        middle: size.middle,
+        inset: metrics::ARROW_INSET,
+      },
+    ),
+    move |offset| ui(UiMessage::HomeRowScrolled(row_id, offset)),
+  );
+  if !matches!(row_id, HomeRow::Now | HomeRow::Songs | HomeRow::Made) {
+    return row;
+  }
+  // Its covers are asked for once the page shows it.
+  sensor(row)
+    .key(row_id)
+    .on_show(move |_| ui(UiMessage::HomeRowSeen(row_id, true)))
+    .on_hide(ui(UiMessage::HomeRowSeen(row_id, false)))
+    .into()
 }
 
 /// Round `.btn-icon-pill` button: `surface-container`, then `surface-container-highest` and layer
@@ -1376,20 +1450,12 @@ fn trending_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Messag
 }
 
 /// One song of a grid: its rank in a chart, small cover, title and artist.
-/// Cover of a song tile. The songs Riff finds by itself ask for nothing: what is not on the disk stays blank.
+/// Cover of a song tile; those of the charts have none of the listener's own.
 fn tile_cover(app: &App, row_id: HomeRow, track: &Track) -> Option<String> {
-  let mixes = app.data.song_mixes.as_ref();
-  // In the row of an account, the covers of YouTube's own songs are shown as they come.
-  let proposed = row_id == HomeRow::Songs
-    && mixes.is_some_and(|mixes| {
-      let guest = |id: &str| mixes.because.get(id).is_some_and(|one| one == FROM_ACCOUNT);
-      mixes.source.as_deref() == Some(SOURCE_TASTE)
-        || sorted_account(mixes) && !track.id.as_deref().is_some_and(guest)
-    });
-  if proposed || row_id == HomeRow::Now {
-    app.quiet_cover_of(track)
-  } else {
+  if row_id == HomeRow::Chart {
     track.thumb_url()
+  } else {
+    app.cover_of(track)
   }
 }
 
@@ -1551,6 +1617,7 @@ pub(super) fn song_grid<'a>(
       item_width: SONG_COLUMN,
       gap: metrics::CARD_GAP,
       height: rows * SONG_PITCH - SONG_SPACING,
+      middle: (rows * SONG_PITCH - SONG_SPACING) / 2.0,
     },
   )
 }
@@ -1661,6 +1728,7 @@ fn for_you_grid<'a>(app: &'a App, roles: Roles, songs: &'a [Track]) -> Element<'
       item_width: SONG_COLUMN,
       gap: metrics::CARD_GAP,
       height: header + SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING,
+      middle: header + (SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING) / 2.0,
     },
   )
 }
@@ -1717,8 +1785,12 @@ fn now_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
     return None;
   }
   let serial = now.serial;
-  let header = tokens::text::SUBTITLE * metrics::TEXT_LINE;
-  let height = header + SONG_SPACING + SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING;
+  // Without a word to say over any column, no line is kept for it.
+  let titled = filled && list.columns.iter().any(|one| one.reason.label().is_some());
+  let line = tokens::text::SUBTITLE * metrics::TEXT_LINE;
+  let header = if titled { line + SONG_SPACING } else { 0.0 };
+  let songs = SONG_ROWS as f32 * SONG_PITCH - SONG_SPACING;
+  let height = header + songs;
   let count = if filled {
     list.columns.len()
   } else {
@@ -1732,16 +1804,19 @@ fn now_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
     move |at| {
       let Some(spec) = list.columns.get(at).filter(|_| filled) else {
         return Column::new()
-          .push(space().height(header))
           .extend((0..SONG_ROWS).map(|_| blank_tile(roles)))
           .spacing(SONG_SPACING)
           .width(SONG_COLUMN)
           .into();
       };
-      let songs = spec.range.clone();
+      // Beside titled columns, the line of an untitled one stays blank: the songs of a row are level.
+      let title = titled.then(|| match spec.reason.label() {
+        Some(label) => column_header(app.i18n.t(label), roles),
+        None => space().height(line).into(),
+      });
       let column = Column::new()
-        .push(column_header(app.i18n.t(spec.reason.label()), roles))
-        .extend(songs.filter_map(|index| {
+        .push(title)
+        .extend(spec.range.clone().filter_map(|index| {
           let track = list.tracks.get(index)?;
           Some(now_tile(app, roles, index, track))
         }))
@@ -1755,6 +1830,7 @@ fn now_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
       item_width: SONG_COLUMN,
       gap: metrics::CARD_GAP,
       height,
+      middle: header + songs / 2.0,
     },
   );
   // The middle line of the row: it counts when more than half of it is on the page.
@@ -1981,6 +2057,7 @@ fn artists_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
       item_width: metrics::ARTIST_WIDTH,
       gap: metrics::ARTIST_GAP,
       height,
+      middle: metrics::ARTIST_CIRCLE / 2.0,
     },
   );
   Some(section(
@@ -2175,9 +2252,70 @@ mod tests {
     let two = mix(&[None, Some("b"), Some("a"), Some("b")]);
     assert!(matches!(mix_card_cover(&two), Cover::Url(Some(url)) if url == "b"));
     assert!(matches!(mix_card_cover(&mix(&[None])), Cover::Url(None)));
-    // None is asked of its server.
     let web = mix(&[Some("https://covers.invalid/a.jpg")]);
-    assert!(matches!(mix_card_cover(&web), Cover::Url(Some(url)) if url.ends_with("&disk=1")));
+    assert!(
+      matches!(mix_card_cover(&web), Cover::Url(Some(url)) if url == "https://covers.invalid/a.jpg")
+    );
+  }
+
+  /// Every cover is that of its video, as none of these songs has an address of its own.
+  #[test]
+  fn covers_are_asked_for_the_songs_and_mixes_on_screen_only() {
+    let songs: Vec<Track> = (0..24)
+      .map(|n| Track {
+        id: Some(format!("video{n:06}")),
+        title: Some(format!("Song {n}")),
+        platform: Some("ytmusic".to_string()),
+        ..Track::default()
+      })
+      .collect();
+    let cover = |n: usize| format!("https://i.ytimg.com/vi/video{n:06}/hqdefault.jpg");
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      I18n::default(),
+    );
+    app.window.resized(Size::new(1280.0, 720.0));
+    let now = &mut app.ui.home.now.list;
+    now.tracks = songs.clone();
+    now.columns = (0..6)
+      .map(|at| crate::now_row::NowColumn {
+        range: at * 4..at * 4 + 4,
+        reason: crate::now_row::Reason::Good,
+      })
+      .collect();
+    app.data.song_mixes = Some(SongMixes {
+      tracks: songs.clone(),
+      source: Some(SOURCE_TASTE.to_string()),
+      ..SongMixes::default()
+    });
+    app.data.daily_mixes = Some(crate::user_data::DailyMixes {
+      day: None,
+      mixes: (0..12)
+        .map(|n| DailyMix {
+          tracks: songs[n * 2..n * 2 + 2].to_vec(),
+          ..DailyMix::default()
+        })
+        .collect(),
+    });
+    let wanted = |app: &App| -> Vec<bool> {
+      let images = app.wanted_images();
+      let asked = |n| images.iter().any(|key| key.url == cover(n));
+      (0..24).map(asked).collect()
+    };
+    assert_eq!(wanted(&app), [false; 24], "the page has shown nothing yet");
+    for row in [HomeRow::Now, HomeRow::Songs, HomeRow::Made] {
+      app.update(ui(UiMessage::HomeRowSeen(row, true)));
+      let start = wanted(&app);
+      assert!(start[0] && start[3], "{row:?}");
+      assert!(!start[23], "{row:?}: out of the row");
+      app.update(ui(UiMessage::HomeRowScrolled(row, 5000.0)));
+      app.update(ui(UiMessage::HomeRowScrolled(row, 1200.0)));
+      let end = wanted(&app);
+      assert!(end[23] && !end[0], "{row:?}: scrolled");
+      app.update(ui(UiMessage::HomeRowSeen(row, false)));
+      assert_eq!(wanted(&app), [false; 24], "{row:?}: off the page");
+    }
   }
 
   #[test]

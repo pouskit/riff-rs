@@ -8,7 +8,7 @@ use crate::prefs::NOW_SECTION;
 use crate::settings::NativeSettings;
 use crate::taste::{Order, Saved};
 use crate::test_temp::TempDir;
-use crate::ui::{ListId, TrackCommand, UiMessage};
+use crate::ui::{HomeRow, ListId, TrackCommand, UiMessage};
 use crate::user_data::UserData;
 use crate::window::PersistedWindowState;
 use riff_taste::{
@@ -187,38 +187,26 @@ fn the_cards_hold_nothing_of_right_now_and_nothing_is_asked_of_a_service() {
   assert_ne!(app.data.daily_mixes, before);
   assert_apart_from_right_now(&app);
 
-  // Neither a card, nor the page of a mix, nor what it queues asks a server for a cover.
-  let local = |app: &App| {
-    let wanted = app.wanted_images();
-    let web = wanted
-      .iter()
-      .filter(|key| crate::offline::is_remote(&key.url));
-    web
-      .filter(|key| key.url.contains("covers.invalid") && !key.url.ends_with("&disk=1"))
-      .map(|key| key.url.clone())
-      .collect::<Vec<_>>()
+  // The covers of the cards are asked for once the page shows their row, those of a mix with its rows on screen.
+  let wanted = |app: &App| -> Vec<String> {
+    let keys = app.wanted_images().into_iter();
+    keys.map(|key| key.url).collect()
   };
-  let cards = mixes(&app).len();
-  assert!(
-    mix_covers(&mixes(&app)[0])
-      .iter()
-      .all(|url| url.ends_with("&disk=1"))
-  );
-  let effects = app.update(Message::Ui(UiMessage::OpenMix(cards - 1)));
+  let cards = mix_covers(&mixes(&app)[0]);
+  assert!(cards.iter().all(|url| url.starts_with("https://")));
+  assert!(!cards.iter().all(|url| wanted(&app).contains(url)));
+  let _ = app.update(Message::Ui(UiMessage::HomeRowSeen(HomeRow::Made, true)));
+  assert!(cards.iter().all(|url| wanted(&app).contains(url)));
+  let last = mixes(&app).len() - 1;
+  let effects = app.update(Message::Ui(UiMessage::OpenMix(last)));
   assert!(!asks_a_service(&effects));
   assert!(app.ui.album.is_mix());
-  let hero = app.ui.album.album.cover.as_deref().expect("cover");
-  assert!(hero.ends_with("&disk=1"));
-  assert!(
-    app
-      .ui
-      .album
-      .grid_covers
-      .iter()
-      .all(|url| url.ends_with("&disk=1"))
-  );
-  assert!(app.visible_rows(ListId::Album).count() > 0);
-  assert!(local(&app).is_empty(), "{:?}", local(&app));
+  let rows: Vec<usize> = app.visible_rows(ListId::Album).collect();
+  assert!(!rows.is_empty());
+  for row in rows {
+    let cover = app.cover_of(&app.ui.album.tracks[row]).expect("cover");
+    assert!(wanted(&app).contains(&cover), "{cover}");
+  }
 }
 
 #[test]

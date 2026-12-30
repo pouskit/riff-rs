@@ -7,13 +7,13 @@ use crate::theme::tokens::audio;
 use crate::theme::tokens::fade_up as fade;
 use crate::theme::tokens::karaoke as tvk_tokens;
 use crate::theme::tokens::motion as tokens;
-use crate::theme::tokens::queue;
 use crate::theme::tokens::search_results as search_tokens;
 use crate::theme::tokens::touch as tokens_touch;
 use crate::theme::tokens::{context_menu as menu_tokens, settings as settings_tokens};
 use crate::theme::tokens::{sidebar as sidebar_tokens, track_row as row_tokens};
 use crate::visuals::state::bezier_ease;
 use iced::{Color, Point, Size};
+use material_colors::scheme::Scheme;
 use std::time::{Duration, Instant};
 
 /// Global motion switches: `html.force-reduced-motion` et `body.perf`.
@@ -1054,13 +1054,6 @@ struct PanelTracks {
 }
 
 impl PanelTracks {
-  const fn at(rest: f32) -> Self {
-    Self {
-      opacity: Track::at(rest),
-      shape: Track::at(rest),
-    }
-  }
-
   fn set(&mut self, open: bool, now: Instant, timings: &PanelTimings) {
     if open {
       self.shape.set(1.0, now, timings.shape);
@@ -1075,10 +1068,6 @@ impl PanelTracks {
 
   fn running(&self, now: Instant) -> bool {
     self.opacity.running(now) || self.shape.running(now)
-  }
-
-  fn visible(&self, open: bool, now: Instant) -> bool {
-    open || self.running(now)
   }
 }
 
@@ -1328,81 +1317,6 @@ impl OverlayMotion {
   }
 }
 
-/// Sets the Jam panel during its transition (that of `.np-queue-panel`).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PanelPose {
-  pub opacity: f32,
-  /// `translateX`, in screen pixels.
-  pub offset_x: f32,
-  pub scale: f32,
-}
-
-/// Jam panel transitions: `opacity` and `transform` each have their own duration and curve, in both directions.
-/// As long as the panel has never toggled (bench, tests), it is at rest according to `open`.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct PanelMotion {
-  tracks: PanelTracks,
-  touched: bool,
-}
-
-impl PanelMotion {
-  const PANEL: PanelTimings = PanelTimings {
-    shape: Timing {
-      duration_ms: queue::SHAPE_MS,
-      curve: queue::SHAPE_CURVE,
-      gate: Gate::BOTH,
-    },
-    fade_in: Self::OPACITY,
-    fade_out: Self::OPACITY,
-    close_delay_ms: 0.0,
-  };
-  const OPACITY: Timing = Timing {
-    duration_ms: queue::OPACITY_MS,
-    curve: queue::OPACITY_CURVE,
-    gate: Gate::BOTH,
-  };
-
-  /// `.open` set or removed: `was_open` is the state before the toggle.
-  pub fn set_open(&mut self, was_open: bool, open: bool, now: Instant) {
-    if !self.touched {
-      let rest = if was_open { 1.0 } else { 0.0 };
-      self.tracks = PanelTracks::at(rest);
-      self.touched = true;
-    }
-    self.tracks.set(open, now, &Self::PANEL);
-  }
-
-  #[must_use]
-  pub fn running(&self, now: Instant) -> bool {
-    self.tracks.running(now)
-  }
-
-  /// `visibility: hidden` comes only at the end of the closing transition (`visibility 0s linear 260ms`).
-  #[must_use]
-  pub fn visible(&self, open: bool, now: Instant) -> bool {
-    self.tracks.visible(open, now)
-  }
-
-  /// `None` at rest open: the panel is drawn without transform or opacity.
-  #[must_use]
-  pub fn pose(&self, now: Instant) -> Option<PanelPose> {
-    if !self.touched {
-      return None;
-    }
-    let opacity = self.tracks.opacity.value(now);
-    let shape = self.tracks.shape.value(now);
-    if !self.running(now) && opacity >= 1.0 {
-      return None;
-    }
-    let pose = eased_pose(shape, queue::CLOSED_OFFSET_X, queue::CLOSED_SCALE);
-    Some(PanelPose {
-      opacity,
-      offset_x: pose.offset_y,
-      scale: pose.scale,
-    })
-  }
-}
-
 /// Sets the connected audio card during `connectedExpand` or `connectedCollapse`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AudioPose {
@@ -1412,8 +1326,9 @@ pub struct AudioPose {
   pub content: ViewPose,
 }
 
-/// CSS animations of the connected audio window: start of each one in the state, progress derived from `App::now`. Without a start set
-/// (bench, tests, application without animation), everything is at rest.
+/// CSS animations of the connected audio window, and of the sections of "Sound" in the expanded player: start of each one in
+/// the state, progress derived from `App::now`. Without a start set (bench, tests, application without animation), everything is
+/// at rest.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AudioMotion {
   /// `connected-editor` set: start of `connectedExpand`.
@@ -1578,15 +1493,6 @@ pub struct DotPose {
   pub scale: f32,
 }
 
-/// Space in which Chromium interpolates a colour in a `transition`: inherited colours (`rgb()`, hexadecimal) in sRGB, the others
-/// (`color(srgb ...)`) into Oklab (CSS Color 4, section 12.1). `13-theme-titre`: the `body` background goes through `oklab(...)`, the button
-/// through `rgb(...)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColorSpace {
-  Srgb,
-  Oklab,
-}
-
 fn to_linear(value: f32) -> f32 {
   if value <= 0.040_45 {
     value / 12.92
@@ -1629,145 +1535,69 @@ fn from_oklab([lightness, a, b]: [f32; 3], alpha: f32) -> Color {
   }
 }
 
-/// Colour at the fraction `progress` of the path from `from` to `to`.
+/// Colour at the fraction `progress` of the path from `from` to `to`, through Oklab: the steps look even to the eye.
 #[must_use]
-pub fn mix_color(from: Color, to: Color, progress: f32, space: ColorSpace) -> Color {
+pub fn mix_color(from: Color, to: Color, progress: f32) -> Color {
   if progress <= 0.0 {
     return from;
   }
   if progress >= 1.0 {
     return to;
   }
-  let lerp = |a: f32, b: f32| a + (b - a) * progress;
-  match space {
-    ColorSpace::Srgb => Color {
-      r: lerp(from.r, to.r),
-      g: lerp(from.g, to.g),
-      b: lerp(from.b, to.b),
-      a: lerp(from.a, to.a),
-    },
-    ColorSpace::Oklab => {
-      let (a, b) = (to_oklab(from), to_oklab(to));
-      from_oklab(
-        [lerp(a[0], b[0]), lerp(a[1], b[1]), lerp(a[2], b[2])],
-        lerp(from.a, to.a),
-      )
-    }
-  }
+  let (a, b) = (to_oklab(from), to_oklab(to));
+  from_oklab(
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * progress),
+    from.a + (to.a - from.a) * progress,
+  )
 }
 
-/// Colour animated by `transition`: same semantics as `Track` (start from the displayed value, duration shortened on reversal),
-/// interpolated in `space`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ColorFade {
-  from: Color,
-  target: Color,
-  space: ColorSpace,
-  run: Option<Run>,
-}
-
-impl ColorFade {
-  #[must_use]
-  pub const fn at(color: Color, space: ColorSpace) -> Self {
-    Self {
-      from: color,
-      target: color,
-      space,
-      run: None,
-    }
-  }
-
-  #[must_use]
-  pub fn target(&self) -> Color {
-    self.target
-  }
-
-  #[must_use]
-  pub fn value(&self, now: Instant) -> Color {
-    match self.run {
-      Some(run) if run.progress(now) < 1.0 => {
-        mix_color(self.from, self.target, run.value(now), self.space)
-      }
-      _ => self.target,
-    }
-  }
-
-  #[must_use]
-  pub fn running(&self, now: Instant) -> bool {
-    self.run.is_some_and(|run| run.progress(now) < 1.0)
-  }
-
-  /// Aims `target` at `now`; no effect if the target is already that.
-  pub fn set(&mut self, target: Color, now: Instant, timing: Timing) {
-    if self.target == target {
-      return;
-    }
-    // The inner track goes from 0 to 1: returning to the start colour means returning to 0.
-    let duration_ms = match self.run {
-      Some(run) if self.from == target => {
-        run.reversed_ms(timing.duration_ms, run.value(now).max(0.0), 0.0)
-      }
-      _ => timing.duration_ms,
-    };
-    self.from = self.value(now);
-    self.target = target;
-    self.run = Some(Run {
-      from: 0.0,
-      to: 1.0,
-      start: now,
-      duration_ms,
-      curve: timing.curve,
-      gate: timing.gate,
-    });
-  }
-}
-
-/// Theme colours that Riff interpolates when `--md-sys-color-*` changes at once (the properties registered by `@property`
-/// carry no transition): the `html`/`body` background and the play button background. Everything else changes
-/// at once in the bench, for lack of measurement.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Fade of every color of the theme at once: `App::theme` holds the colors on screen, this holds where they come from and
+/// where they go. No screen interpolates anything itself.
+#[derive(Debug, Clone, Default)]
 pub struct ThemeFade {
-  pub body: ColorFade,
-  pub play: ColorFade,
+  /// False outside the running application (bench, tests): a new theme is on screen at once.
+  pub enabled: bool,
+  run: Option<(Scheme, Scheme, Run)>,
 }
 
-/// `html`, `body`: `background-color var(--transition-emphasized)`.
-pub const THEME_BODY: Timing = Timing {
-  duration_ms: tokens::THEME_BODY_MS,
-  curve: tokens::THEME_BODY_CURVE,
-  gate: Gate::REDUCED,
+/// A theme set by hand: `html`, `body`, `background-color var(--transition-emphasized)`.
+pub const THEME_SET: Timing = Timing {
+  duration_ms: tokens::THEME_SET_MS,
+  curve: tokens::THEME_SET_CURVE,
+  gate: Gate::BOTH,
 };
-/// `.btn-play-pause`: `background-color 150ms ease`.
-pub const THEME_PLAY: Timing = Timing {
-  duration_ms: tokens::THEME_PLAY_MS,
-  curve: tokens::THEME_PLAY_CURVE,
-  gate: Gate::NONE,
+/// Another cover: with the blurred background of the immersive mode, same duration and same curve.
+pub const THEME_COVER: Timing = Timing {
+  duration_ms: tokens::THEME_COVER_MS,
+  curve: tokens::THEME_COVER_CURVE,
+  gate: Gate::BOTH,
 };
 
 impl ThemeFade {
-  /// State at rest on these colours.
-  #[must_use]
-  pub const fn at(body: Color, play: Color) -> Self {
-    Self {
-      body: ColorFade::at(body, ColorSpace::Oklab),
-      play: ColorFade::at(play, ColorSpace::Srgb),
+  /// Leaves the colors on screen, `shown`, for those of `target`.
+  pub fn start(&mut self, shown: Scheme, target: Scheme, now: Instant, timing: Timing) {
+    let run = Run::entry(timing.gate, now, timing.duration_ms, timing.curve);
+    self.run =
+      (self.enabled && shown != target && !timing.gate.instant()).then_some((shown, target, run));
+  }
+
+  /// Colors to show at `now`; the last ones end the fade. `None` at rest.
+  pub fn step(&mut self, now: Instant) -> Option<Scheme> {
+    let (from, target, run) = self.run?;
+    if !self.running(now) {
+      self.run = None;
+      return Some(target);
     }
-  }
-
-  /// True if one of the targets differs from those set.
-  #[must_use]
-  pub fn differs(&self, body: Color, play: Color) -> bool {
-    self.body.target() != body || self.play.target() != play
-  }
-
-  pub fn set(&mut self, body: Color, play: Color, now: Instant) {
-    self.body.set(body, now, THEME_BODY);
-    self.play.set(play, now, THEME_PLAY);
+    Some(crate::theme::scheme::between(
+      &from,
+      &target,
+      run.value(now),
+    ))
   }
 
   #[must_use]
   pub fn running(&self, now: Instant) -> bool {
-    self.body.running(now) || self.play.running(now)
+    self.run.is_some_and(|(.., run)| run.progress(now) < 1.0)
   }
 }
 
@@ -2279,6 +2109,7 @@ impl ArtistMotion {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use material_colors::color::Rgb;
   use std::time::Duration;
 
   const EASE: Timing = Timing {
@@ -2578,14 +2409,12 @@ mod tests {
       ("RADIUS", RADIUS, (true, false)),
       ("ROW_HOVER", ROW_HOVER, (true, false)),
       ("CARD", CARD, (false, true)),
-      ("THEME_BODY", THEME_BODY, (false, true)),
-      ("THEME_PLAY", THEME_PLAY, (true, true)),
+      ("THEME_SET", THEME_SET, (false, false)),
+      ("THEME_COVER", THEME_COVER, (false, false)),
       ("MENU_FADE", MENU_FADE, (true, true)),
       ("SCRIM_FADE", SCRIM_FADE, (true, true)),
       ("CARD_FADE", CARD_FADE, (true, true)),
       ("CARD_POSE", CARD_POSE, (true, true)),
-      ("PANEL_OPACITY", PanelMotion::OPACITY, (false, false)),
-      ("PANEL_SHAPE", PanelMotion::PANEL.shape, (false, false)),
       ("TVK_SHAPE", TvkPanelMotion::PANEL.shape, (true, false)),
       ("TVK_FADE_IN", TvkPanelMotion::PANEL.fade_in, (true, false)),
       (
@@ -2826,143 +2655,99 @@ mod tests {
     }
   }
 
-  #[test]
-  fn body_background_follows_the_computed_style_of_riff() {
-    // `13-theme-titre`: the background goes from #0f0f0f to #0d0d0d; transition start at 308.6 ms (end at 708.6 ms), curve
-    // `cubic-bezier(0.2, 0, 0, 1)` over 400 ms. Measured `oklab(L a b)` L: 0.16224 at 416.9 ms, 0.16027 at 500.1 ms, 0.159204 at 625.1 ms.
-    let t0 = Instant::now();
-    let mut fade = ColorFade::at(gray(0x0f), ColorSpace::Oklab);
-    fade.set(gray(0x0d), t0, THEME_BODY);
-    assert_eq!(fade.value(t0), gray(0x0f));
-    for (at, lightness) in [(108.3, 0.162_24), (191.5, 0.160_27), (316.5, 0.159_204)] {
-      let shown = to_oklab(fade.value(at_ms(t0, at)))[0];
-      assert!((shown - lightness).abs() < 0.000_7, "{at} {shown}");
-    }
-    assert!(fade.running(at_ms(t0, 399.0)));
-    assert!(!fade.running(at_ms(t0, 400.0)));
-    assert_eq!(fade.value(at_ms(t0, 400.0)), gray(0x0d));
+  fn schemes() -> (Scheme, Scheme) {
+    let of = |r, g, b| crate::theme::scheme::from_source(Rgb::new(r, g, b), true);
+    (of(0x20, 0x80, 0x30), of(0x90, 0x20, 0x40))
+  }
+
+  fn theme_fade(timing: Timing, t0: Instant) -> ThemeFade {
+    let (from, to) = schemes();
+    let mut fade = ThemeFade {
+      enabled: true,
+      ..ThemeFade::default()
+    };
+    fade.start(from, to, t0, timing);
+    fade
   }
 
   #[test]
-  fn play_button_follows_the_computed_style_of_riff() {
-    // `13-theme-titre`: `background-color 150ms ease`, from rgb(182, 198, 201) to rgb(212, 172, 170), start around 305 ms;
-    // measured: (190, 191, 192) at 333.5 ms, (207, 176, 175) at 383.5 ms, (211, 173, 171) at 416.9 ms, (212, 172, 170) at 500.1 ms.
-    let t0 = Instant::now();
-    let mut fade = ColorFade::at(Color::from_rgb8(182, 198, 201), ColorSpace::Srgb);
-    fade.set(Color::from_rgb8(212, 172, 170), t0, THEME_PLAY);
-    for (at, expected) in [
-      (28.5, [190.0, 191.0, 192.0]),
-      (78.5, [207.0, 176.0, 175.0]),
-      (111.9, [211.0, 173.0, 171.0]),
-      (195.1, [212.0, 172.0, 170.0]),
-    ] {
-      let shown = fade.value(at_ms(t0, at));
-      for (got, want) in [shown.r, shown.g, shown.b].into_iter().zip(expected) {
-        assert!((got * 255.0 - want).abs() < 3.0, "{at} {shown:?}");
-      }
+  fn a_theme_set_by_hand_follows_the_computed_style_of_riff() {
+    // `13-theme-titre`: the background goes from #0f0f0f to #0d0d0d; transition start at 308.6 ms (end at 708.6 ms), curve
+    // `cubic-bezier(0.2, 0, 0, 1)` over 400 ms. Measured `oklab(L a b)` L: 0.16224 at 416.9 ms, 0.16027 at 500.1 ms, 0.159204 at 625.1 ms.
+    let share = |at: f32| bezier_ease(THEME_SET.curve, at / THEME_SET.duration_ms);
+    for (at, lightness) in [(108.3, 0.162_24), (191.5, 0.160_27), (316.5, 0.159_204)] {
+      let shown = to_oklab(mix_color(gray(0x0f), gray(0x0d), share(at)))[0];
+      assert!((shown - lightness).abs() < 0.000_7, "{at} {shown}");
     }
-    assert!(!fade.running(at_ms(t0, 150.0)));
+    let t0 = Instant::now();
+    let fade = theme_fade(THEME_SET, t0);
+    assert!(fade.running(at_ms(t0, 399.0)));
+    assert!(!fade.running(at_ms(t0, 400.0)));
+  }
+
+  #[test]
+  fn another_cover_fades_with_the_background_for_one_second() {
+    let t0 = Instant::now();
+    let (from, to) = schemes();
+    let mut fade = theme_fade(THEME_COVER, t0);
+    assert_eq!(fade.step(t0), Some(from), "start");
+    let middle = fade.step(at_ms(t0, 500.0)).expect("halfway");
+    for (role, start, shown, end) in [
+      ("primary", from.primary, middle.primary, to.primary),
+      (
+        "secondary",
+        from.secondary_container,
+        middle.secondary_container,
+        to.secondary_container,
+      ),
+      (
+        "buttons",
+        from.surface_container_high,
+        middle.surface_container_high,
+        to.surface_container_high,
+      ),
+      (
+        "text",
+        from.on_surface_variant,
+        middle.on_surface_variant,
+        to.on_surface_variant,
+      ),
+    ] {
+      assert!(shown != start && shown != end, "{role}: {shown:?}");
+    }
+    assert!(fade.running(at_ms(t0, 999.0)));
+    assert_eq!(fade.step(at_ms(t0, 1000.0)), Some(to), "the last colors");
+    assert_eq!(fade.step(at_ms(t0, 1001.0)), None, "at rest");
   }
 
   #[test]
   fn a_new_target_restarts_from_the_displayed_color() {
     let t0 = Instant::now();
-    let mut fade = ColorFade::at(gray(0), ColorSpace::Srgb);
-    fade.set(gray(0xff), t0, THEME_PLAY);
-    let mid = at_ms(t0, 60.0);
-    let shown = fade.value(mid);
-    assert!(shown.r > 0.2 && shown.r < 0.95, "{shown:?}");
-    let blue = Color::from_rgb8(0, 0, 0xff);
-    fade.set(blue, mid, THEME_PLAY);
-    assert_eq!(fade.value(mid), shown, "continuous at target change");
-    assert!(fade.running(at_ms(mid, 149.0)));
-    assert_eq!(fade.value(at_ms(mid, 150.0)), blue);
-    fade.set(blue, at_ms(mid, 10.0), THEME_PLAY);
-    assert!(fade.running(at_ms(mid, 149.0)), "same target: no restart");
-  }
-
-  #[test]
-  fn reversing_a_fade_shortens_it() {
-    // CSS Transitions 1, section 3: returning to the start value lasts `duration * eased progress`.
-    let t0 = Instant::now();
-    let mut fade = ColorFade::at(gray(0), ColorSpace::Srgb);
-    fade.set(gray(0xff), t0, THEME_PLAY);
-    let mid = at_ms(t0, 30.0);
-    let eased = bezier_ease(tokens::THEME_PLAY_CURVE, 0.2);
-    fade.set(gray(0), mid, THEME_PLAY);
-    assert!(fade.running(at_ms(mid, 150.0 * eased - 1.0)));
-    assert!(!fade.running(at_ms(mid, 150.0 * eased + 1.0)));
+    let (from, to) = schemes();
+    let mut fade = theme_fade(THEME_COVER, t0);
+    let mid = at_ms(t0, 400.0);
+    let shown = fade.step(mid).expect("running");
+    // Going back takes the whole second too, like the background.
+    fade.start(shown, from, mid, THEME_COVER);
+    assert_eq!(fade.step(mid), Some(shown), "continuous at target change");
+    assert!(fade.running(at_ms(mid, 999.0)));
+    assert_eq!(fade.step(at_ms(mid, 1000.0)), Some(from));
+    fade.start(to, to, mid, THEME_COVER);
+    assert!(!fade.running(mid), "same colors: no fade");
   }
 
   #[test]
   fn the_theme_fade_rests_and_stops_asking_for_frames() {
     let t0 = Instant::now();
-    let mut theme = ThemeFade::at(gray(0x0f), Color::from_rgb8(182, 198, 201));
-    assert!(!theme.running(t0));
-    assert!(!theme.differs(gray(0x0f), Color::from_rgb8(182, 198, 201)));
-    assert!(theme.differs(gray(0x0d), Color::from_rgb8(182, 198, 201)));
-    theme.set(gray(0x0d), Color::from_rgb8(212, 172, 170), t0);
-    assert!(theme.running(at_ms(t0, 399.0)));
-    assert!(!theme.running(at_ms(t0, 400.0)));
-    assert_eq!(theme.body.value(at_ms(t0, 400.0)), gray(0x0d));
-  }
-
-  #[test]
-  fn panel_pose_follows_the_computed_style_of_riff() {
-    // `06-file-attente`: start at +279 ms of the `samples.json` clock. At 329.4: opacity 0.358923 and
-    // matrix(0.989633, 0, 0, 0.989633, 8.29395, 0); at 287.6: 0.0224635 and 15.8337; at 446: 0.963138 and 0.880316.
-    let t0 = Instant::now();
-    let mut panel = PanelMotion::default();
-    assert_eq!(panel.pose(t0), None, "never toggled: rest");
-    panel.set_open(false, true, t0);
-    let css_x = |pose: PanelPose| pose.offset_x / queue::CLOSED_OFFSET_X * 16.0;
-    let start = panel.pose(t0).expect("start");
-    assert_eq!((start.opacity, start.scale), (0.0, 0.98));
-    assert!((css_x(start) - 16.0).abs() < 1e-4);
-    for (at, opacity, scale, x) in [
-      (8.6, 0.022_463_5, 0.980_208, 15.8337),
-      (50.4, 0.358_923, 0.989_633, 8.29395),
-      (167.0, 0.963_138, 0.9989, 0.880_316),
-    ] {
-      let pose = panel
-        .pose(t0 + Duration::from_secs_f32(at / 1000.0))
-        .expect("en cours");
-      assert!((pose.opacity - opacity).abs() < 0.01, "{at} {pose:?}");
-      assert!((pose.scale - scale).abs() < 0.001, "{at} {pose:?}");
-      assert!((css_x(pose) - x).abs() < 0.2, "{at} {pose:?}");
-    }
-    assert!(panel.running(ms(t0, 250)) && !panel.running(ms(t0, 260)));
-    assert_eq!(panel.pose(ms(t0, 260)), None, "ouvert : repos");
-  }
-
-  #[test]
-  fn panel_stays_visible_until_the_close_transition_ends() {
-    let t0 = Instant::now();
-    let mut panel = PanelMotion::default();
-    panel.set_open(true, false, t0);
-    assert_eq!(panel.pose(t0).map(|pose| pose.opacity), Some(1.0));
-    assert!(panel.visible(false, ms(t0, 259)));
-    assert!(!panel.visible(false, ms(t0, 260)));
-    // Opacity finished at 220 ms, transform at 260 ms: the slide continues without fade.
-    let late = panel.pose(ms(t0, 240)).expect("transform en cours");
-    assert_eq!(late.opacity, 0.0);
-    assert!(late.offset_x > 0.0 && late.scale < 1.0);
-    assert!(
-      panel.visible(true, ms(t0, 900)),
-      "ouvert : toujours visible"
-    );
-  }
-
-  #[test]
-  fn panel_reverses_from_the_current_pose() {
-    let t0 = Instant::now();
-    let mut panel = PanelMotion::default();
-    panel.set_open(false, true, t0);
-    let mid = panel.pose(ms(t0, 100)).expect("en cours");
-    panel.set_open(true, false, ms(t0, 100));
-    let back = panel.pose(ms(t0, 100)).expect("reversed");
-    assert!((back.opacity - mid.opacity).abs() < 1e-6 && (back.scale - mid.scale).abs() < 1e-6);
-    assert!(!panel.running(ms(t0, 100 + 261)));
+    let (from, to) = schemes();
+    let mut fade = ThemeFade::default();
+    assert!(!fade.running(t0));
+    fade.start(from, to, t0, THEME_COVER);
+    assert!(!fade.running(t0), "never outside the running app");
+    fade.enabled = true;
+    let _switches = Switches::set(true, false);
+    fade.start(from, to, t0, THEME_COVER);
+    assert!(!fade.running(t0) && fade.step(t0).is_none(), "reduced");
   }
 
   #[test]
@@ -3964,10 +3749,6 @@ mod tests {
     track.set(1.0, t0, PLAIN);
     track.set(0.0, ms(t0, 100), PLAIN);
     assert!(track.running(ms(t0, 195)) && !track.running(ms(t0, 205)));
-    let mut fade = ColorFade::at(gray(0), ColorSpace::Srgb);
-    fade.set(gray(255), t0, PLAIN);
-    fade.set(gray(0), ms(t0, 100), PLAIN);
-    assert!(fade.running(ms(t0, 195)) && !fade.running(ms(t0, 205)));
   }
 
   #[test]
@@ -4004,10 +3785,10 @@ mod tests {
       fade_out: PLAIN,
       close_delay_ms: 100.0,
     };
-    let mut tracks = PanelTracks::at(0.0);
-    assert!(!tracks.visible(false, t0));
+    let mut tracks = PanelTracks::default();
+    assert!(!tracks.running(t0));
     tracks.set(true, t0, &timings);
-    assert!(tracks.visible(false, ms(t0, 100)));
+    assert!(tracks.running(ms(t0, 100)));
     for value in [
       tracks.shape.value(ms(t0, 100)),
       tracks.opacity.value(ms(t0, 100)),

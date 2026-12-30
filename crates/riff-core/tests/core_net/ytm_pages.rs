@@ -213,7 +213,7 @@ async fn an_artist_page_is_read_in_one_request() {
   assert!(
     page["banner"]
       .as_str()
-      .is_some_and(|url| url.ends_with("=w1080-h450-p-l90-rj"))
+      .is_some_and(|url| url.ends_with("=w1920-h800-p-l90-rj"))
   );
   assert!(
     page["avatar"]

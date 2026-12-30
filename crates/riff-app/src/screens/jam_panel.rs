@@ -1,33 +1,29 @@
-//! Jam panel: a floating card anchored right, which fades and slides in ([`crate::motion::PanelMotion`]).
+//! "Jam" view of the right column.
 //! The content follows the jam state (see `docs/specs/21-jam.md`, section 10.2). No text measurement outside
 //! `ellipsize` (bounded cache): long texts wrap through the widget's `wrapping`.
 
-use super::chrome::{tip, tips};
-use super::home::{Roles, blend, page_scroll_style};
+use super::chrome::tip;
+use super::home::{Roles, page_scroll_style};
 use super::library::outline_style;
 use super::right_panel::ellipsize;
 use super::settings::switch_colors;
-use super::sidebar::{faded, rgb};
+use super::sidebar::faded;
 use crate::app::{App, Message};
 use crate::jam::protocol::Participant;
 use crate::jam::state::{JamState, Phase};
 use crate::jam::{JamMessage, Role};
-use crate::motion::ViewPose;
+use crate::theme::fonts;
 use crate::theme::tokens::local as button_metrics;
 use crate::theme::tokens::queue as metrics;
-use crate::theme::{fonts, icons};
 use crate::ui_ids::{named, named_key};
 use crate::widgets::dialog::Dialog;
 use crate::widgets::focus::focusable;
 use crate::widgets::text_field::text_field;
-use crate::widgets::view_transition::view_transition;
 use iced::alignment::Vertical;
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::LineHeight;
-use iced::widget::{
-  Column, Container, button, column, container, opaque, row, scrollable, space, text,
-};
-use iced::{Background, Color, Element, Fill, Padding, border};
+use iced::widget::{Column, button, container, row, scrollable, space, text};
+use iced::{Color, Element, Fill, Padding};
 
 /// Field identifiers of the panel.
 pub const CODE_ID: &str = "jam-code";
@@ -36,9 +32,7 @@ pub const NAME_ID: &str = "jam-name";
 /// Width of the truncated invite code: room left for the "Copy" button.
 const TICKET_WIDTH: f32 = 220.0;
 const BODY_TEXT: f32 = 13.0;
-const TITLE_TEXT: f32 = 18.0;
 const CONTENT_GAP: f32 = 12.0;
-const CLOSE_RADIUS: f32 = 9999.0;
 
 fn jam(message: JamMessage) -> Message {
   Message::Jam(message)
@@ -79,32 +73,6 @@ fn paragraph<'a>(c: Roles, content: String) -> Element<'a, Message> {
 }
 
 /// `.np-queue-close`: same button as the queue's, for the jam panel.
-fn close_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
-  let message = jam(JamMessage::TogglePanel);
-  let entry = button(container(icons::glyph_px(icons::CLOSE, metrics::CLOSE_ICON)).center(Fill))
-    .padding(0)
-    .width(metrics::CLOSE_SIZE)
-    .height(metrics::CLOSE_SIZE)
-    .style(move |_, status| {
-      let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
-        background: hovered
-          .then(|| Background::Color(faded(c.on_surface, metrics::CLOSE_HOVER_SHARE))),
-        text_color: c.on_surface,
-        border: border::rounded(CLOSE_RADIUS),
-        ..button::Style::default()
-      }
-    })
-    .on_press(message.clone());
-  tip(
-    focusable(entry)
-      .on_activate(Some(message))
-      .radius(metrics::CLOSE_SIZE / 2.0)
-      .into(),
-    app.i18n.t(tips::CLOSE),
-  )
-}
-
 fn firewall<'a>(app: &App, c: Roles) -> Element<'a, Message> {
   paragraph(
     c,
@@ -313,45 +281,15 @@ fn content<'a>(app: &App, c: Roles) -> Vec<Element<'a, Message>> {
   }
 }
 
-/// Jam panel: layer only, open or closing.
-pub fn jam_panel(app: &App) -> Option<Element<'_, Message>> {
-  let panel = &app.ui.jam_panel;
-  if !panel.motion.visible(panel.open, app.now) {
-    return None;
-  }
-  let pose = panel.motion.pose(app.now);
-  let alpha = pose.map_or(1.0, |pose| pose.opacity);
+/// What stands under the "Jam" tab of the right column ([`super::right_panel`]).
+pub(super) fn view(app: &App) -> Element<'_, Message> {
   let c = Roles::of(app);
-  let line = faded(
-    blend(rgb(app.theme.scheme.outline_variant), c.high, 0.55),
-    alpha,
-  );
-  let c = fade_roles(c, alpha);
-  let title = text(app.i18n.t("Jam"))
-    .size(TITLE_TEXT)
-    .font(fonts::BOLD)
-    .color(c.on_surface);
-  let head = container(
-    row![
-      title,
-      space().width(Fill),
-      named("jam-close", close_button(app, c))
-    ]
-    .spacing(metrics::HEAD_GAP)
-    .align_y(Vertical::Center),
-  )
-  .padding(Padding {
-    top: metrics::HEAD_PADDING_TOP,
-    right: metrics::HEAD_PADDING_X,
-    bottom: metrics::CLOSE_MARGIN_BOTTOM,
-    left: metrics::HEAD_PADDING_X + 6.0,
-  });
-  let body = scrollable(
+  scrollable(
     Column::from_vec(content(app, c))
       .spacing(CONTENT_GAP)
       .width(Fill)
       .padding(Padding {
-        top: CONTENT_GAP,
+        top: 0.0,
         right: metrics::HEAD_PADDING_X,
         bottom: metrics::BODY_PADDING_BOTTOM,
         left: metrics::HEAD_PADDING_X,
@@ -362,17 +300,8 @@ pub fn jam_panel(app: &App) -> Option<Element<'_, Message>> {
   ))
   .style(move |_, status| page_scroll_style(c, status))
   .width(Fill)
-  .height(Fill);
-  let card = container(column![head, rule(line), body])
-    .width(metrics::PANEL_WIDTH)
-    .height(Fill)
-    .clip(true)
-    .style(move |_| {
-      container::Style::default()
-        .background(c.high)
-        .border(border::rounded(metrics::PANEL_RADIUS))
-    });
-  Some(layer(card, pose, panel.open))
+  .height(Fill)
+  .into()
 }
 
 /// `.np-queue-heading`: the first has 4 px top padding instead of 12.
@@ -390,9 +319,8 @@ fn heading<'a>(app: &App, c: Roles, label: &str, first: bool) -> Element<'a, Mes
     } else {
       metrics::HEADING_PADDING_TOP
     },
-    right: metrics::HEADING_PADDING_X,
     bottom: metrics::HEADING_PADDING_BOTTOM,
-    left: metrics::HEADING_PADDING_X,
+    ..Padding::ZERO
   })
   .width(Fill)
   .into()
@@ -407,54 +335,6 @@ fn rule<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-/// Roles at opacity `alpha`: iced 0.14 has no group opacity, so each color carries the alpha of the panel fade.
-fn fade_roles(c: Roles, alpha: f32) -> Roles {
-  Roles {
-    on_surface: faded(c.on_surface, alpha),
-    variant: faded(c.variant, alpha),
-    outline: faded(c.outline, alpha),
-    container: faded(c.container, alpha),
-    high: faded(c.high, alpha),
-    highest: faded(c.highest, alpha),
-    primary: faded(c.primary, alpha),
-    on_primary: faded(c.on_primary, alpha),
-    primary_container: faded(c.primary_container, alpha),
-    on_primary_container: faded(c.on_primary_container, alpha),
-    page: faded(c.page, alpha),
-  }
-}
-
-/// Card anchored right: `transform: translateX(16px) scale(0.98)` around the panel center (`transform-origin` not set).
-fn layer<'a>(
-  card: Container<'a, Message>,
-  pose: Option<crate::motion::PanelPose>,
-  open: bool,
-) -> Element<'a, Message> {
-  let card = view_transition(
-    opaque(card),
-    pose.map(|pose| ViewPose {
-      opacity: pose.opacity,
-      offset_y: 0.0,
-      scale: pose.scale,
-    }),
-    None,
-  )
-  .centered()
-  .shift_x(pose.map_or(0.0, |pose| pose.offset_x))
-  .interactive(open);
-  container(card)
-    .width(Fill)
-    .height(Fill)
-    .align_right(Fill)
-    .padding(Padding {
-      top: metrics::PANEL_TOP,
-      right: metrics::PANEL_RIGHT,
-      bottom: metrics::PANEL_BOTTOM,
-      left: 0.0,
-    })
-    .into()
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -466,26 +346,6 @@ mod tests {
       crate::settings::NativeSettings::default(),
       crate::i18n::I18n::default(),
     )
-  }
-
-  #[test]
-  fn the_jam_panel_is_a_layer_only_while_open() {
-    let mut app = app();
-    assert!(jam_panel(&app).is_none());
-    app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(jam_panel(&app).is_some());
-    app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(jam_panel(&app).is_none());
-  }
-
-  #[test]
-  fn the_jam_panel_closes_nothing() {
-    let mut app = app();
-    app.player.current = Some(crate::user_data::Track::default());
-    app.settings.side_panel = crate::ui::SidePanel::Next;
-    app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(app.ui.jam_panel.open);
-    assert_eq!(app.side_shown(), crate::ui::SidePanel::Next);
   }
 
   #[test]
@@ -514,13 +374,11 @@ mod tests {
     state.phase = Phase::Live;
     state.ticket = Some(ticket.to_string());
     app.jam = Some(Box::new(state));
-    app.ui.jam_panel.open = true;
     app
   }
 
   fn shows(app: &App, label: &str) -> bool {
-    let layer = jam_panel(app).expect("panel");
-    iced_test::simulator(layer).find(label).is_ok()
+    iced_test::simulator(view(app)).find(label).is_ok()
   }
 
   const SWITCH: &str = "Show a \"Join the Jam\" button on Discord";
@@ -549,23 +407,5 @@ mod tests {
     app.settings.discord_rpc = false;
     assert!(shows(&app, "Copy link"));
     assert!(!shows(&app, SWITCH) && !shows(&app, WARNING));
-  }
-
-  /// At rest, panel closed or open, the panel requests no image.
-  #[test]
-  fn the_jam_panel_asks_for_no_frames_at_rest() {
-    let mut app = app();
-    assert!(!app.animation_needed());
-    app.view_motion.enabled = true;
-    app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(app.ui.jam_panel.motion.running(app.now));
-    assert!(app.animation_needed());
-    app.now += std::time::Duration::from_secs(5);
-    assert!(app.ui.jam_panel.open && !app.animation_needed());
-    app.update(Message::Jam(JamMessage::TogglePanel));
-    assert!(app.animation_needed());
-    app.now += std::time::Duration::from_secs(5);
-    assert!(!app.ui.jam_panel.open && !app.animation_needed());
-    assert!(jam_panel(&app).is_none());
   }
 }

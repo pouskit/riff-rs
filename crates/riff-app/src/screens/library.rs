@@ -277,6 +277,7 @@ fn albums_row<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
   let strip = albums_strip(
     app,
     roles,
+    "local-albums",
     count,
     app.ui.local_albums_scroll,
     |offset| ui(UiMessage::LocalAlbumsScrolled(offset)),

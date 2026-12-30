@@ -1,7 +1,6 @@
 //! State of the animated layers and of the computed backgrounds.
 
 use super::blur::{BlurKey, BlurRequest, IMMERSIVE_PART, SHADE_PART};
-use super::settings::TrackFx;
 use super::viz::{BarBackground, CoverShape, FREQ_BINS, TvkBars};
 use crate::app::{App, DEFAULT_WINDOW};
 use crate::images::{self, Decoded, ImageKey};
@@ -9,12 +8,11 @@ use crate::screens::Screen;
 use crate::theme::tokens::playlist_detail as hero;
 use crate::user_data::Track;
 use iced::widget::image::Handle;
-use riff_taste::Origin;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-/// `.banner-image` : `scale(1.06)`.
-const BANNER_ZOOM: u32 = 106;
+/// `.app-bg-image`: `scale(1.06)`.
+const BACKGROUND_ZOOM: u32 = 106;
 /// Blur of the full-screen lyrics background, in CSS pixels (`riff_tvk_bg_blur`, fixed).
 const TVK_BG_BLUR: u32 = 22;
 /// A resize only starts the computation again after a visible change.
@@ -38,7 +36,6 @@ const IMMERSIVE_CACHE_CAPACITY: usize = 16;
 pub enum LayerRole {
   ImmersiveBackground,
   FullScreenBackground,
-  Banner,
   CustomBackground,
   /// `.hero-fx` of the detail pages: `opacity 500ms ease` and `fxFadeIn 500ms ease`.
   Hero,
@@ -46,15 +43,13 @@ pub enum LayerRole {
 
 impl LayerRole {
   /// Duration and `cubic-bezier` curve of the fade, those of Riff:
-  /// `.tvk-ambient-blob` `600ms ease`, `.right-panel-banner`
-  /// `opacity 300ms cubic-bezier(0.2, 0, 0, 1)`. The custom background does not depend on the title: no fade.
+  /// `.tvk-ambient-blob` `600ms ease`. The custom background does not depend on the title: no fade.
   fn fade(self) -> (Duration, [f32; 4]) {
     const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
     const SMOOTHSTEP: [f32; 4] = [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0];
     match self {
       Self::ImmersiveBackground => (Duration::from_millis(1000), SMOOTHSTEP),
       Self::FullScreenBackground => (Duration::from_millis(600), EASE),
-      Self::Banner => (Duration::from_millis(300), [0.2, 0.0, 0.0, 1.0]),
       Self::CustomBackground => (Duration::ZERO, EASE),
       Self::Hero => (Duration::from_millis(500), EASE),
     }
@@ -219,7 +214,6 @@ pub struct VisualState {
   pub immersive_cache: Vec<(BlurKey, Handle)>,
   /// Background of the full-screen view: the four `.tvk-ambient-blob` orbs, then the vignette ([`super::blur::SHADE_PART`]).
   pub tvk_orbs: [Layer; 5],
-  pub banner: Layer,
   pub custom_bg: Layer,
   /// Blurred halo of the cover of a detail page (`.hero-fx`).
   pub hero_bg: Layer,
@@ -242,7 +236,6 @@ impl Default for VisualState {
       immersive_bg: Layer::default(),
       immersive_cache: Vec::new(),
       tvk_orbs: Default::default(),
-      banner: Layer::default(),
       custom_bg: Layer::default(),
       hero_bg: Layer::default(),
       unthrottled: false,
@@ -255,15 +248,10 @@ impl VisualState {
   /// A fade or a wait requests the next frame.
   #[must_use]
   pub fn layers_active(&self) -> bool {
-    [
-      &self.immersive_bg,
-      &self.banner,
-      &self.custom_bg,
-      &self.hero_bg,
-    ]
-    .into_iter()
-    .chain(&self.tvk_orbs)
-    .any(Layer::active)
+    [&self.immersive_bg, &self.custom_bg, &self.hero_bg]
+      .into_iter()
+      .chain(&self.tvk_orbs)
+      .any(Layer::active)
   }
 }
 
@@ -272,15 +260,6 @@ impl VisualState {
 pub struct WantedBlur {
   pub source: ImageKey,
   pub key: BlurKey,
-}
-
-/// The address of a cover shown only if it is already on the disk, so that nothing is asked for it.
-pub(crate) fn quiet_url(url: String) -> String {
-  if crate::offline::is_remote(&url) {
-    crate::images::on_disk(&url)
-  } else {
-    url
-  }
 }
 
 /// Blur computation to start.
@@ -328,74 +307,6 @@ impl App {
       .or_else(|| track.thumb_url())
   }
 
-  /// [`App::cover_of`] a song Riff proposes: an online cover shows only if it is on the disk. Asking for it would tell
-  /// its server what Riff proposes, before anyone plays it.
-  #[must_use]
-  pub fn quiet_cover_of(&self, track: &Track) -> Option<String> {
-    self.cover_of(track).map(quiet_url)
-  }
-
-  /// Cover of place `index` of the queue, quiet for what Riff chose by itself and has not played yet.
-  #[must_use]
-  pub fn queued_cover(&self, index: usize) -> Option<String> {
-    let track = self.player.queue.get(index)?;
-    let asked = self.player.asked_places(index, index + 1).next();
-    let proposed = asked.is_some_and(|asked| {
-      matches!(
-        asked.origin,
-        Origin::Now | Origin::ForYou | Origin::Autoplay | Origin::Mix
-      )
-    });
-    if proposed && self.player.index != Some(index) {
-      self.quiet_cover_of(track)
-    } else {
-      self.cover_of(track)
-    }
-  }
-
-  /// Banner of the current track: only the one chosen for it (`riff_track_art`).
-  #[must_use]
-  pub fn banner_url(&self) -> Option<String> {
-    let visual = &self.settings.visual;
-    if !visual.banners {
-      return None;
-    }
-    let track = self.player.current.as_ref()?;
-    let own = visual.track_banner(&track.canonical_id(&self.data.platform))?;
-    (!is_video(own)).then(|| own.to_string())
-  }
-
-  /// Blur, opacity and fade of the current track's banner: those of the track when `bannerCustomFx` is active, otherwise
-  /// Riff's defaults.
-  #[must_use]
-  pub fn banner_effects(&self) -> (u32, u32, u32) {
-    let fx = self
-      .player
-      .current
-      .as_ref()
-      .map(|track| {
-        self
-          .settings
-          .visual
-          .track_fx(&track.canonical_id(&self.data.platform))
-      })
-      .filter(|fx| fx.enabled)
-      .unwrap_or(TrackFx::DEFAULT);
-    (fx.blur, fx.opacity, fx.fade)
-  }
-
-  /// Image shown for a track's banner in its window: its own, then its cover. Videos are omitted.
-  #[must_use]
-  pub fn banner_preview(&self, track: &Track) -> Option<String> {
-    self
-      .settings
-      .visual
-      .track_banner(&track.canonical_id(&self.data.platform))
-      .map(str::to_string)
-      .or_else(|| self.cover_of(track))
-      .filter(|url| !is_video(url))
-  }
-
   /// Custom background: videos are not carried.
   #[must_use]
   pub fn background_url(&self) -> Option<&str> {
@@ -403,10 +314,10 @@ impl App {
     (!url.is_empty() && !is_video(url)).then_some(url)
   }
 
-  /// 320x180 immersive background key for the current track.
+  /// 320x180 immersive background key for the current track: the window in immersive mode, the expanded player always.
   #[must_use]
   pub fn immersive_bg_key(&self) -> Option<BlurKey> {
-    if !self.immersive_active() {
+    if !self.immersive_active() && !self.expanded_shown() {
       return None;
     }
     let url = self.cover_of(self.player.current.as_ref()?)?;
@@ -477,7 +388,7 @@ impl App {
     let url = self.background_url().filter(|_| blur > 0)?;
     Some(BlurKey::new(
       url,
-      &self.blur_request(blur * 10, BANNER_ZOOM, 100),
+      &self.blur_request(blur * 10, BACKGROUND_ZOOM, 100),
     ))
   }
 
@@ -523,16 +434,6 @@ impl App {
     Some(BlurKey::new(&url, &request))
   }
 
-  /// Key of the blurred banner.
-  #[must_use]
-  pub fn banner_key(&self) -> Option<BlurKey> {
-    let url = self.banner_url().filter(|_| self.panel_shown())?;
-    Some(BlurKey::new(
-      &url,
-      &self.blur_request(self.banner_effects().0 * 10, BANNER_ZOOM, 100),
-    ))
-  }
-
   /// Backgrounds needed at this instant.
   #[must_use]
   pub fn wanted_blurs(&self) -> Vec<WantedBlur> {
@@ -554,7 +455,6 @@ impl App {
           .filter_map(|part| self.tvk_bg_key(part))
           .map(thumb),
       )
-      .chain(self.banner_key().map(thumb))
       .chain(self.custom_bg_key().map(hero))
       .chain(self.hero_key().map(hero))
       .collect()
@@ -591,11 +491,10 @@ impl App {
 
   /// What each role must show: `Off` when the setting, the view or the track is missing (immediate removal), `Empty` when
   /// the track has no image.
-  fn layer_targets(&self) -> ([Target; 4], [Target; 5]) {
-    let visual = &self.settings.visual;
+  fn layer_targets(&self) -> ([Target; 3], [Target; 5]) {
     let playing = self.player.current.is_some();
     let immersive_active = self.immersive_active();
-    let immersive = if immersive_active {
+    let immersive = if immersive_active || self.expanded_shown() {
       if playing {
         self.blur_target(self.immersive_bg_key())
       } else {
@@ -608,15 +507,6 @@ impl App {
       std::array::from_fn(|part| self.blur_target(self.tvk_bg_key(part as u8)))
     } else {
       std::array::from_fn(|_| Target::Off)
-    };
-    let banner = if visual.banners && playing && self.panel_shown() {
-      match self.banner_url() {
-        None => Target::Empty,
-        Some(_) if self.banner_effects().0 > 0 => self.blur_target(self.banner_key()),
-        Some(url) => self.raw_target(&url, images::SIZE_CARD),
-      }
-    } else {
-      Target::Off
     };
     let custom = if immersive_active {
       Target::Off
@@ -633,12 +523,12 @@ impl App {
       Some(key) => self.blur_target(Some(key)),
       None => Target::Off,
     };
-    ([banner, custom, halo, immersive], tvk)
+    ([custom, halo, immersive], tvk)
   }
 
   /// Updates the visuals: new image ready, fades advancing, wait too long.
   pub fn sync_layers(&mut self, now: Instant) {
-    let ([banner, custom, halo, immersive], tvk) = self.layer_targets();
+    let ([custom, halo, immersive], tvk) = self.layer_targets();
     let visuals = &mut self.visuals;
     visuals
       .immersive_bg
@@ -646,7 +536,6 @@ impl App {
     for (layer, target) in visuals.tvk_orbs.iter_mut().zip(tvk) {
       layer.update(LayerRole::FullScreenBackground, target, now);
     }
-    visuals.banner.update(LayerRole::Banner, banner, now);
     visuals
       .custom_bg
       .update(LayerRole::CustomBackground, custom, now);
@@ -827,28 +716,6 @@ mod tests {
     assert!(app.visuals.blurred.is_empty());
   }
 
-  /// The banner chosen for a track, with its own blur if given.
-  fn choose_banner(app: &mut App, id: &str, url: &str, blur: Option<u32>) {
-    let art = &mut app.settings.visual.track_art;
-    art[id]["banner"] = url.into();
-    if let Some(blur) = blur {
-      art[id]["bannerCustomFx"] = true.into();
-      art[id]["bannerBlur"] = blur.into();
-    }
-  }
-
-  fn banner_app() -> App {
-    let mut app = app();
-    app.settings.visual.banners = true;
-    choose_banner(&mut app, "ytmusic:id1", "https://exemple.org/p.jpg", None);
-    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
-    app.images.insert(
-      ImageKey::new("https://exemple.org/p.jpg", images::SIZE_CARD),
-      decoded(),
-    );
-    app
-  }
-
   fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
   }
@@ -865,11 +732,8 @@ mod tests {
     }
   }
 
-  /// Moves to the next track, with a `cover` cover also chosen as its banner, or without any image.
+  /// Moves to the next track, with a `cover` cover, or without any image.
   fn next_title(app: &mut App, cover: Option<&str>) {
-    if let Some(url) = cover {
-      choose_banner(app, "ytmusic:id2", url, None);
-    }
     app.player.current = Some(Track {
       id: Some("id2".into()),
       thumbnail: cover.map(str::to_string),
@@ -885,145 +749,52 @@ mod tests {
   }
 
   #[test]
-  fn the_previous_blur_stays_until_the_new_one_is_ready_then_is_forgotten() {
-    let mut app = banner_app();
-    let t0 = Instant::now();
-    compute_blurs(&mut app);
-    app.sync_layers(t0);
-    let old = id(&app.visuals.banner.current);
-    assert!(
-      old.is_some() && app.visuals.banner.fade.is_none(),
-      "first visual: no fade"
-    );
-    choose_banner(
-      &mut app,
-      "ytmusic:id1",
-      "https://exemple.org/p.jpg",
-      Some(9),
-    );
-    let jobs = app.take_blur_jobs();
-    assert_eq!(jobs.len(), 1, "the new one is started");
-    assert_eq!(
-      id(&app.visuals.banner.current),
-      old,
-      "the old one stays displayed"
-    );
-    app.blur_ready(&jobs[0].key, Some(decoded()));
-    app.sync_layers(t0 + ms(50));
-    let fade = app.visuals.banner.fade.as_ref().expect("cross-fade");
-    assert_eq!(id(&fade.from), old);
-    assert_ne!(id(&app.visuals.banner.current), old);
-    app.take_blur_jobs();
-    assert_eq!(app.visuals.blurred.len(), 1, "the old blur is forgotten");
-  }
-
-  #[test]
   fn the_previous_title_stays_until_the_next_one_is_ready_then_fades_and_stops() {
-    let mut app = banner_app();
     let t0 = Instant::now();
-    compute_blurs(&mut app);
-    app.sync_layers(t0);
-    let old = id(&app.visuals.banner.current);
+    let mut app = immersive_at_rest(t0 - ms(1000));
+    let old = id(&app.visuals.immersive_bg.current);
     next_title(&mut app, Some("https://exemple.org/q.jpg"));
     app.sync_layers(t0 + ms(100));
-    assert_eq!(id(&app.visuals.banner.current), old, "old one kept");
-    assert!(app.visuals.banner.fade.is_none());
+    assert_eq!(id(&app.visuals.immersive_bg.current), old, "old one kept");
+    assert!(app.visuals.immersive_bg.fade.is_none());
     assert!(app.animation_needed(), "the wait is bounded by a delay");
     load(&mut app, "https://exemple.org/q.jpg");
     compute_blurs(&mut app);
     app.sync_layers(t0 + ms(200));
-    let fade = app.visuals.banner.fade.as_ref().expect("fade");
+    let fade = app.visuals.immersive_bg.fade.as_ref().expect("fade");
     assert_eq!(id(&fade.from), old);
-    app.sync_layers(t0 + ms(350));
-    let mid = app.visuals.banner.fade.as_ref().unwrap().progress;
-    assert!(
-      mid > 0.5 && mid < 1.0,
-      "curve (0.2, 0, 0, 1): ahead at mid-duration"
-    );
-    app.sync_layers(t0 + ms(500));
-    assert!(app.visuals.banner.fade.is_none());
-    assert!(app.visuals.banner.current.is_some());
+    app.sync_layers(t0 + ms(700));
+    let mid = app.visuals.immersive_bg.fade.as_ref().unwrap().progress;
+    assert!((mid - 0.5).abs() < 0.01, "{mid}");
+    app.sync_layers(t0 + ms(1200));
+    assert!(app.visuals.immersive_bg.fade.is_none());
+    assert!(app.visuals.immersive_bg.current.is_some());
     assert!(!app.animation_needed(), "nothing to redraw afterwards");
-    assert_eq!(app.visuals.blurred.len(), 1, "one previous image at most");
   }
 
   #[test]
   fn a_slow_image_fades_to_empty_after_the_limit_then_fades_in() {
-    let mut app = banner_app();
     let t0 = Instant::now();
-    compute_blurs(&mut app);
-    app.sync_layers(t0);
+    let mut app = immersive_at_rest(t0 - ms(1000));
     next_title(&mut app, Some("https://exemple.org/lent.jpg"));
     app.sync_layers(t0 + ms(100));
     app.sync_layers(t0 + PENDING_LIMIT + ms(99));
-    assert!(app.visuals.banner.current.is_some(), "before the delay");
-    app.sync_layers(t0 + PENDING_LIMIT + ms(100));
-    assert!(app.visuals.banner.current.is_none());
     assert!(
-      app.visuals.banner.fade.as_ref().unwrap().from.is_some(),
-      "fade to nothing"
+      app.visuals.immersive_bg.current.is_some(),
+      "before the delay"
     );
+    app.sync_layers(t0 + PENDING_LIMIT + ms(100));
+    assert!(app.visuals.immersive_bg.current.is_none());
+    let fade = app.visuals.immersive_bg.fade.as_ref().unwrap();
+    assert!(fade.from.is_some(), "fade to nothing");
     assert!(app.animation_needed());
-    app.sync_layers(t0 + PENDING_LIMIT + ms(500));
-    assert!(app.visuals.banner.fade.is_none() && !app.animation_needed());
+    app.sync_layers(t0 + PENDING_LIMIT + ms(1100));
+    assert!(app.visuals.immersive_bg.fade.is_none() && !app.animation_needed());
     load(&mut app, "https://exemple.org/lent.jpg");
     compute_blurs(&mut app);
-    app.sync_layers(t0 + PENDING_LIMIT + ms(600));
-    let fade = app.visuals.banner.fade.as_ref().expect("fade-in");
-    assert!(fade.from.is_none() && app.visuals.banner.current.is_some());
-  }
-
-  #[test]
-  fn a_title_without_a_cover_fades_to_empty_at_once() {
-    let mut app = banner_app();
-    let t0 = Instant::now();
-    compute_blurs(&mut app);
-    app.sync_layers(t0);
-    next_title(&mut app, None);
-    app.sync_layers(t0 + ms(10));
-    assert!(app.visuals.banner.current.is_none());
-    assert!(
-      app
-        .visuals
-        .banner
-        .fade
-        .as_ref()
-        .is_some_and(|fade| fade.from.is_some())
-    );
-    app.sync_layers(t0 + ms(400));
-    assert!(app.visuals.banner.fade.is_none() && !app.animation_needed());
-  }
-
-  #[test]
-  fn the_raw_banner_without_blur_fades_too() {
-    let mut app = banner_app();
-    choose_banner(
-      &mut app,
-      "ytmusic:id1",
-      "https://exemple.org/p.jpg",
-      Some(0),
-    );
-    let t0 = Instant::now();
-    app.sync_layers(t0);
-    let old = id(&app.visuals.banner.current);
-    assert!(
-      old.is_some(),
-      "raw image shown without going through blurred"
-    );
-    next_title(&mut app, Some("https://exemple.org/q.jpg"));
-    choose_banner(
-      &mut app,
-      "ytmusic:id2",
-      "https://exemple.org/q.jpg",
-      Some(0),
-    );
-    app.sync_layers(t0 + ms(10));
-    assert_eq!(id(&app.visuals.banner.current), old);
-    load(&mut app, "https://exemple.org/q.jpg");
-    app.sync_layers(t0 + ms(20));
-    assert_eq!(id(&app.visuals.banner.fade.as_ref().unwrap().from), old);
-    app.sync_layers(t0 + ms(400));
-    assert!(app.visuals.banner.fade.is_none() && !app.animation_needed());
+    app.sync_layers(t0 + PENDING_LIMIT + ms(1200));
+    let fade = app.visuals.immersive_bg.fade.as_ref().expect("fade-in");
+    assert!(fade.from.is_none() && app.visuals.immersive_bg.current.is_some());
   }
 
   #[test]
@@ -1074,32 +845,6 @@ mod tests {
   }
 
   #[test]
-  fn turning_a_setting_off_removes_the_visual_at_once() {
-    let mut app = banner_app();
-    let t0 = Instant::now();
-    compute_blurs(&mut app);
-    app.sync_layers(t0);
-    next_title(&mut app, Some("https://exemple.org/q.jpg"));
-    app.sync_layers(t0 + ms(10));
-    app.settings.visual.banners = false;
-    app.sync_layers(t0 + ms(20));
-    assert!(app.visuals.banner.current.is_none() && app.visuals.banner.fade.is_none());
-    assert!(!app.animation_needed(), "wait abandoned");
-    app.settings.visual.banners = true;
-    app.settings.side_panel = crate::ui::SidePanel::Closed;
-    app.sync_layers(t0 + ms(30));
-    assert!(app.visuals.banner.current.is_none(), "panel closed");
-    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
-    load(&mut app, "https://exemple.org/q.jpg");
-    compute_blurs(&mut app);
-    app.sync_layers(t0 + ms(40));
-    assert!(app.visuals.banner.current.is_some());
-    app.player.current = None;
-    app.sync_layers(t0 + ms(50));
-    assert!(app.visuals.banner.current.is_none(), "no more track");
-  }
-
-  #[test]
   fn the_crossfade_keeps_the_opacity_at_both_ends_and_the_curves_are_those_of_riff() {
     assert_eq!(crossfade_opacities(0.6, 0.0), (0.6, 0.0));
     assert_eq!(crossfade_opacities(0.6, 1.0), (0.0, 0.6));
@@ -1112,7 +857,6 @@ mod tests {
       "ease: about 0.8 at mid-course"
     );
     assert_eq!((bezier_ease(ease, 0.0), bezier_ease(ease, 1.0)), (0.0, 1.0));
-    assert_eq!(LayerRole::Banner.fade().0, ms(300));
     assert_eq!(LayerRole::FullScreenBackground.fade().0, ms(600));
   }
 
@@ -1169,19 +913,6 @@ mod tests {
   }
 
   #[test]
-  fn the_banner_is_the_one_chosen_for_the_track() {
-    let mut app = app();
-    assert_eq!(app.banner_url(), None, "nothing chosen");
-    choose_banner(&mut app, "ytmusic:id1", "propre.png", None);
-    assert_eq!(app.banner_url().as_deref(), Some("propre.png"));
-    app.settings.visual.banners = false;
-    assert_eq!(app.banner_url(), None);
-    app.settings.visual.banners = true;
-    choose_banner(&mut app, "ytmusic:id1", "propre.webm", None);
-    assert_eq!(app.banner_url(), None, "animated banner not carried");
-  }
-
-  #[test]
   fn a_custom_cover_replaces_the_cover_of_its_track_only() {
     let mut app = app();
     let current = track();
@@ -1228,8 +959,6 @@ mod tests {
   fn immersive_mode_crossfades_caches_lru_and_supersedes_the_custom_bg() {
     let mut app = app();
     app.settings.theme_mode = crate::settings::ThemeMode::Immersive;
-    // The banners have their own blurs.
-    app.settings.visual.banners = false;
     app.settings.visual.bg_url = "fond.png".into();
     app.settings.visual.bg_blur = 8;
     assert!(app.custom_bg_key().is_none());

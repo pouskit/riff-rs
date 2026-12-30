@@ -157,7 +157,8 @@ impl App {
       return;
     };
     if let Some(loaded) = draft.check(&self.i18n) {
-      self.theme = ActiveTheme::from_file(draft.id.clone(), loaded);
+      let theme = ActiveTheme::from_file(draft.id.clone(), loaded);
+      self.set_theme(theme);
     }
   }
 
@@ -166,7 +167,6 @@ impl App {
     match self.settings.native_theme.clone() {
       Some(id) => vec![Effect::LoadThemeFile(id)],
       None => {
-        self.theme = ActiveTheme::from_accent(&self.settings);
         self.refresh_theme();
         Vec::new()
       }

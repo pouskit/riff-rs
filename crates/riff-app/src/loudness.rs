@@ -78,13 +78,6 @@ impl Loudness {
     true
   }
 
-  /// `true` if the table held it.
-  pub fn forget(&mut self, key: &str) -> bool {
-    let before = self.tracks.len();
-    self.tracks.retain(|(known, _)| known != key);
-    self.tracks.len() != before
-  }
-
   fn trim(&mut self) {
     let excess = self.tracks.len().saturating_sub(MAX_TRACKS);
     self.tracks.drain(..excess);

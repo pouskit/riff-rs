@@ -14,8 +14,8 @@ use crate::theme::tokens::artist;
 use crate::theme::tokens::local as pills;
 use crate::theme::tokens::track_row as metrics;
 use crate::theme::{fonts, icons, tokens};
-use crate::ui::{ListCommand, ListId, ListRef, ROW_HEIGHT, TrackCommand, UiMessage};
-use crate::ui_ids::named;
+use crate::ui::{ListCommand, ListId, ListRef, TrackCommand, UiMessage};
+use crate::ui_ids::{named, named_key};
 use crate::user_data::{Playlist, Track};
 use crate::widgets::button::{text_style, tonal_style};
 use crate::widgets::focus::focusable;
@@ -358,7 +358,6 @@ pub fn artist_links<'a>(
 pub enum RowAction {
   Share,
   Favorite,
-  Art,
   AddToPlaylist,
   Download,
   RemoveLocal,
@@ -370,7 +369,6 @@ impl RowAction {
     match self {
       Self::Share => TrackCommand::Share,
       Self::Favorite => TrackCommand::ToggleFavorite,
-      Self::Art => TrackCommand::Art,
       Self::AddToPlaylist => TrackCommand::AddToPlaylist,
       Self::Download => TrackCommand::Download,
       Self::RemoveLocal => TrackCommand::RemoveLocal,
@@ -379,14 +377,13 @@ impl RowAction {
   }
 }
 
-/// Buttons of a row in Riff's order (`createTrackRow`): share, favorite, cover and banner, add to a
-/// playlist, then download or removal of the files, then removal from the playlist.
+/// Buttons of a row in Riff's order (`createTrackRow`): share, favorite, add to a playlist,
+/// then download or removal of the files, then removal from the playlist.
 pub fn row_actions(list: ListId, track: &Track) -> Vec<RowAction> {
   let local = list == ListId::Local || track.is_local();
   let mut actions = vec![
     RowAction::Share,
     RowAction::Favorite,
-    RowAction::Art,
     RowAction::AddToPlaylist,
     if local {
       RowAction::RemoveLocal
@@ -415,8 +412,8 @@ const fn row_action_key(action: RowAction, favorite: bool) -> &'static str {
 }
 
 /// Row number: `index + 1`, or `track.no` in an album.
-fn row_number(list: ListId, track: &Track, index: usize) -> usize {
-  let album_no = (list == ListId::Album)
+fn row_number(in_album: bool, track: &Track, index: usize) -> usize {
+  let album_no = in_album
     .then(|| track.extra.get("no").and_then(serde_json::Value::as_u64))
     .flatten();
   album_no.map_or(index + 1, |no| no as usize)
@@ -570,12 +567,11 @@ pub fn fade_veil(app: &App, base: Color) -> Option<Color> {
 /// measures, removes the number and replaces the favorite with the "..." button, always visible.
 pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> {
   let in_artist = matches!(list, ListId::Artist | ListId::ArtistVideos);
+  let in_album = app.ui.plain_rows(list);
   let pitch = if in_artist {
     artist::ROW_PITCH
-  } else if list == ListId::Album {
-    tokens::album_detail::ROW_HEIGHT + metrics::LIST_GAP
   } else {
-    ROW_HEIGHT
+    app.ui.row_height(list)
   };
   let Some(track) = app.list_track(list, index) else {
     return space().height(pitch).into();
@@ -630,7 +626,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
         metrics::PADDING_X,
         metrics::PADDING_Y,
         metrics::GAP,
-        if list == ListId::Album {
+        if in_album {
           tokens::album_detail::ROW_HEIGHT
         } else {
           metrics::HEIGHT
@@ -641,7 +637,7 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
     playing_bars(ink, app.bar_heights())
   } else {
     row_line(
-      row_number(list, track, index).to_string(),
+      row_number(in_album, track, index).to_string(),
       metrics::NUM_TEXT,
       fonts::UI,
       ink.outline,
@@ -731,24 +727,26 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
             RowAction::Favorite => icons::FAVORITE,
             _ => icons::REMOVE,
           };
+          let button = row_icon_pill(
+            roles,
+            glyph,
+            metrics::ACTION_ICON,
+            metrics::ACTION,
+            command(action.command()),
+          );
           tip(
-            row_icon_pill(
-              roles,
-              glyph,
-              metrics::ACTION_ICON,
-              metrics::ACTION,
-              command(action.command()),
-            ),
+            named_key("row-like", &index, button),
             app.i18n.t(row_action_key(action, favorite)),
           )
         }),
     )
   };
   let mut line = Row::new().spacing(gap).align_y(Vertical::Center);
-  if !in_artist {
+  // Search results are no ranking: no number.
+  if !in_artist && list != ListId::Search {
     line = line.push(number);
   }
-  if list != ListId::Album {
+  if !in_album {
     line = line.push(row_thumb(
       app,
       ink,
@@ -774,7 +772,6 @@ pub fn track_row(app: &App, list: ListId, index: usize) -> Element<'_, Message> 
   }
   line = line.push(duration).push(actions);
   // `#album-tracks-list .track-row` : toujours 20 px, survol `surface-container-high`.
-  let in_album = list == ListId::Album;
   let radius = if in_album {
     tokens::album_detail::ROW_RADIUS
   } else {
@@ -982,7 +979,7 @@ mod tests {
   fn a_remote_row_ends_with_the_download_button() {
     assert_eq!(
       row_actions(ListId::Search, &remote()),
-      [Share, Favorite, Art, AddToPlaylist, Download]
+      [Share, Favorite, AddToPlaylist, Download]
     );
   }
 
@@ -990,7 +987,7 @@ mod tests {
   fn a_local_row_removes_the_file_and_has_no_download_button() {
     for list in [ListId::Local, ListId::Favorites] {
       let actions = row_actions(list, &local());
-      assert_eq!(actions, [Share, Favorite, Art, AddToPlaylist, RemoveLocal]);
+      assert_eq!(actions, [Share, Favorite, AddToPlaylist, RemoveLocal]);
     }
     assert!(!row_actions(ListId::Local, &remote()).contains(&Download));
   }
@@ -999,21 +996,13 @@ mod tests {
   fn a_playlist_row_ends_with_its_own_removal() {
     assert_eq!(
       row_actions(ListId::Playlist, &remote()),
-      [
-        Share,
-        Favorite,
-        Art,
-        AddToPlaylist,
-        Download,
-        RemoveFromPlaylist
-      ]
+      [Share, Favorite, AddToPlaylist, Download, RemoveFromPlaylist]
     );
     assert_eq!(
       row_actions(ListId::Playlist, &local()),
       [
         Share,
         Favorite,
-        Art,
         AddToPlaylist,
         RemoveLocal,
         RemoveFromPlaylist
@@ -1024,7 +1013,6 @@ mod tests {
   #[test]
   fn each_row_button_sends_its_command() {
     assert_eq!(Share.command(), TrackCommand::Share);
-    assert_eq!(Art.command(), TrackCommand::Art);
     assert_eq!(Download.command(), TrackCommand::Download);
     assert_eq!(RemoveLocal.command(), TrackCommand::RemoveLocal);
   }
@@ -1033,7 +1021,6 @@ mod tests {
   fn only_the_favorite_button_stays_on_a_row() {
     for action in [
       Share,
-      Art,
       AddToPlaylist,
       Download,
       RemoveLocal,
@@ -1047,10 +1034,10 @@ mod tests {
   #[test]
   fn a_row_is_numbered_from_one_and_an_album_row_by_its_track_number() {
     let mut track = remote();
-    assert_eq!(row_number(ListId::Search, &track, 0), 1);
-    assert_eq!(row_number(ListId::Album, &track, 4), 5);
+    assert_eq!(row_number(false, &track, 0), 1);
+    assert_eq!(row_number(true, &track, 4), 5);
     track.extra.insert("no".to_string(), 9.into());
-    assert_eq!(row_number(ListId::Album, &track, 4), 9);
-    assert_eq!(row_number(ListId::Search, &track, 4), 5);
+    assert_eq!(row_number(true, &track, 4), 9);
+    assert_eq!(row_number(false, &track, 4), 5);
   }
 }

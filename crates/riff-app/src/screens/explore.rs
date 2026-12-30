@@ -236,9 +236,7 @@ fn chart_window(app: &App, width: f32) -> std::ops::Range<usize> {
   let offset = HomeRow::Chart
     .index()
     .map_or(0.0, |slot| app.ui.home.scroll[slot]);
-  let first = (offset.max(0.0) / pitch).floor() as usize;
-  let last = ((offset.max(0.0) + width) / pitch).ceil() as usize;
-  first.saturating_sub(1)..last + 1
+  home::cards_near(offset, width, pitch)
 }
 
 /// Pictures near the screen: of the cards, then of the songs.
@@ -417,6 +415,7 @@ fn strip<'a>(
   albums_strip(
     app,
     roles,
+    format!("{strip:?}"),
     count,
     app.ui.explore.strips[strip as usize],
     move |offset| explore(ExploreMessage::StripScrolled(strip, offset)),

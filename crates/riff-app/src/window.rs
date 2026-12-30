@@ -241,6 +241,8 @@ pub struct WindowTracker {
   pub first_launch: bool,
   /// Screen of the window, once asked: a small one lowers the minimum size.
   screen: Option<Size>,
+  /// Interface scale, when it is not 1: a larger interface leaves less room on the same screen.
+  pub ui_scale: Option<f32>,
   /// Bounds of the file as read at launch.
   launch: WindowBounds,
   /// Last `maximized?` question: what it was asked for, and when.
@@ -269,7 +271,12 @@ impl WindowTracker {
   /// Minimum size of the main window on its screen.
   #[must_use]
   pub fn minimum(&self) -> Size {
-    min_size(self.screen)
+    min_size(self.room(self.screen))
+  }
+
+  /// What a screen holds of the interface at its scale.
+  fn room(&self, screen: Option<Size>) -> Option<Size> {
+    screen.map(|screen| screen * (1.0 / self.ui_scale.unwrap_or(1.0)))
   }
 
   /// The screen is known. Returns the bounds of the file to apply again: saved under the usual minimum on a small
@@ -352,14 +359,15 @@ impl WindowTracker {
   /// Logical position and size of the first launch: the default size, reduced to fit a smaller screen and centered.
   pub fn first_launch_bounds(&mut self, screen: Option<Size>) -> (Point, Size) {
     let (mut position, mut size) = WindowBounds::default().to_logical(1.0);
-    let minimum = min_size(screen);
-    if let Some(screen) = screen {
+    let ui = self.ui_scale.unwrap_or(1.0);
+    let minimum = min_size(self.room(screen));
+    if let Some(screen) = self.room(screen) {
       size.width = size.width.min(screen.width * FIRST_LAUNCH_SCREEN_SHARE);
       size.height = size.height.min(screen.height * FIRST_LAUNCH_SCREEN_SHARE);
       size = at_least_minimum(size, minimum);
       position = Point::new(
-        ((screen.width - size.width) / 2.0).max(0.0),
-        ((screen.height - size.height) / 2.0).max(0.0),
+        ((screen.width - size.width) * ui / 2.0).max(0.0),
+        ((screen.height - size.height) * ui / 2.0).max(0.0),
       );
     }
     let scale = self.scale.unwrap_or(1.0);

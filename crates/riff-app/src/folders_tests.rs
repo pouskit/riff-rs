@@ -244,12 +244,10 @@ fn the_rows_of_the_sidebar_follow_the_folders() {
     vec![folder("f", &["c", "a"]), folder("g", &["d"])],
   );
   library.sidebar_folders[1].open = false;
-  library.sidebar_pinned_tracks = vec![Track::default()];
   assert_eq!(
     side_rows(&app(library)),
     [
       SideRow::Liked,
-      SideRow::Pinned(0),
       SideRow::Link(Screen::Playlists),
       SideRow::Folder(0),
       SideRow::Playlist {

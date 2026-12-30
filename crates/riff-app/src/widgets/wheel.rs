@@ -1,7 +1,8 @@
 //! Wheel over a horizontally scrolling row: [`horizontal_wheel`] leaves the vertical wheel to the page,
-//! [`turned_wheel`] turns it into a horizontal one where nothing else scrolls.
+//! [`turned_wheel`] turns it into a horizontal one where nothing else scrolls. [`zoom_wheel`] takes the wheel turned
+//! with Ctrl, over the whole window.
 //!
-//! `bindHorizontalWheel` only takes over horizontal wheel or Shift + wheel:
+//! `bindFilteredWheel` only takes over horizontal wheel or Shift + wheel:
 //! the vertical wheel scrolls the page even above a row. iced's `scrollable`
 //! turns every wheel event into horizontal scrolling; this container only forwards the same cases to it.
 
@@ -13,22 +14,37 @@ use iced::{Element, Event, Length, Rectangle, Size, Theme, Vector};
 
 #[derive(Debug, Clone, Copy, Default)]
 struct State {
-  shift: bool,
+  modifiers: keyboard::Modifiers,
+  /// Part of a zoom step already turned: fine wheels and touchpads send less than one at a time.
+  zoom: f32,
 }
 
-/// Content to which only the horizontal wheel is forwarded. See [`horizontal_wheel`] and [`turned_wheel`].
-pub struct HorizontalWheel<'a, Message, Renderer = iced::Renderer> {
+/// What becomes of the wheel over the content.
+enum Mode<Message> {
+  /// Only the horizontal wheel goes through.
+  Horizontal,
+  /// The vertical wheel is turned into a horizontal one.
+  Turned,
+  /// With Ctrl, each step gives this message, 1 or -1, and nothing scrolls.
+  Zoom(fn(i32) -> Message),
+}
+
+/// Pixels of a touchpad that count as a step of a wheel.
+const PIXELS_PER_STEP: f32 = 60.0;
+
+/// Content that gets only some of the wheel. See [`horizontal_wheel`], [`turned_wheel`] and [`zoom_wheel`].
+pub struct FilteredWheel<'a, Message, Renderer = iced::Renderer> {
   content: Element<'a, Message, Theme, Renderer>,
-  turns_vertical: bool,
+  mode: Mode<Message>,
 }
 
 /// Wraps `content` (a horizontal `scrollable`).
 pub fn horizontal_wheel<'a, Message, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
-) -> HorizontalWheel<'a, Message, Renderer> {
-  HorizontalWheel {
+) -> FilteredWheel<'a, Message, Renderer> {
+  FilteredWheel {
     content: content.into(),
-    turns_vertical: false,
+    mode: Mode::Horizontal,
   }
 }
 
@@ -36,11 +52,33 @@ pub fn horizontal_wheel<'a, Message, Renderer>(
 /// only when its row moves.
 pub fn turned_wheel<'a, Message, Renderer>(
   content: impl Into<Element<'a, Message, Theme, Renderer>>,
-) -> HorizontalWheel<'a, Message, Renderer> {
-  HorizontalWheel {
+) -> FilteredWheel<'a, Message, Renderer> {
+  FilteredWheel {
     content: content.into(),
-    turns_vertical: true,
+    mode: Mode::Turned,
   }
+}
+
+/// Wraps the whole window: Ctrl and the wheel change the size of the interface instead of scrolling.
+pub fn zoom_wheel<'a, Message, Renderer>(
+  content: impl Into<Element<'a, Message, Theme, Renderer>>,
+  zoom: fn(i32) -> Message,
+) -> FilteredWheel<'a, Message, Renderer> {
+  FilteredWheel {
+    content: content.into(),
+    mode: Mode::Zoom(zoom),
+  }
+}
+
+/// Whole steps in what the wheel turned, the rest left in `turned`.
+fn whole_steps(turned: &mut f32, delta: mouse::ScrollDelta) -> i32 {
+  *turned += match delta {
+    mouse::ScrollDelta::Lines { y, .. } => y,
+    mouse::ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_STEP,
+  };
+  let steps = turned.trunc();
+  *turned -= steps;
+  steps as i32
 }
 
 /// A mostly vertical wheel as a horizontal one, down going right. `None`: left as it is. Shift turns it already, in
@@ -62,7 +100,7 @@ fn reaches_row(x: f32, y: f32, shift: bool) -> bool {
   shift || x.abs() > y.abs()
 }
 
-impl<Message, Renderer> Widget<Message, Theme, Renderer> for HorizontalWheel<'_, Message, Renderer>
+impl<Message, Renderer> Widget<Message, Theme, Renderer> for FilteredWheel<'_, Message, Renderer>
 where
   Renderer: iced::advanced::Renderer,
 {
@@ -136,15 +174,28 @@ where
     let mut turned_event = None;
     match event {
       Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-        state.shift = modifiers.shift();
+        state.modifiers = *modifiers;
+        state.zoom = 0.0;
       }
       Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
         let (mouse::ScrollDelta::Lines { x, y } | mouse::ScrollDelta::Pixels { x, y }) = *delta;
-        if self.turns_vertical {
-          turned_event = turned(*delta, state.shift)
-            .map(|delta| Event::Mouse(mouse::Event::WheelScrolled { delta }));
-        } else if !reaches_row(x, y, state.shift) {
-          return;
+        let shift = state.modifiers.shift();
+        match self.mode {
+          Mode::Zoom(zoom) if state.modifiers.control() || state.modifiers.command() => {
+            let steps = whole_steps(&mut state.zoom, *delta);
+            for _ in 0..steps.abs() {
+              shell.publish(zoom(steps.signum()));
+            }
+            shell.capture_event();
+            return;
+          }
+          Mode::Zoom(_) => {}
+          Mode::Turned => {
+            turned_event = turned(*delta, shift)
+              .map(|delta| Event::Mouse(mouse::Event::WheelScrolled { delta }));
+          }
+          Mode::Horizontal if !reaches_row(x, y, shift) => return,
+          Mode::Horizontal => {}
         }
       }
       _ => {}
@@ -217,13 +268,13 @@ where
   }
 }
 
-impl<'a, Message, Renderer> From<HorizontalWheel<'a, Message, Renderer>>
+impl<'a, Message, Renderer> From<FilteredWheel<'a, Message, Renderer>>
   for Element<'a, Message, Theme, Renderer>
 where
   Message: 'a,
   Renderer: iced::advanced::Renderer + 'a,
 {
-  fn from(wheel: HorizontalWheel<'a, Message, Renderer>) -> Self {
+  fn from(wheel: FilteredWheel<'a, Message, Renderer>) -> Self {
     Element::new(wheel)
   }
 }
@@ -238,6 +289,17 @@ mod tests {
     assert!(!reaches_row(1.0, -3.0, false));
     assert!(reaches_row(3.0, 1.0, false));
     assert!(reaches_row(0.0, 3.0, true));
+  }
+
+  #[test]
+  fn fine_wheels_add_up_to_whole_zoom_steps() {
+    use mouse::ScrollDelta::{Lines, Pixels};
+    let mut turned = 0.0;
+    assert_eq!(whole_steps(&mut turned, Lines { x: 0.0, y: 1.0 }), 1);
+    assert_eq!(whole_steps(&mut turned, Lines { x: 0.0, y: -2.0 }), -2);
+    let quarter = Pixels { x: 0.0, y: 15.0 };
+    let steps: Vec<i32> = (0..4).map(|_| whole_steps(&mut turned, quarter)).collect();
+    assert_eq!(steps, [0, 0, 0, 1]);
   }
 
   #[test]

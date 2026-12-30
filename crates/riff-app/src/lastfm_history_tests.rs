@@ -542,10 +542,9 @@ fn once_a_day_the_listens_of_the_last_week_are_read() {
     assert_eq!(asked(&app.lastfm_daily()).is_some(), due, "{last}");
   }
 
-  let cases: [fn(&mut App); 5] = [
+  let cases: [fn(&mut App); 4] = [
     |app| app.ui.manage.lastfm.connected = false,
     |app| app.settings.home_wave = false,
-    |app| app.settings.private_listening = true,
     |app| app.ui.home.offline = true,
     |app| app.settings.lastfm_user.clear(),
   ];

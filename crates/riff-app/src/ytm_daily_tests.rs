@@ -328,34 +328,6 @@ fn what_was_cleared_does_not_come_back() {
   assert!(app.journal.log.listens().is_empty());
 }
 
-#[test]
-fn private_listening_notes_nothing_of_the_account() {
-  let mut app = app();
-  app.set_private(true);
-  let (serial, history) = refresh(&mut app);
-  assert!(!history, "not even asked");
-  answer(&mut app, serial, Ok(visit(&[], Some(&[&[1]]))));
-
-  // Switched on while the page is read, then off again.
-  let mut app = self::app();
-  let (serial, _) = refresh(&mut app);
-  app.set_private(true);
-  app.set_private(false);
-  let effects = answer(&mut app, serial, Ok(visit(&[], Some(&[&[1]]))));
-  assert!(import_of(&effects).is_none());
-  assert!(app.data.ytm_sync.home.seen.is_empty());
-
-  // By itself, the whole answer is dropped.
-  let mut app = self::app();
-  let (serial, _) = opening(&app.ytm_daily_due()).expect("opened");
-  app.set_private(true);
-  let mixes: Vec<usize> = (0..10).collect();
-  answer(&mut app, serial, Ok(visit(&mixes, Some(&[&[1]]))));
-  assert!(app.data.ytm_sync.home.next_row.is_none());
-  assert!(app.ui.manage.youtube.reads.proposed.is_none());
-  assert!(app.data.ytm_sync.home.seen.is_empty());
-}
-
 /// A listen of video `n` in the log, told by `source`.
 fn told(n: usize, source: Source, ms: i64) -> (Listen, SongInfo) {
   let listen = Listen {
@@ -534,14 +506,13 @@ type Set = fn(&mut App);
 #[test]
 fn each_condition_alone_keeps_the_page_closed() {
   assert!(opening(&app().ytm_daily_due()).is_some());
-  let conditions: [(&str, Set); 11] = [
+  let conditions: [(&str, Set); 10] = [
     ("signed out", |app| app.settings.ytm_account = false),
     ("switched off", |app| app.settings.ytm_daily = false),
     ("no recommendations", |app| app.settings.home_wave = false),
     ("section hidden", |app| {
       app.settings.home_hidden = vec![FOR_YOU.to_string()];
     }),
-    ("private", |app| app.settings.private_listening = true),
     ("offline", |app| app.ui.home.offline = true),
     ("hidden window", |app| app.window.main_hidden = true),
     ("row being drawn", |app| app.ui.home.songs_busy = true),

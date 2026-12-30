@@ -957,7 +957,7 @@ impl App {
 
   /// These songs stayed two seconds on the screen.
   pub fn taste_shown(&mut self, ids: &[SongId]) -> Option<Effect> {
-    if !self.settings.home_wave || self.private() || !self.taste.loaded {
+    if !self.settings.home_wave || !self.taste.loaded {
       return None;
     }
     let today = self.taste_today();
@@ -1095,7 +1095,7 @@ impl App {
       self.player.asked.origin,
       Origin::ForYou | Origin::Now | Origin::Mix
     );
-    let row = if from_row && self.settings.home_wave && self.jam.is_none() && !self.private() {
+    let row = if from_row && self.settings.home_wave && self.jam.is_none() {
       let platform = &self.data.platform;
       let queue = self.player.queue.iter().take(MAX_ROW);
       queue.map(|track| song_id(track, platform)).collect()
@@ -1105,9 +1105,9 @@ impl App {
     self.taste.row = row;
   }
 
-  /// The listen that began at `start_ms` has just entered the log. Never one of private listening.
+  /// The listen that began at `start_ms` has just entered the log.
   pub(crate) fn taste_heard(&mut self, start_ms: i64) {
-    if !self.settings.home_wave || self.private() {
+    if !self.settings.home_wave {
       return;
     }
     let log = &self.journal.log;
@@ -1160,21 +1160,6 @@ impl App {
       self.taste_described(page.neighbours().iter().chain([id]).cloned());
       self.taste.tell(Order::Open(page));
     }
-  }
-
-  /// Private listening changed: an answer on its way knew the song that plays, and is asked for again without it.
-  pub(crate) fn taste_private(&mut self) {
-    for state in self.taste.rows.values_mut() {
-      if let Some(asked) = state.asked.take() {
-        state.number += 1;
-        state.waiting = Some(asked);
-      }
-    }
-    self.taste.row.clear();
-    // The page of that song was just taken out of the reserve.
-    self.taste.built = None;
-    let kept = |order: &Order| !matches!(order, Order::Meet(_) | Order::Open(_));
-    self.taste.orders.retain(kept);
   }
 
   fn rest_days(&self) -> [u8; 2] {
@@ -1291,10 +1276,8 @@ impl App {
   fn question(&self, row: Row, number: u64, mut wanted: Wanted) -> Question {
     let now = self.clock.moment();
     let platform = &self.data.platform;
-    let told = !self.private()
-      && !self.blind_active()
-      && self.jam.is_none()
-      && (self.playback.is_playing || self.sounding());
+    let told =
+      !self.blind_active() && self.jam.is_none() && (self.playback.is_playing || self.sounding());
     let current = self.player.current.as_ref().filter(|_| told);
     let missing = self.data.local_files.iter().filter(|track| {
       let path = track.path.as_deref();

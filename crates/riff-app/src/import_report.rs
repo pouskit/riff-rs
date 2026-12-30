@@ -150,6 +150,7 @@ const DROPPED: &[&str] = &[
 /// Keys of settings this version no longer has, their value being fixed: ignored, neither kept nor reported.
 const RETIRED: &[&str] = &[
   "riff_adv_albums",
+  "riff_adv_banners",
   "riff_adv_cover_bg",
   "riff_adv_hide_titlebar",
   "riff_adv_intensity_bg",

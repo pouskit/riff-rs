@@ -34,11 +34,11 @@ use iced::{Point, Settings, Size};
 use iced_test::Simulator;
 use image::imageops::FilterType;
 use material_colors::color::Rgb;
-use riff_app::app::{App, Message, Playback, theme_fade_targets};
+use riff_app::app::{App, Message, Playback};
 use riff_app::audio_prefs::{AudioTab, SleepTimer};
 use riff_app::i18n::I18n;
 use riff_app::images::{Decoded, ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
-use riff_app::motion::{self, ThemeFade};
+use riff_app::motion;
 use riff_app::theme::{ActiveTheme, fonts, icons};
 use riff_app::visuals::playbar::Wave;
 
@@ -548,6 +548,9 @@ fn base_app() -> App {
   .with_data(data);
   // Spinner shape draw fixed: without it the seed comes from the clock and 03g, 03i change on every render.
   app.spinner_seed = 1;
+  // The references are captures of Riff, whose bar has no other style.
+  app.settings.visual.wavy_progress = true;
+  app.settings.visual.animated_cover = true;
   app.ui.home.trending = tracks(16..28);
   app.ui.home.started = true;
   let current = track(0);
@@ -1030,19 +1033,11 @@ fn sidebar_scenes() -> Vec<SidebarScene> {
       },
       Some((130.0, 281.0)),
     ),
-    // Two pinned tracks (pin before the artist, cross on hover of the first), playlist open.
+    // Two playlists, the second one open, the first under the pointer.
     (
-      "04a3-library-playlists-epingles",
+      "04a3-library-playlists-open",
       |app| {
         sidebar_capture(app, SidebarTab::Playlists);
-        app.data.sidebar_pinned_tracks = vec![
-          sidebar_track(1, "température", "Mairo"),
-          sidebar_track(
-            2,
-            "A very long track that exceeds the width of the sidebar",
-            "An artist with a name as long as its track",
-          ),
-        ];
         app
           .data
           .playlists
@@ -1367,20 +1362,6 @@ fn liked_scenes() -> Vec<SidebarScene> {
       },
       None,
     ),
-    // Fourth track pinned: it goes to the top of the list.
-    (
-      "05g-liked-tracks-pinned",
-      |app| {
-        liked_capture(app);
-        let id = app.data.favorites[3].canonical_id(&app.data.platform);
-        app
-          .data
-          .pinned_tracks
-          .insert("favorites".to_string(), serde_json::json!([id]));
-        app.update(Message::Ui(UiMessage::FavoritesQuery(String::new())));
-      },
-      None,
-    ),
   ]
 }
 
@@ -1451,15 +1432,14 @@ fn open_album_playing(app: &mut App) {
   app.player.index = Some(4);
 }
 
-/// Background of the captures of the Audio window: album open, fifth track playing, right panel open.
-/// Dialog "Rename track" (`button::filled` "Save" and `text_button` "Cancel"); the view is built once so that the
+/// Background of the captures of the "Sound" view: album open, fifth track playing, right panel open.
+/// Dialog "Rename folder" (`button::filled` "Save" and `text_button` "Cancel"); the view is built once so that the
 /// generic buttons exist (`motion::button_key`).
 fn rename_dialog(app: &mut App) {
   open_album_playing(app);
-  app.ui.modal = Some(Modal::Rename {
-    track: Box::new(track(0)),
-    title: "bipolar".to_string(),
-    artist: "diedlonely".to_string(),
+  app.ui.modal = Some(Modal::RenameFolder {
+    id: "f".to_string(),
+    name: "bipolar".to_string(),
   });
   drop(app.view());
 }
@@ -2365,21 +2345,6 @@ fn scenes() -> Vec<Scene> {
       app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
       app.ui.panel_controls.visible = true;
     }),
-    // Banner chosen for the track: not captured by `ui-reference`.
-    ("12f-panel-banner", |app| {
-      go(app, Screen::Home);
-      app.settings.side_panel = riff_app::ui::SidePanel::Lyrics;
-      let track = app.player.current.as_ref().expect("a track plays");
-      let id = track.canonical_id(&app.data.platform);
-      app.settings.visual.track_art =
-        serde_json::json!({ (id): { "banner": "https://covers.invalid/banner.jpg" } });
-      let decoded = gradient(&ImageKey::new("https://covers.invalid/banner.jpg", 256));
-      app.visuals.banner.current = Some(iced::widget::image::Handle::from_rgba(
-        decoded.width,
-        decoded.height,
-        decoded.rgba,
-      ));
-    }),
   ]
 }
 
@@ -3230,8 +3195,8 @@ fn motion_scenes() -> Vec<MotionScene> {
     // 13-theme-track (`samples.json`, trigger at 156.9 ms): the `--md-sys-color-*` variables change at once at 237.7 ms (cover loaded
     // and analyzed, ~81 ms), but the transition of the play button (150 ms `ease`) and that of the `body` background (400 ms, end at 708.6 ms) only
     // start at ~305 ms because of a 62 ms long frame between 237.7 and 300.2 ms. riff-rs starts the transition on arrival of
-    // `CoverColor` without simulated wait: the message is therefore dated `THEME_START` = 150 ms after the trigger (305 - 156.9 = 148 ms,
-    // fit of the two curves on `samples.json`). Injection offset of the reference images: none, their instants are
+    // `CoverColor` without simulated wait: the message is therefore dated `THEME_START` = 150 ms after the trigger (305 - 156.9 = 148 ms).
+    // Deliberate deviation from Riff (requested by Hugo): every color fades, for 1 s like the immersive background. Injection offset of the reference images: none, their instants are
     // those of `<scene>-reference.txt`. Color sources: `(0, 128, 152)` at intensity 25 gives the starting primary rgb(182, 198, 201),
     // `(224, 16, 0)` at intensity 56 the arriving one rgb(213, 172, 170) (measured: rgb(212, 172, 170)). Riff derives the intensity from the
     // saturation of the cover, riff-rs reads the setting: hence two intensities. The `body` background does not change in
@@ -3675,38 +3640,9 @@ fn motion_scenes() -> Vec<MotionScene> {
         app.entry_motion.error = Some(t0);
       },
     },
-    // Anchor 64: connected audio editor connectedExpand and connectedCollapse, tabs audioPanelIn, sleep timer dot sleepDot (scenes 64*-default, without motion capture).
-    // 64a: `connectedExpand 320ms (0.2,0,0,1)`: the top of the card rises from the bottom, `connectedContentIn`
-    //  holds the header and `.audio-modal-layout` at opacity 0 and `translateY(8px)` up to 30% (96 ms), then the curve runs from 30% to 100%.
-    // `audioPanelIn 220ms` also replays (the card leaves `display: none`). Start at t0, Speed & Pitch tab.
-    // Expected values (share of the visible card, content opacity, `translateY` in CSS px):
-    //   0 ms : 0 %, 0, 8 ; 48 ms : 35,1 %, 0, 8 ; 96 ms : 68,8 %, 0, 8 ; 144 ms : 84,4 %, 0,534, 3,73 ; 192 ms : 92,9 %, 0,827, 1,38 ;
-    //   240 ms: 97.5%, 0.946, 0.44; 288 ms: 99.6%, 0.993, 0.06; 320 ms: whole card at rest (identical to 32b).
-    MotionScene {
-      name: "64a-audio-open-default",
-      reference: None,
-      times_ms: &[0, 48, 96, 144, 192, 240, 288, 320, 400],
-      setup: |app, t0| {
-        audio_open(app, AudioTab::Tempo);
-        app.ui.audio.motion.open(t0);
-      },
-    },
-    // 64b: `.connected-closing`: `connectedCollapse 200ms (0.2,0,0,1)` and `connectedContentOut 120ms (0.2,0,0,1)`,
-    // card removed at 200 ms. Start at t0.
-    // Expected values (visible share, content opacity, `translateY` in CSS px):
-    //   0 ms: 100%, 1, 0; 60 ms: 31.2%, 0.122, 3.51; 120 ms: 7.1%, 0, 4; 200 ms and after: card removed.
-    MotionScene {
-      name: "64b-audio-close-default",
-      reference: None,
-      times_ms: &[0, 60, 120, 199, 200, 260],
-      setup: |app, t0| {
-        audio_open(app, AudioTab::Tempo);
-        app.ui.modal = None;
-        app.ui.audio.motion.close(t0);
-      },
-    },
+    // Anchor 64: sections of the "Sound" view audioPanelIn, sleep timer dot sleepDot (scenes 64*-default, without motion capture).
     // 64c: `.audio-panel.active`: `audioPanelIn 0.22s (0.2,0,0,1)`, from `opacity: 0; translateY(6px)` to identity, start on the click
-    // of the tab: Speed & Pitch to Audio FX. The card is at rest.
+    // of the title: Speed & Pitch to Audio FX.
     // Expected values (panel opacity, `translateY` in CSS px):
     //   0 ms: 0, 6; 55 ms: 0.607, 2.36; 110 ms: 0.878, 0.73; 165 ms: 0.975, 0.15; 220 ms and after: 1, 0 (identical to 32c).
     MotionScene {
@@ -4672,15 +4608,14 @@ fn cover_theme_change(app: &mut App, t0: Instant, lag_ms: u64) {
   go(app, Screen::Liked);
   app.settings.theme_mode = ThemeMode::Auto;
   app.settings.theme_intensity = 25;
-  app.theme = ActiveTheme::from_cover(Rgb::new(0, 128, 152), &app.settings);
-  let (body, play) = theme_fade_targets(&app.theme);
-  app.theme_fade = ThemeFade::at(body, play);
+  let shown = ActiveTheme::from_cover(Rgb::new(0, 128, 152), &app.settings).scheme;
   app.settings.theme_intensity = 56;
   app.theme = ActiveTheme::from_cover(Rgb::new(224, 16, 0), &app.settings);
-  let (body, play) = theme_fade_targets(&app.theme);
+  let start = t0 + Duration::from_millis(lag_ms);
+  app.theme_fade.enabled = true;
   app
     .theme_fade
-    .set(body, play, t0 + Duration::from_millis(lag_ms));
+    .start(shown, app.theme.scheme, start, motion::THEME_COVER);
 }
 
 fn waiting_play(app: &mut App) {
@@ -4976,6 +4911,7 @@ fn write_motion_snapshots(size: Size) {
         app.playbar_motion = Default::default();
       }
       app.now = t0 + Duration::from_millis(t);
+      app.sync_theme(app.now);
       let name = format!("{}-t{t:03}", scene.name);
       if scene.name.starts_with("55") {
         render_lyrics_frame(&mut app, &name, size);

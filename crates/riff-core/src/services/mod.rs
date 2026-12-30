@@ -7,10 +7,10 @@ use crate::net::{self, Http};
 use crate::privacy::clean_url;
 use crate::reply::{CoreResult, Method, Params, json_response, text_response};
 use crate::util::{
-  clean_track_id, encode_uri_component, fetch_itunes_json, get_track_normalized_key,
-  http_get_json_reached, is_spam_or_unofficial, is_text_explicit, is_truthy, lyrics_key,
-  normalize_number_value, now_millis, parse_duration_seconds, read_json_map, strip_youtube_topic,
-  upgrade_artwork_url, value_to_string, write_json_map,
+  clean_track_id, cover_candidates, encode_uri_component, fetch_itunes_json,
+  get_track_normalized_key, http_get_json_reached, is_spam_or_unofficial, is_text_explicit,
+  is_truthy, lyrics_key, normalize_number_value, now_millis, parse_duration_seconds, read_json_map,
+  strip_youtube_topic, value_to_string, write_json_map,
 };
 use crate::{config, logging, paths};
 use regex::Regex;

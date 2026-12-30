@@ -319,7 +319,6 @@ impl App {
       settings.adv_open = kept.adv_open;
       settings.ytm_account = kept.ytm_account;
       settings.ytm_daily = kept.ytm_daily;
-      settings.private_listening = kept.private_listening;
       settings.proxy_list.clone_from(&kept.proxy_list);
       settings.proxy_enabled = kept.proxy_enabled;
       settings.proxy_active.clone_from(&kept.proxy_active);
@@ -357,11 +356,6 @@ impl App {
       self.taste_restored(taste);
     }
     self.taste_replaced();
-    // The statistics it would give back were replaced.
-    if let Some(listen) = &mut self.listen {
-      listen.stat_before = None;
-      listen.month = None;
-    }
     // It points into the history that was replaced.
     self.history_added = None;
     self.data_replaced();

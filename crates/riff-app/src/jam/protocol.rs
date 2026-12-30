@@ -787,6 +787,7 @@ pub enum Op {
     uid: u64,
     to: u32,
   },
+  /// Sent by the versions up to 1.0.0, without effect since.
   Clear,
   Shuffle {
     on: bool,

@@ -12,7 +12,6 @@ use crate::app::{App, Message};
 use crate::i18n::I18n;
 use crate::images::{ImageKey, SIZE_HERO};
 use crate::library::{ArtistToken, split_artist_tokens};
-use crate::theme::tokens;
 use crate::theme::tokens::album_detail as metrics;
 use crate::theme::tokens::home as page;
 use crate::theme::{fonts, icons};
@@ -523,7 +522,7 @@ fn content_height(app: &App, cover_side: Option<f32>) -> f32 {
   let list = if view.loading || view.error.is_some() {
     2.0 * metrics::LOADER_PADDING_Y + metrics::LOADER_SIZE
   } else {
-    app.list_len(ListId::Album) as f32 * (metrics::ROW_HEIGHT + tokens::track_row::LIST_GAP) + more
+    app.list_len(ListId::Album) as f32 * app.ui.row_height(ListId::Album) + more
   };
   let body = cover_side.map_or(list, |side| {
     list.max(metrics::SIDE_HEIGHT_ESTIMATE - SIDE_INNER + side)

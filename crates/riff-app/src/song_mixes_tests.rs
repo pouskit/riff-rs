@@ -571,14 +571,16 @@ fn a_filled_profile_without_an_account_asks_nothing_for_the_row() {
   effects.extend(send(&mut app, radio, &dir));
   assert!(app.player.radio && app.player.my_wave);
   assert!(asks_nothing(&effects), "{effects:?}");
-  let mut covers = Vec::new();
-  crate::screens::home::song_cover_urls(&app, &mut covers);
-  assert!(!covers.is_empty());
-  assert!(
-    covers
-      .iter()
-      .all(|url| url.is_empty() || url.ends_with("&disk=1"))
-  );
+  // Only the covers of the songs on screen.
+  let covers = |app: &App| {
+    let mut urls = Vec::new();
+    crate::screens::home::song_cover_urls(app, &mut urls);
+    urls
+  };
+  assert!(covers(&app).is_empty());
+  let seen = UiMessage::HomeRowSeen(crate::ui::HomeRow::Songs, true);
+  send(&mut app, Message::Ui(seen), &dir);
+  assert!(!covers(&app).is_empty());
 }
 
 #[test]
@@ -684,7 +686,6 @@ fn an_account_that_fails_hands_over_to_the_engine() {
     serial: 1,
     token: Some(token),
     by_itself: false,
-    private: false,
   });
   app.settings.ytm_account = true;
   let effects = app.ytm_visited(1, Err(PageError::Changed));
