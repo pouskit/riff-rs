@@ -7,7 +7,8 @@ use crate::listen_stats::ListenStats;
 use crate::taste::{self, Proposal, song_id};
 use crate::update::toast_effect;
 use crate::user_data::{
-  SONG_MIX_MAX, SOURCE_TASTE, STARTER_ARTISTS_MAX, SongMixes, StarterArtist, Track, UserData,
+  SONG_MIX_MAX, SOURCE_LOCAL, SOURCE_TASTE, STARTER_ARTISTS_MAX, SongMixes, StarterArtist, Track,
+  UserData,
 };
 use riff_core::discovery::{LikedWorks, base_track_key};
 use riff_core::util::{get_track_normalized_key, strip_youtube_topic};
@@ -238,7 +239,7 @@ impl Job {
     let (tracks, because) = assemble(&self.seeds, pages, &self.rules);
     SongMixes {
       day: Some(self.day),
-      source: Some("local".to_string()),
+      source: Some(SOURCE_LOCAL.to_string()),
       refresh: self.refresh,
       tracks,
       because,

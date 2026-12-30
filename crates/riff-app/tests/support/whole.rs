@@ -696,6 +696,10 @@ fn erase(walk: &mut Walk) {
   let archive = std::fs::read_to_string(walk.dir.join("listen-log-archive.json"));
   assert!(!archive.unwrap_or_default().contains("whole0"));
   walk.home();
+  assert!(
+    !walk.shows("Because you listened to"),
+    "drawn from what is gone"
+  );
   walk.show("home-cleared");
   walk.sent_nothing("cleared");
 }

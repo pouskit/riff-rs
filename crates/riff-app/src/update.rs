@@ -27,8 +27,8 @@ use crate::ui::{
 };
 use crate::undo::Undo;
 use crate::user_data::{
-  AlbumKind, DailyMix, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_TASTE, SavedAlbum, SongMixes, SortMode,
-  Track, UserData, is_youtube_id,
+  AlbumKind, DailyMix, MAX_TRACK_SECS, SONG_MIX_MAX, SOURCE_LOCAL, SOURCE_TASTE, SavedAlbum,
+  SongMixes, SortMode, Track, UserData, is_youtube_id,
 };
 use crate::what_follows::{Goal, rank_page};
 use crate::widgets::list_focus::RowKey;
@@ -1004,14 +1004,18 @@ impl App {
       self.clear_listen_log(),
     ];
     effects.extend(self.neighbours_clear());
-    // The mixes drawn from those listens leave the disk with them, shown again or not.
+    // The mixes and "For you", drawn from those listens and named after their artists, leave the disk with them,
+    // shown again or not.
     let mixes = self.data.daily_mixes.is_some();
+    let drawn = |row: &mut SongMixes| row.source.as_deref() != Some(SOURCE_LOCAL);
+    let row = self.data.song_mixes.take_if(drawn).is_some();
+    let waiting = self.data.ytm_sync.home.next_row.take().is_some();
     effects.push(self.taste_clear());
     // Once all is gone: the page also shows the hours of the log and what the engine learned.
     if self.screen == Screen::Listening {
       self.refresh_listening();
     }
-    if mixes {
+    if mixes || row || waiting {
       effects.push(self.data_changed());
     }
     effects.extend(self.lastfm_history_reset());

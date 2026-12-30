@@ -769,6 +769,8 @@ pub struct DailyMixes {
 pub const SONG_MIX_MAX: usize = 24;
 /// `source` of a "For you" row found by the recommendation engine, without any request.
 pub const SOURCE_TASTE: &str = "taste";
+/// `source` of a row made of the radios of the artists picked on the home card.
+pub const SOURCE_LOCAL: &str = "local";
 
 /// The "For you" row of `day`. riff-rs-specific key, omitted while absent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
