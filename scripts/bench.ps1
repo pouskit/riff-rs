@@ -8,7 +8,9 @@
 #   .\scripts\bench.ps1 -RsExe .\target\release\riff-app.exe -RiffExe <copy of Riff.exe> -Fixture <dir> -Work <dir> -Out <dir>
 #   .\scripts\bench.ps1 -RsExe ... -Only size,ram-idle -IdleRuns 1 -IdleWait 10       (short trial)
 #
-# Measures (-Only): size, ram-idle, startup, ram-play, cpu, search, scroll, latency.
+# Measures (-Only): size, ram-idle, startup, ram-play, cpu, search, scroll, latency, and ram-profile, which needs
+# -ProfileCopy and is not run by default:
+#   .\scripts\bench.ps1 -RsExe ... -Fixture . -Work <dir> -Out <dir> -Only ram-profile -ProfileCopy <copy of a data folder>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)][string]$RsExe,
@@ -18,7 +20,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Fixture,
   [Parameter(Mandatory = $true)][string]$Work,
   [Parameter(Mandatory = $true)][string]$Out,
-  [ValidateSet('size', 'ram-idle', 'startup', 'ram-play', 'cpu', 'search', 'scroll', 'latency', 'latency-online')]
+  [ValidateSet('size', 'ram-idle', 'startup', 'ram-play', 'cpu', 'search', 'scroll', 'latency', 'latency-online', 'ram-profile')]
   [string[]]$Only = @('size', 'ram-idle', 'startup', 'ram-play', 'cpu', 'search', 'scroll', 'latency', 'latency-online'),
   # Commit of riff-rs the exe was built from (the worktree HEAD does not match the build once it moves).
   [string]$RsCommit = '',
@@ -41,6 +43,12 @@ param(
   [int]$ScrollRuns = 3,
   [int]$ScrollTracks = 5000,
   [int]$LatencyTrials = 5,
+  # RAM with a used profile: a copy of a data folder (settings, lists, covers), never the live one. It is copied again for
+  # each launch, muted and cut from Discord and Last.fm. Over a limit, the script ends with the exit code 1.
+  [string]$ProfileCopy = '',
+  [int]$ProfileRuns = 3,
+  [int]$OpenLimitMB = 160,
+  [int]$TrayLimitMB = 60,
   # Install folder of Riff and its installer, read for their size only.
   [string]$RiffInstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Riff'),
   [string]$RiffInstaller = (Join-Path $env:USERPROFILE 'Downloads\riff-44.1.1-win-x64.exe'),
@@ -246,6 +254,8 @@ $labels = [ordered]@{
   'idle-cpu'       = 'Idle CPU (median)'
   'startup'        = 'Startup to first render'
   'ram-play'       = 'Playback RAM (' + $PlaySeconds + ' s)'
+  'ram-open'       = 'RAM with a used profile, maximized window, playing (limit ' + $OpenLimitMB + ' MB)'
+  'ram-tray'       = 'RAM with a used profile, notification area, playing (limit ' + $TrayLimitMB + ' MB)'
   'search'         = 'Search time (median)'
   'search-uncached' = 'Search time, distinct queries (median)'
   'scroll'         = 'Scrolling 5,000 tracks (p95)'
@@ -595,6 +605,72 @@ function Measure-Latency {
   }
 }
 
+# Private Working Set of the process tree, as in the Memory column of the Task Manager: median of three samples.
+function Get-TreeRam([int]$RootId, [datetime]$Since) {
+  $values = foreach ($sample in 1..3) {
+    if ($sample -gt 1) { Start-Sleep -Seconds 1 }
+    $ids = @(Get-Descendants $RootId $Since)
+    $sum = [double]0
+    foreach ($c in Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Property IDProcess, WorkingSetPrivate) {
+      if ($ids -contains [int]$c.IDProcess) { $sum += [double]$c.WorkingSetPrivate }
+    }
+    $sum / 1MB
+  }
+  return Get-Median $values
+}
+
+function Copy-UsedProfile([string]$Root) {
+  if (Test-Path $Root) { Remove-Item -Recurse -Force $Root -Confirm:$false }
+  $iso = Enter-Isolation $Root
+  Copy-Item (Join-Path $ProfileCopy '*') $iso.Data -Recurse -Force
+  $path = Join-Path $iso.Data 'native-settings.json'
+  $settings = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
+  $wanted = @{ discordRpc = $false; lastfmEnabled = $false; updateCheck = $false; trayOnClose = $true }
+  foreach ($name in $wanted.Keys) { $settings | Add-Member -NotePropertyName $name -NotePropertyValue $wanted[$name] -Force }
+  # The desktop of whoever runs the bench stays as it is.
+  if ($settings.wallpaperSync) { $settings.wallpaperSync | Add-Member -NotePropertyName enabled -NotePropertyValue $false -Force }
+  [System.IO.File]::WriteAllText($path, ($settings | ConvertTo-Json -Depth 20), $utf8)
+  $path = Join-Path $iso.Data 'user-data.json'
+  $data = [System.IO.File]::ReadAllText($path) -replace '("volume":\s*)[\d.]+', '${1}0' -replace '("muted":\s*)false', '${1}true'
+  [System.IO.File]::WriteAllText($path, $data, $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $iso.Data 'window-state.json'), ($windowState -replace '"isMaximized":false', '"isMaximized":true'), $utf8)
+}
+
+function Measure-RamProfile {
+  $method = "Copy of a used data folder, muted, wallpaper sync off, maximized window; the playback of the last session resumes. Private Working Set of the process tree 25 s after the launch, then 15 s after the window is closed to the notification area. Median of $ProfileRuns launches."
+  $open = New-Object 'System.Collections.Generic.List[double]'
+  $tray = New-Object 'System.Collections.Generic.List[double]'
+  Invoke-Measure 'ram-open' 'rs' 'MB' $method {
+    if (-not $ProfileCopy) { throw '-ProfileCopy not given' }
+    $live = Join-Path $env:LOCALAPPDATA 'Riff (natif)'
+    if ((Resolve-Path $ProfileCopy).Path.TrimEnd('\') -eq $live) { throw 'this is the live data folder: give a copy' }
+    for ($run = 1; $run -le $ProfileRuns; $run++) {
+      Copy-UsedProfile (Join-Path $Work 'profile-rs')
+      $launched = (Get-Date).AddSeconds(-1)
+      $p = Start-Process -FilePath $script:meta.rs.exe -PassThru
+      try {
+        Start-Sleep -Seconds 25
+        $open.Add((Get-TreeRam $p.Id $launched))
+        $p.Refresh()
+        if (-not $p.CloseMainWindow()) { throw "run $run : no window to close" }
+        Start-Sleep -Seconds 15
+        if ($p.HasExited) { throw "run $run : riff-app quit instead of going to the notification area" }
+        $tray.Add((Get-TreeRam $p.Id $launched))
+        Write-Host ("ram-profile run {0}: open {1:N1} MB, notification area {2:N1} MB" -f $run, $open[-1], $tray[-1])
+      } finally {
+        Stop-Tree $p.Id $launched
+        Exit-Isolation
+      }
+    }
+    foreach ($m in @('ram-open', $open, $OpenLimitMB), @('ram-tray', $tray, $TrayLimitMB)) {
+      $median = Get-Median $m[1].ToArray()
+      $met = $median -le $m[2]
+      Add-Result $m[0] 'rs' 'MB' $m[1].ToArray() $median $method $(if ($met) { 'limit met' } else { 'over the limit' })
+      if (-not $met) { $script:overLimit = $true; Write-Warning "$($m[0]): $([math]::Round($median, 1)) MB, limit $($m[2]) MB" }
+    }
+  }
+}
+
 function Measure-Startup {
   $rsMethod = "Launch with --t0 (Unix time in ms taken just before Start-Process) and --startup-log: the application records the time at the second presented frame (upper bound of the first content), then quits. Median of $StartupRuns launches, empty profile, 1280 x 800 window."
   $riffMethod = "Riff has no measurable second frame: time between the launch (same Unix clock) and the first-contentful-paint of index.html (timeOrigin + FCP read through the debugging protocol, open port), first render of the shell, not the lists or covers. Median of $StartupRuns launches, empty profile, 1280 x 800 window."
@@ -660,6 +736,7 @@ try {
       'scroll' { Measure-Scroll }
       'search' { Measure-Search }
       'latency' { Measure-Latency }
+      'ram-profile' { Measure-RamProfile }
       default { Write-Warning "measure '$name' not implemented yet" }
     }
   }
@@ -670,3 +747,4 @@ finally {
   Write-Outputs
   Write-Host "results: $(Join-Path $Out 'bench-results.json')"
 }
+if ($script:overLimit) { exit 1 }
