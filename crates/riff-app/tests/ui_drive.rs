@@ -2684,8 +2684,8 @@ fn backups() {
 
   d.send(Message::Manage(ManageMessage::BackupsListed(copies)));
   d.snap("storage-page");
-  assert!(shows(&mut d, "568 likes, 12 playlists · Before an import"));
-  assert!(shows(&mut d, "1 like, 12 playlists · Before an update"));
+  assert!(shows(&mut d, "568 liked songs, 12 playlists · Before an import"));
+  assert!(shows(&mut d, "1 liked song, 12 playlists · Before an update"));
   assert!(shows(&mut d, "2026-03-01, 08:05"));
   d.take_effects();
   d.click_text_nth("Restore", 1);
