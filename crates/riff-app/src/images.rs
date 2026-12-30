@@ -1,11 +1,13 @@
 //! Covers: bounded memory cache, asynchronous loading through the core, decoding at display size.
 
 use crate::backend::{Backend, LOCAL_BASE_URL, local_url};
+use iced::advanced::image::{Allocation, Renderer};
 use iced::widget::image::Handle;
 use image::imageops::FilterType;
 use riff_core::net::allowlist::is_cover_host;
 use riff_core::util::cover_candidates;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +18,15 @@ pub const BUDGET_BYTES: usize = 64 * 1024 * 1024;
 /// Memory kept for the images it no longer asks for: going back to the page before shows its covers at once.
 pub const OFF_SCREEN_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IN_FLIGHT: usize = 6;
+/// Covers sent to the graphics card per frame, each a short wait on the UI thread. More than [`MAX_IN_FLIGHT`]: a frame
+/// takes all that arrived since the one before.
+pub const UPLOADS_PER_FRAME: usize = 8;
+/// Same before the first frame of a window: nothing moves yet, and the covers loaded while it opened come all at once.
+pub const UPLOADS_AT_START: usize = 64;
+/// From this size, iced sends an image from a thread of its own.
+const OFF_THREAD_BYTES: usize = 2 * 1024 * 1024;
+/// Quality of the covers kept compressed, without subsampling: the difference does not show.
+const PACKED_QUALITY: u8 = 95;
 /// Waits before a failed image is asked again: first, second, then every following failure.
 /// The last one matches the core, which keeps a cover host dead for 10 minutes.
 const RETRY_DELAYS: [Duration; 3] = [
@@ -84,12 +95,34 @@ pub struct Decoded {
   pub rgba: Vec<u8>,
 }
 
+/// Place of a cover in the texture iced shares between the images, kept as long as this lives.
+#[derive(Debug, Clone)]
+struct Texture {
+  window: u64,
+  _allocation: Allocation,
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
   handle: Handle,
+  /// The same cover compressed, under the same identifier: takes the place of `handle` once there is a texture.
+  packed: Option<Handle>,
+  texture: RefCell<Option<Texture>>,
   size: (u32, u32),
+  /// Size of its pixels, in memory or in the texture.
   bytes: usize,
   used: u64,
+}
+
+impl Entry {
+  /// iced finds an image by its identifier, whatever the handle holds: the pixels are not needed any more.
+  fn drop_pixels(&mut self) {
+    if self.texture.get_mut().is_some()
+      && let Some(packed) = self.packed.take()
+    {
+      self.handle = packed;
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -149,6 +182,7 @@ impl ImageCache {
   /// A failed image is returned again once its delay has passed: there is no timer, only
   /// a later request that still wants it.
   pub fn request(&mut self, wanted: &[ImageKey], now: Instant) -> Vec<ImageKey> {
+    self.entries.values_mut().for_each(Entry::drop_pixels);
     self.clock += 1;
     self.wanted_clock = self.clock;
     let budget = self.budget.unwrap_or(BUDGET_BYTES);
@@ -188,16 +222,25 @@ impl ImageCache {
 
   /// Keeps a decoded image, then evicts until the budget is met. The most recent image stays.
   pub fn insert(&mut self, key: ImageKey, decoded: Decoded) {
+    self.insert_packed(key, decoded, None);
+  }
+
+  /// Same for a cover that may also come compressed ([`pack`]): its pixels then leave the memory once they are in a
+  /// texture.
+  pub fn insert_packed(&mut self, key: ImageKey, decoded: Decoded, jpeg: Option<Vec<u8>>) {
     self.in_flight.remove(&key);
     self.failed.remove(&key);
     self.clock += 1;
     let bytes = decoded.rgba.len();
     let size = (decoded.width, decoded.height);
     let handle = Handle::from_rgba(decoded.width, decoded.height, decoded.rgba);
+    let packed = jpeg.map(|jpeg| Handle::Bytes(handle.id(), jpeg.into()));
     if let Some(old) = self.entries.insert(
       key,
       Entry {
         handle,
+        packed,
+        texture: RefCell::default(),
         size,
         bytes,
         used: self.clock,
@@ -207,6 +250,45 @@ impl ImageCache {
     }
     self.total += bytes;
     self.evict();
+  }
+
+  /// Sends to `renderer`, which draws `window`, at most `limit` covers it does not hold yet, and returns their number.
+  /// `load_image` waits for each copy, so that they all go through the same staging buffer. Left to the drawing, each
+  /// cover of a frame needs a buffer that iced never frees.
+  pub fn upload(
+    &self,
+    renderer: &impl Renderer<Handle = Handle>,
+    window: u64,
+    limit: usize,
+  ) -> usize {
+    let mut sent = 0;
+    for entry in self.entries.values() {
+      let mut texture = entry.texture.borrow_mut();
+      let held = texture.as_ref().is_some_and(|held| held.window == window);
+      if held || entry.bytes >= OFF_THREAD_BYTES {
+        continue;
+      }
+      if sent == limit {
+        break;
+      }
+      sent += 1;
+      let mut loaded = renderer.load_image(&entry.handle);
+      if let Some(packed) = &entry.packed {
+        // The first allocation holds the pixels: a second one, of the same texture, does not.
+        drop(loaded);
+        loaded = renderer.load_image(packed);
+      }
+      match loaded {
+        Ok(allocation) => {
+          *texture = Some(Texture {
+            window,
+            _allocation: allocation,
+          });
+        }
+        Err(reason) => tracing::debug!(%reason, "cover texture"),
+      }
+    }
+    sent
   }
 
   /// An unreadable image is asked again after a growing delay, see `request`.
@@ -302,6 +384,31 @@ impl ImageCache {
       off_screen -= entry.bytes;
     }
   }
+}
+
+/// Compresses a cover of the lists and cards, about 10 KB for a card. `None`: another size, or transparent parts, which
+/// JPEG would fill.
+#[must_use]
+pub fn pack(decoded: &Decoded, size: u32) -> Option<Vec<u8>> {
+  let pixels = decoded.rgba.as_chunks::<4>().0;
+  if !SQUARE_SIZES.contains(&size) || pixels.iter().any(|pixel| pixel[3] != u8::MAX) {
+    return None;
+  }
+  let rgb: Vec<u8> = pixels
+    .iter()
+    .flat_map(|&[red, green, blue, _]| [red, green, blue])
+    .collect();
+  let mut jpeg = Vec::new();
+  image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, PACKED_QUALITY)
+    .encode(
+      &rgb,
+      decoded.width,
+      decoded.height,
+      image::ExtendedColorType::Rgb8,
+    )
+    .ok()?;
+  jpeg.shrink_to_fit();
+  Some(jpeg)
 }
 
 /// Decodes and shrinks to `size` pixels. A picture up to 16:9 is shown cut to a square: `size` is its smaller side, so
@@ -763,6 +870,24 @@ pub async fn load(backend: Arc<Backend>, key: ImageKey) -> Result<Decoded, Strin
   .await
 }
 
+/// Same as [`load`], with the compressed cover when it has one.
+///
+/// # Errors
+/// Same as [`load`].
+pub async fn load_packed(
+  backend: Arc<Backend>,
+  key: ImageKey,
+) -> Result<(Decoded, Option<Vec<u8>>), String> {
+  let size = key.size;
+  let decoded = load(backend, key).await?;
+  tokio::task::spawn_blocking(move || {
+    let jpeg = pack(&decoded, size);
+    (decoded, jpeg)
+  })
+  .await
+  .map_err(|err| err.to_string())
+}
+
 /// Smaller than this, what YouTube sends in place of a size it does not have (120 x 90).
 const LEAST_FULL: u32 = 100;
 
@@ -1060,6 +1185,42 @@ mod tests {
     let square = padded((1400, 1400), (0, 0, 1400, 1400));
     let large = decode(&square, 1200).unwrap();
     assert_eq!((large.width, large.height), (1200, 1200));
+  }
+
+  #[test]
+  fn a_packed_cover_looks_the_same_and_a_transparent_one_stays_whole() {
+    let side = SIZE_GRID;
+    // Slow colors, a hard edge and fine lines: what a cover is made of.
+    let picture = image::RgbaImage::from_fn(side, side, |x, y| {
+      let line = if y % 16 == 0 { 40 } else { 0 };
+      if x < side / 2 {
+        image::Rgba([(x / 2) as u8, (y / 2) as u8, 90 + line, 255])
+      } else {
+        image::Rgba([220 - line, 60, (y / 2) as u8, 255])
+      }
+    });
+    let mut decoded = Decoded {
+      width: side,
+      height: side,
+      rgba: picture.into_raw(),
+    };
+    let jpeg = pack(&decoded, side).expect("opaque");
+    assert!(jpeg.len() * 8 < decoded.rgba.len(), "{} bytes", jpeg.len());
+    let back = image::load_from_memory(&jpeg).unwrap().into_rgba8();
+    let error: f64 = back
+      .iter()
+      .zip(&decoded.rgba)
+      .map(|(a, b)| f64::from(a.abs_diff(*b)).powi(2))
+      .sum::<f64>()
+      / decoded.rgba.len() as f64;
+    let psnr = 10.0 * (255.0f64.powi(2) / error).log10();
+    assert!(psnr > 40.0, "{psnr} dB");
+    assert!(
+      pack(&decoded, SIZE_CARD).is_none(),
+      "the backgrounds read it"
+    );
+    decoded.rgba[3] = 0;
+    assert!(pack(&decoded, side).is_none());
   }
 
   #[test]

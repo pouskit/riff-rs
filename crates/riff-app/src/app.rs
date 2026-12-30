@@ -58,6 +58,7 @@ use crate::visuals::settings::MiniWindow;
 use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
+use crate::widgets::cover_textures::cover_textures;
 use crate::widgets::dialog::{self, Dialog};
 use crate::widgets::list_focus::{self, Reveal, RowKey};
 use crate::widgets::menu::{self, Menu};
@@ -192,6 +193,8 @@ pub enum Message {
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`).
   ToastHover(u64, bool, Instant),
   ImageLoaded(ImageKey, Result<Arc<images::Decoded>, String>),
+  /// Same for a cover that also comes compressed.
+  PackedLoaded(ImageKey, Arc<(images::Decoded, Vec<u8>)>),
   Escape,
   FocusMove {
     back: bool,
@@ -1361,6 +1364,11 @@ impl App {
         }
         Vec::new()
       }
+      Message::PackedLoaded(key, loaded) => {
+        let (decoded, jpeg) = Arc::unwrap_or_clone(loaded);
+        self.images.insert_packed(key, decoded, Some(jpeg));
+        Vec::new()
+      }
       Message::Lyrics(message) => self.update_lyrics(message),
       Message::Share(message) => self.update_share(message),
       Message::BlurReady(key, decoded) => {
@@ -1761,6 +1769,7 @@ impl App {
         | Message::WindowResized(_)
         | Message::BlurReady(..)
         | Message::ImageLoaded(..)
+        | Message::PackedLoaded(..)
         | Message::ToastExpired(_)
         | Message::ToastTimeout(..)
         | Message::ToastHover(..)
@@ -2230,6 +2239,8 @@ impl App {
   pub fn view(&self) -> Element<'_, Message> {
     let content =
       crate::motion::with_view_scope(&self.ui.controls, self.now, || self.view_content());
+    // First, so that the covers have their texture before the page measures and draws them.
+    let content = column![cover_textures(&self.images), content];
     zoom_wheel(content, |step| {
       Message::Settings(SettingsMessage::Zoom(step))
     })
@@ -3195,8 +3206,11 @@ impl Program {
     for key in self.app.images.request(&wanted, Instant::now()) {
       let backend = Arc::clone(&self.backend);
       tasks.push(Task::future(async move {
-        let result = images::load(backend, key.clone()).await;
-        Message::ImageLoaded(key, result.map(Arc::new))
+        match images::load_packed(backend, key.clone()).await {
+          Ok((decoded, Some(jpeg))) => Message::PackedLoaded(key, Arc::new((decoded, jpeg))),
+          Ok((decoded, None)) => Message::ImageLoaded(key, Ok(Arc::new(decoded))),
+          Err(reason) => Message::ImageLoaded(key, Err(reason)),
+        }
       }));
     }
     for job in self.app.take_blur_jobs() {

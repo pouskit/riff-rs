@@ -1,6 +1,7 @@
 //! Base components: visible keyboard focus, Tab, Enter, Space and Escape on each.
 
 pub mod button;
+pub mod cover_textures;
 pub mod dialog;
 pub mod focus;
 pub mod hover;
