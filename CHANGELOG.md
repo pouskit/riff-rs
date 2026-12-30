@@ -5,6 +5,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **New version announced on the home:** Riff asks GitHub for the latest release once per launch and shows a closable notice when there is a newer one, with "Install" on Windows and the release page elsewhere. Nothing is downloaded or installed without a click.
 - **Right now:** the first row of the home shows 24 songs you know, in columns of four with the reason of each, chosen on your computer for the time of day. It changes when you come back to it after an hour, or at once with "Refresh"; it can be moved or hidden like the other home sections.
 - **Mixes drawn here:** the "Daily Mixes" row opens on three cards, the mix of the time of day ("Morning mix" and so on), "On repeat" and "Rediscover", then one mix per kind of music you listen to, six at most, named after its artists. None holds a song "Right now" shows. They are drawn on your computer, without any request, and also work without network.
 - **Why this song?** in the menu of a song Riff proposes, with "Not now" (not at this time of day) and "Less like this", for 30 days, with "Undo". "Your listening" shows what Riff has learned: your hours, your habits, and the songs you turned away, each with "Propose again".
@@ -51,6 +52,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Downloads** go to a `Riff` folder in the Music folder of the system instead of `D:\Downloads`. A folder you chose stays, and so does the former one when it already holds titles downloaded by Riff. When the Music folder cannot be written, the first download asks for a folder.
 - **Volume without effect:** a sound that no setting raises now leaves Riff as it is in the file. The output limiter ran all the time and added 1.14 dB: everything is a little quieter than before. It still comes in as soon as an effect, the equalizer, the rain or a positive gain would saturate.
 - **SoundCloud:** the AAC stream at 160 kbit/s is preferred over the MP3 at 128 kbit/s; the MP3 stays the fallback, and what a shared link uses.
 - **Audio quality:** two choices, "Data saver" and "Best quality" (the default). "Medium" and "High" played the same stream.
