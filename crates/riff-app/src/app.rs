@@ -3206,7 +3206,9 @@ impl Program {
     for key in self.app.images.request(&wanted, Instant::now()) {
       let backend = Arc::clone(&self.backend);
       tasks.push(Task::future(async move {
-        match images::load_packed(backend, key.clone()).await {
+        let loaded = images::load_packed(backend, key.clone()).await;
+        crate::system::heap::give_back_after_burst();
+        match loaded {
           Ok((decoded, Some(jpeg))) => Message::PackedLoaded(key, Arc::new((decoded, jpeg))),
           Ok((decoded, None)) => Message::ImageLoaded(key, Ok(Arc::new(decoded))),
           Err(reason) => Message::ImageLoaded(key, Err(reason)),
@@ -3306,6 +3308,7 @@ impl Program {
     self.system.main_window_closed();
     self.app.images.clear();
     window::close(self.main_window)
+      .chain(Task::future(async { crate::system::heap::give_back_after_burst() }).discard())
   }
 
   /// Opens a window in the place of the closed one.
