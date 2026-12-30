@@ -1427,7 +1427,7 @@ fn the_home_loads_after_the_first_screen_only_once() {
   });
   let asked = songs_asked(&app);
   assert!(asked.is_some());
-  assert!(!asks(&effects, "/api/vibe"));
+  assert!(!asks(&effects, "/api/radio"));
   assert!(effects.iter().any(|effect| matches!(
     effect,
     Effect::CoreJson {

@@ -539,9 +539,9 @@ fn radios(effects: &[Effect]) -> Vec<&Job> {
 /// No request of "For you" among `effects`.
 fn asks_nothing(effects: &[Effect]) -> bool {
   radios(effects).is_empty()
-    && !effects.iter().any(|effect| {
-      matches!(effect, Effect::CoreJson { path, .. } if ["/api/radio", "/api/vibe"].contains(path))
-    })
+    && !effects
+      .iter()
+      .any(|effect| matches!(effect, Effect::CoreJson { path, .. } if *path == "/api/radio"))
 }
 
 fn row_ids(app: &App) -> Vec<String> {

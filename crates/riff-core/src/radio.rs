@@ -102,19 +102,15 @@ impl Request {
   }
 }
 
-/// What the caller of a radio refuses, on top of the `avoid` lists.
-pub(crate) type Reject<'a> = &'a (dyn Fn(&Value) -> bool + Send + Sync);
-
 /// Seed removal, duplicate removal and user "avoid" lists, applied to every source.
-struct Filter<'a> {
-  reject: Option<Reject<'a>>,
+struct Filter {
   seed_key: Option<String>,
   avoid_keys: HashSet<String>,
   avoid_artists: HashSet<String>,
   limit: usize,
 }
 
-impl<'a> Filter<'a> {
+impl Filter {
   fn new(req: &Request) -> Self {
     let strings = |key: &str| -> Vec<&str> {
       req
@@ -130,7 +126,6 @@ impl<'a> Filter<'a> {
         .unwrap_or_default()
     };
     Self {
-      reject: None,
       seed_key: (!req.artist.is_empty() && !req.title.is_empty())
         .then(|| base_track_key(&req.artist, &req.title)),
       // Ids are tested with the keys (`is_candidate_avoided`).
@@ -177,7 +172,6 @@ impl<'a> Filter<'a> {
         || seen_ids.contains(&id)
         || seen_keys.contains(&key)
         || is_candidate_avoided(&track, &self.avoid_keys, &self.avoid_artists)
-        || self.reject.is_some_and(|reject| reject(&track))
       {
         continue;
       }
@@ -300,21 +294,6 @@ pub async fn radio_tracks(core: &Core, params: Params) -> CoreResult {
   reply(seed_id.as_deref(), next, tracks)
 }
 
-/// The radio of a seed inside another route: same steps as `/api/radio`, tracks only. `reject` counts before a
-/// page is taken as new, so that a radio already heard is followed to its next pages.
-pub(crate) async fn seed_radio(core: &Core, payload: &Value, reject: Reject<'_>) -> Vec<Value> {
-  let req = Request::parse(payload);
-  let filter = Filter {
-    reject: Some(reject),
-    ..Filter::new(&req)
-  };
-  let mut seed_id = req.video_id.clone();
-  radio_search(core, &req, &filter, &mut seed_id)
-    .await
-    .map(|(tracks, _)| tracks)
-    .unwrap_or_default()
-}
-
 /// One page of the radio.
 async fn next_page(core: &Core, token: &str) -> Option<Page> {
   let doc = ytm_next_request(
@@ -330,7 +309,7 @@ async fn next_page(core: &Core, token: &str) -> Option<Page> {
 /// New tracks of this page or, if it only has known ones, of the pages after it.
 async fn first_new_tracks(
   core: &Core,
-  filter: &Filter<'_>,
+  filter: &Filter,
   seed_id: Option<&str>,
   mut page: Page,
   max_known_pages: usize,
@@ -353,7 +332,7 @@ async fn first_new_tracks(
 /// One page and one radio: the radio list of the artist or, without one, the radio of the first song of their page.
 async fn chosen_artist_radio(
   core: &Core,
-  filter: &Filter<'_>,
+  filter: &Filter,
   artist_id: &str,
   known_pages: usize,
 ) -> Option<Page> {
@@ -374,7 +353,7 @@ async fn chosen_artist_radio(
 async fn radio_search(
   core: &Core,
   req: &Request,
-  filter: &Filter<'_>,
+  filter: &Filter,
   seed_id: &mut Option<String>,
 ) -> Option<Page> {
   // (a) Next page of a radio already started; an expired token falls through to the initial call.

@@ -1,18 +1,13 @@
-//! Discovery: song matching, name keys, liked works and `/api/vibe`.
+//! Discovery: song matching, name keys and liked works.
 
-use crate::core::{Core, MAX_BODY_BYTES};
-use crate::radio::{RADIO_DEADLINE, seed_radio};
-use crate::reply::{CoreResult, Params, json_response};
+use crate::core::Core;
 use crate::services::search::{
   YTM_SONGS_PARAMS, direct_youtube_search, parse_ytm_songs, ytm_search_request,
 };
-use crate::services::ytm_radio::is_video_id;
 use crate::util::{
-  base_title, collapse_alnum_spaces, get_track_normalized_key, is_truthy, now_millis, random_f64,
+  base_title, collapse_alnum_spaces, get_track_normalized_key, is_truthy, now_millis,
   strip_youtube_topic,
 };
-use futures_util::future::BoxFuture;
-use futures_util::{FutureExt, StreamExt, stream};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -110,15 +105,6 @@ impl LikedWorks {
       .iter()
       .any(|(title, artist)| words.contains(title) && words.contains(artist))
   }
-}
-
-/// Runs at most `parallel` futures at a time and yields their results in order. They are boxed before the stream:
-/// a closure over borrowed items inside it is not `Send` for the calling crate.
-fn in_order<'a, T: Send + 'a>(
-  futures: Vec<BoxFuture<'a, T>>,
-  parallel: usize,
-) -> impl StreamExt<Item = T> + Send + Unpin + 'a {
-  stream::iter(futures).buffered(parallel)
 }
 
 /// Artist names that contain a separator without being several artists.
@@ -309,222 +295,6 @@ pub async fn find_song_on_ytm(
     found
       .into_iter()
       .find(|found| is_same_song(artist, title, duration, found)),
-  )
-}
-
-pub fn has_cyrillic(s: &str) -> bool {
-  s.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
-}
-
-pub fn pick_weighted_seeds(seeds: &[Value], count: usize) -> Vec<Value> {
-  let mut pool: Vec<Value> = seeds.to_vec();
-  let mut picked: Vec<Value> = Vec::new();
-  while picked.len() < count && !pool.is_empty() {
-    let total_weight: f64 = pool
-      .iter()
-      .map(|s| {
-        s.get("weight")
-          .and_then(Value::as_f64)
-          .filter(|&w| w.is_finite() && w != 0.0)
-          .unwrap_or(1.0)
-      })
-      .sum();
-    let mut r = random_f64() * total_weight;
-    let mut selected_idx = 0;
-    for (i, item) in pool.iter().enumerate() {
-      let w = item
-        .get("weight")
-        .and_then(Value::as_f64)
-        .filter(|&w| w.is_finite() && w != 0.0)
-        .unwrap_or(1.0);
-      r -= w;
-      if r <= 0.0 {
-        selected_idx = i;
-        break;
-      }
-    }
-    picked.push(pool.remove(selected_idx));
-  }
-  picked
-}
-
-/// Seeds drawn for a `/api/vibe` request.
-const VIBE_SEEDS: usize = 2;
-
-fn text_of<'a>(track: &'a Value, key: &str) -> &'a str {
-  track.get(key).and_then(Value::as_str).unwrap_or("").trim()
-}
-
-/// A radio can start from it: a video id, or an artist and a title to search.
-fn can_seed(track: &Value) -> bool {
-  is_video_id(text_of(track, "id"))
-    || (!text_of(track, "artist").is_empty() && !text_of(track, "title").is_empty())
-}
-
-/// Every artist of a name, normalized.
-fn artist_names(artist: &str) -> impl Iterator<Item = String> {
-  artist_parts(&strip_youtube_topic(artist))
-    .into_iter()
-    .map(|part| normalize_artist_name(&part))
-    .filter(|name| !name.is_empty())
-}
-
-/// What `/api/vibe` never returns: what the body says was heard or liked, and in discovery mode the artists
-/// already known.
-struct Known {
-  ids: HashSet<String>,
-  works: HashSet<String>,
-  liked: LikedWorks,
-  artists: HashSet<String>,
-}
-
-impl Known {
-  fn new(payload: &Value, history: &[Value], favorites: &[Value]) -> Self {
-    let heard = history.iter().chain(favorites);
-    let artists = if is_truthy(payload.get("discovery")) {
-      let top = payload["clientProfile"]["topArtists"].as_array();
-      favorites
-        .iter()
-        .map(|track| text_of(track, "artist"))
-        .chain(
-          top
-            .into_iter()
-            .flatten()
-            .filter_map(|a| a.as_str().or_else(|| a.get("name").and_then(Value::as_str))),
-        )
-        .flat_map(artist_names)
-        .collect()
-    } else {
-      HashSet::new()
-    };
-    Self {
-      ids: heard
-        .clone()
-        .map(|track| text_of(track, "id").to_string())
-        .filter(|id| !id.is_empty())
-        .collect(),
-      works: heard
-        .map(|track| base_track_key(text_of(track, "artist"), text_of(track, "title")))
-        .collect(),
-      liked: LikedWorks::new(
-        favorites
-          .iter()
-          .map(|track| (text_of(track, "artist"), text_of(track, "title"))),
-      ),
-      artists,
-    }
-  }
-
-  fn holds(&self, track: &Value) -> bool {
-    let (artist, title) = (text_of(track, "artist"), text_of(track, "title"));
-    self.ids.contains(text_of(track, "id"))
-      || self.works.contains(&base_track_key(artist, title))
-      || self.liked.covers(artist, title)
-      || (!self.artists.is_empty() && artist_names(artist).any(|name| self.artists.contains(&name)))
-  }
-}
-
-/// `/api/vibe`: the radios of two seeds, alternated. Without anything new, the radio of the last track heard.
-pub async fn vibe_recommendations(core: &Core, params: Params) -> CoreResult {
-  let body = &params.body;
-  if body.len() > MAX_BODY_BYTES {
-    return json_response(
-      413,
-      &json!({ "success": false, "error": "payload too large" }),
-    );
-  }
-  let text = std::str::from_utf8(body).unwrap_or("");
-  let payload = serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!({}));
-  let list = |key: &str| {
-    payload
-      .get(key)
-      .and_then(Value::as_array)
-      .map_or(&[][..], Vec::as_slice)
-  };
-  let (history, favorites) = (list("history"), list("favorites"));
-  let limit = payload
-    .get("limit")
-    .and_then(|v| {
-      v.as_u64()
-        .map(|n| usize::try_from(n).unwrap_or(16))
-        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-    })
-    .unwrap_or(10)
-    .clamp(4, 16);
-  let profile = payload
-    .get("clientProfile")
-    .filter(|profile| profile.is_object())
-    .cloned()
-    .unwrap_or_else(|| json!({}));
-  let pool = [list("seeds"), favorites, history]
-    .into_iter()
-    .map(|tracks| {
-      tracks
-        .iter()
-        .filter(|track| can_seed(track))
-        .cloned()
-        .collect::<Vec<_>>()
-    })
-    .find(|tracks| !tracks.is_empty())
-    .unwrap_or_default();
-
-  let known = Known::new(&payload, history, favorites);
-  let reject = |track: &Value| known.holds(track);
-  let request = |seed: &Value| {
-    json!({
-      "videoId": text_of(seed, "id"),
-      "artist": text_of(seed, "artist"),
-      "title": text_of(seed, "title"),
-      "duration": seed["duration"],
-      "limit": limit,
-      "avoid": payload["avoid"],
-    })
-  };
-  // One deadline for the whole answer: what arrived before it is kept.
-  let deadline = tokio::time::Instant::now() + RADIO_DEADLINE;
-  let radio = |seed: Value| {
-    let (request, reject) = (request(&seed), &reject);
-    async move {
-      tokio::time::timeout_at(deadline, seed_radio(core, &request, reject))
-        .await
-        .unwrap_or_default()
-    }
-    .boxed()
-  };
-  let radios = pick_weighted_seeds(&pool, VIBE_SEEDS)
-    .into_iter()
-    .map(radio)
-    .collect();
-  let mut pages: Vec<Vec<Value>> = in_order(radios, VIBE_SEEDS).collect().await;
-  if pages.iter().all(Vec::is_empty)
-    && !pool.is_empty()
-    && let Some(last) = history.first().filter(|track| can_seed(track))
-  {
-    pages = vec![radio(last.clone()).await];
-  }
-
-  let mut ids = HashSet::new();
-  let mut works = HashSet::new();
-  let longest = pages.iter().map(Vec::len).max().unwrap_or(0);
-  let tracks: Vec<Value> = (0..longest)
-    .flat_map(|rank| pages.iter().filter_map(move |page| page.get(rank)))
-    .filter(|track| {
-      ids.insert(text_of(track, "id").to_string())
-        && works.insert(base_track_key(
-          text_of(track, "artist"),
-          text_of(track, "title"),
-        ))
-    })
-    .take(limit)
-    .map(|track| {
-      let mut track = track.clone();
-      track["artist"] = Value::String(strip_youtube_topic(text_of(&track, "artist")));
-      track
-    })
-    .collect();
-  json_response(
-    200,
-    &json!({ "success": true, "profile": profile, "tracks": tracks }),
   )
 }
 

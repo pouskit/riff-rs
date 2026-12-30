@@ -144,7 +144,7 @@ fn card_ids(app: &App) -> Vec<&str> {
 fn asks_a_service(effects: &[Effect]) -> bool {
   effects.iter().any(|effect| {
     let effect = format!("{effect:?}");
-    effect.contains("/api/radio") || effect.contains("/api/vibe")
+    effect.contains("/api/radio")
   })
 }
 

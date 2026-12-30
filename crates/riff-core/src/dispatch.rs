@@ -6,7 +6,7 @@ use crate::services::{
   download, imports, lastfm, lyrics, playback, playlist, search, spotify, stream, takeout, tools,
   translate, ytm_explore, ytm_pages,
 };
-use crate::{covers, discovery, events, library, radio, releases};
+use crate::{covers, events, library, radio, releases};
 use std::sync::Arc;
 
 /// Routes reserved to one method: with another, the response is a 404.
@@ -23,10 +23,9 @@ const GET_ONLY: [&str; 11] = [
   "/api/ytm/mood",
   "/api/ytm/new-albums",
 ];
-const POST_ONLY: [&str; 11] = [
+const POST_ONLY: [&str; 10] = [
   "/api/state",
   "/api/proxy-check",
-  "/api/vibe",
   "/api/radio",
   "/api/library-remove",
   "/api/translate",
@@ -53,7 +52,6 @@ pub async fn call(
     "/api/state" => events::app_state(core, params).await,
     "/api/proxy-check" => tools::proxy_check(core).await,
     "/api/brand-icon" => covers::brand_icon(core, params).await,
-    "/api/vibe" => discovery::vibe_recommendations(core, params).await,
     "/api/radio" => radio::radio_tracks(core, params).await,
     "/api/download" => download::download(core, params).await,
     "/api/downloaded" => download::downloaded(params).await,

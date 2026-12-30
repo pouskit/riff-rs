@@ -225,7 +225,7 @@ fn requests(effects: &[Effect]) -> Vec<&'static str> {
     .iter()
     .filter_map(|effect| match effect {
       Effect::PrepareAutoplay { .. } => Some("autoplay"),
-      Effect::CoreJson { path, .. } if ["/api/radio", "/api/vibe"].contains(path) => Some(*path),
+      Effect::CoreJson { path, .. } if *path == "/api/radio" => Some(*path),
       _ => None,
     })
     .collect()

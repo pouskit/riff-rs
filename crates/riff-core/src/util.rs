@@ -150,13 +150,6 @@ pub fn sha1_hex(input: &str) -> String {
   hex
 }
 
-pub fn random_f64() -> f64 {
-  let mut buf = [0u8; 8];
-  let _ = getrandom::fill(&mut buf);
-  let u = u64::from_le_bytes(buf) >> 11;
-  (u as f64) * (1.0 / ((1u64 << 53) as f64))
-}
-
 pub fn read_json_map(path: &Path) -> Map<String, Value> {
   if let Ok(raw) = fs::read_to_string(path)
     && let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw)
