@@ -39,8 +39,8 @@ pub const UI_KEYS: &[&str] = &[
   "Playlists from Spotify, YouTube, SoundCloud, Deezer, Apple Music and Yandex.",
   "Show",
   "Hide",
-  "Choosing a language other than English or French sends interface texts to Google, or to DeepL if a key is set.",
-  "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.",
+  "Choosing a language other than English, French, Russian or Ukrainian sends interface texts to Google, or to DeepL if a key is set.",
+  "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English, French, Russian or Ukrainian.",
   "Edit",
   "Configure",
   "No blocked artists or tracks",
@@ -2251,14 +2251,11 @@ mod tests {
   }
 
   #[test]
-  fn every_ui_key_is_translated_in_french() {
-    let fr = I18n::load("fr", &empty_cache());
-    let missing: Vec<&str> = UI_KEYS
-      .iter()
-      .copied()
-      .filter(|key| !fr.builtin.contains_key(*key))
-      .collect();
-    assert!(missing.is_empty(), "missing from fr.json: {missing:#?}");
+  fn every_ui_key_is_translated_in_the_shipped_languages() {
+    for lang in ["fr", "ru", "uk"] {
+      let missing = I18n::load(lang, &empty_cache()).missing(UI_KEYS);
+      assert!(missing.is_empty(), "missing from {lang}.json: {missing:#?}");
+    }
   }
 
   #[test]
