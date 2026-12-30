@@ -51,6 +51,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Volume without effect:** a sound that no setting raises now leaves Riff as it is in the file. The output limiter ran all the time and added 1.14 dB: everything is a little quieter than before. It still comes in as soon as an effect, the equalizer, the rain or a positive gain would saturate.
+- **SoundCloud:** the AAC stream at 160 kbit/s is preferred over the MP3 at 128 kbit/s; the MP3 stays the fallback, and what a shared link uses.
+- **Audio quality:** two choices, "Data saver" and "Best quality" (the default). "Medium" and "High" played the same stream.
 - **Less memory:** in the notification area, Riff closes its window for good after 5 seconds and takes about 35 MB instead of 160; music and media keys go on, and the window comes back where it was, scroll positions included. Window open, the covers of the lists and cards stay on the graphics card only, cut to the size they are drawn at. (Windows for the notification area.)
 - **Expanded player:** title, artist, heart and "Dislike" are under the cover, over the colors of the cover; on the right, "Next up", "Lyrics", "Sound" and "Jam" are tabs, and no button closes the view any more. The effects of the track and their pin are in "Sound"; an effect in use shows as one pill under the title.
 - **Size of the interface:** `Ctrl` and `+`, `-` or the mouse wheel change it, `Ctrl` + `0` goes back to the default, up to 150 %. On a screen wider than 2200 px, a first launch starts at 120 %.
