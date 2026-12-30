@@ -862,10 +862,7 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
       app.i18n.t("Add to playlist"),
       ui(UiMessage::SelectionToPlaylist)
     ),
-    crate::widgets::button::text_button(
-      app.i18n.t("Add to favorites"),
-      ui(UiMessage::SelectionToFavorites)
-    ),
+    crate::widgets::button::text_button(app.i18n.t("Like"), ui(UiMessage::SelectionToFavorites)),
   ]
   .spacing(8)
   .align_y(iced::alignment::Vertical::Center);

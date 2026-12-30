@@ -3297,11 +3297,7 @@ impl App {
     } else {
       let favorite = self.data.is_favorite(track);
       let like = command(
-        if favorite {
-          "Remove from Favorites"
-        } else {
-          "Favorite"
-        },
+        if favorite { "Unlike" } else { "Like" },
         if favorite {
           icons::CTX_FAV_FILLED
         } else {
@@ -3914,8 +3910,8 @@ impl App {
           self.data_changed(),
           toast_effect(&self.i18n.count(
             added,
-            "Added 1 track to favorites",
-            "Added {count} tracks to favorites",
+            "Added 1 track to liked songs",
+            "Added {count} tracks to liked songs",
           )),
         ]
       }

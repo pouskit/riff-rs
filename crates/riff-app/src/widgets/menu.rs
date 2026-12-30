@@ -421,8 +421,8 @@ mod tests {
 
   /// Labels of the track menu (`App::track_menu`).
   const TRACK_LABELS: [&str; 16] = [
-    "Favorite",
-    "Remove from Favorites",
+    "Like",
+    "Unlike",
     "Add to playlist",
     "Add to queue",
     "Start radio",

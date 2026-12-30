@@ -7470,3 +7470,27 @@ fn whole_with_accounts() {
 fn whole_newcomer() {
   whole::newcomer();
 }
+
+/// The liked tracks page in French: the menu of a title uses the same word as the list, and so does the
+/// search field (a placeholder, read in the images).
+#[test]
+#[ignore]
+fn liked_wording() {
+  let mut d = Driver::new("liked_wording", drive_app());
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.send(Message::Navigate(Screen::Liked));
+  let title = d.app.data.favorites[1].title_text().to_string();
+  let mut seen = Vec::new();
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.right_click_text(&title);
+    d.advance(SETTLE);
+    d.snap(&format!("menu-fr-{}", size.height));
+    seen.push(menu_labels(&d));
+    d.escape();
+  }
+  for menu in seen {
+    assert!(menu.contains(&"Ne plus aimer".to_string()), "{menu:?}");
+  }
+}

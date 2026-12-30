@@ -339,9 +339,12 @@ fn dates_and_counts_are_written_in_the_language_of_the_app() {
     date_label(&french, at, date(2026, 3, 1)),
     "Aujourd'hui, 20:05"
   );
-  assert_eq!(counts_label(&english, 568, 12), "568 likes, 12 playlists");
-  assert_eq!(counts_label(&english, 1, 1), "1 like, 1 playlist");
-  assert_eq!(counts_label(&french, 0, 2), "0 likes, 2 playlists");
+  assert_eq!(
+    counts_label(&english, 568, 12),
+    "568 liked songs, 12 playlists"
+  );
+  assert_eq!(counts_label(&english, 1, 1), "1 liked song, 1 playlist");
+  assert_eq!(counts_label(&french, 0, 2), "0 titres aimés, 2 playlists");
 }
 
 #[test]
@@ -352,8 +355,8 @@ fn every_backup_label_is_translated() {
     "No backup yet",
     "Today, {time}",
     "Yesterday, {time}",
-    "1 like",
-    "{count} likes",
+    "1 liked song",
+    "{count} liked songs",
     "1 playlist",
     "{count} playlists",
     "Before an import",

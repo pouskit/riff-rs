@@ -35,8 +35,7 @@ pub const SIGN_IN_STATUS: &str =
   "Finish signing in, in the window that just opened. Links to other sites open in your browser.";
 pub const SENT: &str =
   "Likes and dislikes made in Riff are sent to this account, one click at a time.";
-pub const READ: &str =
-  "Riff reads your likes on Sync now, Song mixes and your history when you refresh the home page.";
+pub const READ: &str = "Riff reads your liked songs on Sync now, Song mixes and your history when you refresh the home page.";
 /// Name and explanation of the setting that opens the account once a day.
 pub const DAILY: &str = "Read my account once a day";
 pub const DAILY_HINT: &str = "A few minutes after the home page, Riff reads the home page and the history of your account. It stops at the first sign of Google.";

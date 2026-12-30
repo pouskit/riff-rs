@@ -787,7 +787,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     )];
     let (search_label, search_id) = match kind {
       Kind::Playlist => ("Search in playlist...", SEARCH_ID),
-      Kind::Liked => ("Search favorites...", LIKED_SEARCH_ID),
+      Kind::Liked => ("Search liked songs...", LIKED_SEARCH_ID),
     };
     let mut body = Column::new()
       .width(Fill)
@@ -814,7 +814,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         Kind::Liked => hint(
           app,
           roles,
-          "No favourites yet. Use the heart on a track to save it",
+          "No liked songs yet. Use the heart on a track to like it",
         ),
         Kind::Playlist => hint(
           app,

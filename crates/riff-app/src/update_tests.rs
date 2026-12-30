@@ -2817,7 +2817,7 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
   assert_eq!(
     labels,
     [
-      "Remove from Favorites",
+      "Unlike",
       "Add to playlist",
       "Play next",
       "Add to queue",
@@ -2957,12 +2957,7 @@ fn the_menu_of_the_playing_track_keeps_only_what_the_bar_has_not() {
     "Rename track",
     "Change banner",
   ];
-  const ELSEWHERE: [&str; 4] = [
-    "Remove from Favorites",
-    "Favorite",
-    "Play next",
-    "Add to queue",
-  ];
+  const ELSEWHERE: [&str; 4] = ["Unlike", "Like", "Play next", "Add to queue"];
   let mut app = app();
   play_first(&mut app);
   let labels = |app: &mut App, open: UiMessage| -> Vec<String> {
@@ -2992,7 +2987,7 @@ fn the_menu_of_the_playing_track_keeps_only_what_the_bar_has_not() {
       &mut app,
       UiMessage::RowMenu(ListId::Favorites, 1, Point::ORIGIN),
     );
-    for label in ELSEWHERE.iter().filter(|label| **label != "Favorite") {
+    for label in ELSEWHERE.iter().filter(|label| **label != "Like") {
       assert!(row.iter().any(|found| found == label), "{label}: {row:?}");
     }
     let bar = labels(&mut app, UiMessage::CurrentMenu(Point::ORIGIN));
