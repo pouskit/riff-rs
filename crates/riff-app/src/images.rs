@@ -267,6 +267,12 @@ impl ImageCache {
     self.failed.contains_key(key)
   }
 
+  /// Frees every decoded image.
+  pub fn clear(&mut self) {
+    self.entries.clear();
+    self.total = 0;
+  }
+
   /// Forgets every failure: the next request asks for those images again.
   pub fn clear_failures(&mut self) {
     self.failed.clear();

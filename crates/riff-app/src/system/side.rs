@@ -210,6 +210,15 @@ impl SystemSide {
     }
   }
 
+  /// The main window closed in the notification area.
+  pub fn main_window_closed(&mut self) {
+    self.hwnd = None;
+    #[cfg(windows)]
+    {
+      self.taskbar = None;
+    }
+  }
+
   /// Native handle of the main window, once known.
   #[must_use]
   pub fn hwnd(&self) -> Option<isize> {

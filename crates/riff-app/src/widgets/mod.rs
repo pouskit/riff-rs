@@ -10,6 +10,7 @@ pub mod list_focus;
 pub mod menu;
 pub mod paged_row;
 pub mod reveal;
+pub mod scroll_memory;
 pub mod spinner;
 pub mod text_field;
 pub mod ticker;

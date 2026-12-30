@@ -243,8 +243,10 @@ pub struct WindowTracker {
   screen: Option<Size>,
   /// Interface scale, when it is not 1: a larger interface leaves less room on the same screen.
   pub ui_scale: Option<f32>,
-  /// Bounds of the file as read at launch.
+  /// Bounds of the file as read at launch, or those a reopened window starts with.
   launch: WindowBounds,
+  /// The window took the place of one closed in the notification area: the startup is over.
+  pub reopened: bool,
   /// Last `maximized?` question: what it was asked for, and when.
   asked: Option<(Placement, Instant)>,
   check_pending: bool,
@@ -384,6 +386,16 @@ impl WindowTracker {
     if !is_maximized && let Some(bounds) = self.current_bounds() {
       self.saved.bounds = bounds;
     }
+  }
+
+  /// The window closes in the notification area: `saved` is what the next one starts with. `deferred`: what this one,
+  /// born hidden, had not applied yet.
+  pub fn leave(&mut self, deferred: DeferredMode) {
+    self.saved = self.closing_state(self.is_maximized || deferred.maximized, deferred.fullscreen);
+    self.is_maximized = self.saved.is_maximized;
+    self.launch = self.saved.bounds;
+    self.first_launch = false;
+    self.reopened = true;
   }
 
   /// State to write on close.
@@ -1032,6 +1044,51 @@ mod tests {
       (Point::new(50.0, 60.0), Size::new(1000.0, 700.0), false)
     );
     assert!(tracker.leave_mini().is_none());
+  }
+
+  #[test]
+  fn a_window_closed_in_the_notification_area_hands_its_state_to_the_next_one() {
+    let launch = PersistedWindowState::default();
+    let mut tracker = WindowTracker::new(launch);
+    tracker.first_launch = true;
+    tracker.scale = Some(1.5);
+    tracker.moved(Point::new(200.0, 120.0));
+    tracker.resized(Size::new(1000.0, 700.0));
+    tracker.maximized_state(false);
+    let bounds = WindowBounds {
+      x: 300,
+      y: 180,
+      width: 1500,
+      height: 1050,
+    };
+    let mut enlarged = tracker.clone();
+    enlarged.maximized_state(true);
+    enlarged.resized(Size::new(1700.0, 960.0));
+    tracker.leave(DeferredMode::default());
+    assert_eq!(
+      (tracker.saved.bounds, tracker.saved.is_maximized),
+      (bounds, false)
+    );
+    // The scale and the screen are asked again: the bounds given back are the last ones, not those of the launch.
+    let (position, size) = tracker.rescale_for_restore(1.5).expect("a scale of 1.5");
+    assert_eq!(
+      (position, size),
+      (Point::new(200.0, 120.0), Size::new(1000.0, 700.0))
+    );
+    assert!(tracker.reopened && !tracker.first_launch);
+    enlarged.leave(DeferredMode::default());
+    assert_eq!(
+      (enlarged.saved.bounds, enlarged.saved.is_maximized),
+      (bounds, true)
+    );
+    // Born hidden, it had not been enlarged yet.
+    let mut hidden = WindowTracker::new(launch);
+    hidden.maximized_state(false);
+    hidden.leave(DeferredMode {
+      maximized: true,
+      ..DeferredMode::default()
+    });
+    assert!(hidden.saved.is_maximized && hidden.is_maximized);
   }
 
   #[test]
