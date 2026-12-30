@@ -37,7 +37,7 @@ use material_colors::color::Rgb;
 use riff_app::app::{App, Message, Playback};
 use riff_app::audio_prefs::{AudioTab, SleepTimer};
 use riff_app::i18n::I18n;
-use riff_app::images::{Decoded, ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
+use riff_app::images::{Decoded, ImageKey, SIZE_CARD, SIZE_GRID, SIZE_HERO, SIZE_ROW, SIZE_TILE};
 use riff_app::motion;
 use riff_app::theme::{ActiveTheme, fonts, icons};
 use riff_app::visuals::playbar::Wave;
@@ -761,7 +761,7 @@ fn settle_tvk(app: &mut App) {
 fn fill_covers(app: &mut App) {
   let mut keys = app.wanted_images();
   if let Some(url) = app.player.current.as_ref().and_then(|t| t.cover.clone()) {
-    for size in [SIZE_ROW, SIZE_CARD, SIZE_HERO] {
+    for size in [SIZE_ROW, SIZE_TILE, SIZE_GRID, SIZE_CARD, SIZE_HERO] {
       keys.push(ImageKey {
         url: url.clone(),
         size,

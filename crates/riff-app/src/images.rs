@@ -21,8 +21,13 @@ const RETRY_DELAYS: [Duration; 3] = [
   Duration::from_secs(120),
   Duration::from_secs(600),
 ];
-/// Decoding sizes, in pixels: twice the display size to stay sharp on a 200 % screen.
+/// Decoding sizes, in pixels: about twice the display size to stay sharp on a 200 % screen.
 pub const SIZE_ROW: u32 = 96;
+/// A quarter of a mosaic, or a small tile.
+pub const SIZE_TILE: u32 = 160;
+/// A card of a grid.
+pub const SIZE_GRID: u32 = 300;
+/// The current track: also the source of the blurred backgrounds and of the system media session, never cut.
 pub const SIZE_CARD: u32 = 320;
 pub const SIZE_HERO: u32 = 560;
 /// Banner of an artist page, across the whole page.
@@ -30,6 +35,19 @@ pub const SIZE_BANNER: u32 = 1920;
 /// Sides of the cover of the expanded player, the best image there is, cut to a square at the size it is drawn: see
 /// [`full_size`]. No other view uses them.
 pub const FULL_SIZES: [u32; 4] = [480, 720, 960, 1200];
+
+/// Sizes drawn only as squares, by the dozen: the sides a square would hide are cut before they take memory.
+const SQUARE_SIZES: [u32; 3] = [SIZE_ROW, SIZE_TILE, SIZE_GRID];
+
+/// Decoding size of a card or tile drawn on `side` logical pixels.
+#[must_use]
+pub fn card_size(side: f32) -> u32 {
+  if side * 2.0 <= SIZE_TILE as f32 {
+    SIZE_TILE
+  } else {
+    SIZE_GRID
+  }
+}
 
 /// Size of [`FULL_SIZES`] for a cover drawn on `side` physical pixels.
 #[must_use]
@@ -223,6 +241,15 @@ impl ImageCache {
     }
   }
 
+  /// The cover at `url` for a card or tile drawn on `side` logical pixels: at its size, else at another one still in
+  /// memory.
+  #[must_use]
+  pub fn card(&self, url: &str, side: f32) -> Option<&Handle> {
+    [card_size(side), SIZE_GRID, SIZE_CARD, SIZE_TILE]
+      .into_iter()
+      .find_map(|size| self.get(&ImageKey::new(url, size)))
+  }
+
   /// The large cover at `url`: at the size `wanted`, else at another one still in memory.
   #[must_use]
   pub fn full(&self, url: &str, wanted: u32) -> Option<&Handle> {
@@ -272,11 +299,14 @@ pub fn decode(bytes: &[u8], size: u32) -> Result<Decoded, image::ImageError> {
   }
   let (width, height) = (image.width(), image.height());
   let (short, long) = (width.min(height), width.max(height));
-  let side = if long * 9 <= short * 16 + 16 {
-    short
+  let cut = long * 9 <= short * 16 + 16;
+  let (image, width, height) = if cut && SQUARE_SIZES.contains(&size) {
+    let (x, y) = ((width - short) / 2, (height - short) / 2);
+    (image.crop_imm(x, y, short, short), short, short)
   } else {
-    long
+    (image, width, height)
   };
+  let side = if cut { short } else { long };
   Ok(raw(if side > size {
     let scaled = |length: u32| (length * size).div_ceil(side).max(1);
     image.resize(scaled(width), scaled(height), FilterType::Triangle)
@@ -973,14 +1003,30 @@ mod tests {
       );
       (decoded.width, decoded.height)
     };
-    assert_eq!(of(SIZE_ROW), (171, 96));
-    assert_eq!(of(SIZE_CARD), (569, 320));
+    assert_eq!(of(SIZE_ROW), (96, 96));
+    assert_eq!(of(SIZE_TILE), (160, 160));
+    assert_eq!(of(SIZE_GRID), (300, 300));
+    assert_eq!(of(SIZE_CARD), (569, 320), "the backgrounds see all of it");
     assert_eq!(of(480), (480, 480));
     assert_eq!(of(720), (720, 720));
     assert_eq!(of(1200), (720, 720), "never enlarged");
     let square = padded((1400, 1400), (0, 0, 1400, 1400));
     let large = decode(&square, 1200).unwrap();
     assert_eq!((large.width, large.height), (1200, 1200));
+  }
+
+  #[test]
+  fn a_card_falls_back_on_a_cover_of_another_size() {
+    let mut cache = ImageCache::default();
+    assert_eq!((card_size(75.0), card_size(180.0)), (SIZE_TILE, SIZE_GRID));
+    let id = |cache: &ImageCache, side| cache.card("a", side).map(Handle::id);
+    assert_eq!(id(&cache, 75.0), None);
+    cache.insert(ImageKey::new("a", SIZE_CARD), decoded(4, 4));
+    let shown = id(&cache, 75.0);
+    assert!(shown.is_some());
+    cache.insert(ImageKey::new("a", SIZE_TILE), decoded(4, 4));
+    assert_ne!(id(&cache, 75.0), shown, "its own size first");
+    assert_eq!(id(&cache, 180.0), shown, "the larger one for a card");
   }
 
   #[test]

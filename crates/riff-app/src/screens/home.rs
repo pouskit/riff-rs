@@ -13,7 +13,7 @@ use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::daily_mixes::{mix_covers, without_lyrics};
 use crate::i18n::I18n;
-use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
+use crate::images::{ImageKey, SIZE_ROW};
 use crate::now_row::{MIN_SONGS, NowMessage};
 use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, NOW_SECTION, SettingsMessage, TRENDING};
 use crate::song_mixes::{FROM_ACCOUNT, FROM_LIBRARY, NOTHING_YET, columns};
@@ -212,7 +212,7 @@ pub fn song_cover_urls(app: &App, out: &mut Vec<String>) {
 }
 
 /// Pochettes de l'accueil.
-pub fn cover_urls(app: &App, out: &mut Vec<String>) {
+pub fn cover_urls(app: &App, out: &mut Vec<String>, tiles: &mut Vec<String>) {
   let home = &app.ui.home;
   if app.starter_card_shown() {
     let found = home.starter.results.iter().map(|hit| &hit.avatar);
@@ -222,16 +222,21 @@ pub fn cover_urls(app: &App, out: &mut Vec<String>) {
   let daily = app.home_section_shown(DAILY_MIXES);
   if let Some(mixes) = app.data.daily_mixes.as_ref().filter(|_| daily) {
     let near = cards_on_screen(app, HomeRow::Made, mixes.mixes.len(), metrics::CARD_WIDTH);
-    out.extend(mixes.mixes[near].iter().flat_map(mix_covers));
+    for mix in &mixes.mixes[near] {
+      match mix_card_cover(mix) {
+        Cover::Grid(urls) => tiles.extend(urls),
+        Cover::Url(_) => out.extend(mix_covers(mix)),
+      }
+    }
   }
-  out.extend(app.data.liked_custom_cover().map(str::to_string));
-  out.extend(
+  tiles.extend(app.data.liked_custom_cover().map(str::to_string));
+  tiles.extend(
     app
       .recent_tracks()
       .iter()
       .filter_map(|track| track.thumb_url()),
   );
-  out.extend(
+  tiles.extend(
     app
       .data
       .playlists
@@ -425,7 +430,7 @@ pub(super) fn loaded<'a>(
   height: f32,
   radius: border::Radius,
 ) -> Option<Element<'a, Message>> {
-  let handle = app.images.get(&ImageKey::new(url, SIZE_CARD))?;
+  let handle = app.images.card(url, width.max(height))?;
   Some(
     image(handle.clone())
       .width(width)

@@ -2075,10 +2075,14 @@ impl App {
         urls
           .drain(..)
           .for_each(|url| add(Some(url), images::SIZE_ROW));
-        home_screen::cover_urls(self, &mut urls);
+        let mut tiles = Vec::new();
+        home_screen::cover_urls(self, &mut urls, &mut tiles);
+        tiles
+          .into_iter()
+          .for_each(|url| add(Some(url), images::SIZE_TILE));
         urls
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Albums => {
         let albums = &self.data.saved_albums;
@@ -2098,7 +2102,7 @@ impl App {
           .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
+          .for_each(|album| add(album.cover.clone(), images::SIZE_GRID));
       }
       Screen::Playlists => {
         // The page lists the playlists that have an id.
@@ -2124,12 +2128,12 @@ impl App {
           .into_iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD));
+          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_GRID));
       }
       Screen::Search => {
         crate::screens::search::card_covers(self)
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Library => {
         let albums = &self.ui.local_albums;
@@ -2142,7 +2146,7 @@ impl App {
           .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_CARD));
+          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_GRID));
       }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);
@@ -2151,7 +2155,7 @@ impl App {
           .album
           .grid_covers
           .iter()
-          .for_each(|url| add(Some(url.clone()), images::SIZE_CARD));
+          .for_each(|url| add(Some(url.clone()), images::SIZE_GRID));
       }
       Screen::Artist => {
         let view = &self.ui.artist;
@@ -2163,7 +2167,7 @@ impl App {
           .chain(&view.playlists)
           .map(|list| list.cover.clone())
           .chain(view.related.iter().map(|artist| artist.avatar.clone()))
-          .for_each(|cover| add(cover, images::SIZE_CARD));
+          .for_each(|cover| add(cover, images::SIZE_GRID));
       }
       Screen::Liked => add(
         self.data.liked_custom_cover().map(str::to_string),
@@ -2176,11 +2180,11 @@ impl App {
           .for_each(|url| add(Some(url), images::SIZE_ROW));
         cards
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Mood => crate::screens::mood::cover_urls(self)
         .into_iter()
-        .for_each(|url| add(Some(url), images::SIZE_CARD)),
+        .for_each(|url| add(Some(url), images::SIZE_GRID)),
       Screen::PlaylistDetail => {
         let playlist = self
           .ui

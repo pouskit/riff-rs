@@ -3840,7 +3840,7 @@ fn card_covers(app: &App) -> Vec<usize> {
   app
     .wanted_images()
     .iter()
-    .filter(|key| key.size == crate::images::SIZE_CARD)
+    .filter(|key| key.size == crate::images::SIZE_GRID)
     .filter_map(|key| key.url.strip_prefix('c')?.parse().ok())
     .collect()
 }
@@ -3965,7 +3965,7 @@ fn playlist_covers(app: &App) -> Vec<usize> {
   app
     .wanted_images()
     .iter()
-    .filter(|key| key.size == crate::images::SIZE_CARD)
+    .filter(|key| key.size == crate::images::SIZE_GRID)
     .filter_map(|key| key.url.strip_prefix('p')?.parse().ok())
     .collect()
 }

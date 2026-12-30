@@ -798,7 +798,8 @@ fn youtube_thumbnail() {
   app.player.current = Some(track);
   for size in [SIZE_ROW, SIZE_CARD, SIZE_HERO] {
     let decoded = riff_app::images::decode(&bytes, size).expect("decoding");
-    let off = (decoded.width * 9).abs_diff(decoded.height * 16);
+    let (width, height) = if size == SIZE_ROW { (1, 1) } else { (16, 9) };
+    let off = (decoded.width * height).abs_diff(decoded.height * width);
     assert!(off <= 16, "{size}: the picture alone");
     app.images.insert(ImageKey::new(url, size), decoded);
   }
