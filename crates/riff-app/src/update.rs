@@ -1676,7 +1676,11 @@ impl App {
             // What is prepared needs no prefetch.
             .filter(|_| self.wanted().is_none())
           {
-            effects.push(prefetch_effect(&next, &self.data.platform));
+            effects.push(prefetch_effect(
+              &next,
+              &self.data.platform,
+              &self.data.audio_quality,
+            ));
           }
         }
         if triggers.prepare_next
@@ -3666,7 +3670,7 @@ impl App {
     let Some(effect) = self
       .preparable(list, index)
       .filter(|track| !self.offline_has(track))
-      .map(|track| prefetch_effect(track, &self.data.platform))
+      .map(|track| prefetch_effect(track, &self.data.platform, &self.data.audio_quality))
     else {
       return Vec::new();
     };
@@ -5222,7 +5226,7 @@ pub(crate) fn toast_effect_kind(text: &str, kind: ToastKind) -> Effect {
   Effect::Toast(text.to_string(), kind)
 }
 
-pub(crate) fn prefetch_effect(track: &Track, platform: &str) -> Effect {
+pub(crate) fn prefetch_effect(track: &Track, platform: &str, quality: &str) -> Effect {
   let chosen = stream::chosen_lookup(track);
   let track = chosen.as_ref().unwrap_or(track);
   get_json(
@@ -5232,6 +5236,8 @@ pub(crate) fn prefetch_effect(track: &Track, platform: &str) -> Effect {
       ("url", track.url.as_deref().unwrap_or("")),
       ("id", track.id.as_deref().unwrap_or("")),
       ("platform", track.platform.as_deref().unwrap_or(platform)),
+      // The core keeps one stream per quality: without it the click would not find this one.
+      ("quality", quality),
     ]),
   )
 }

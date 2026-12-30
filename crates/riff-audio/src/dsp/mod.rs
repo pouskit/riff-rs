@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::AudioSettings;
 use crate::analyser::SampleRing;
 use ambience::Ambience;
-use dynamics::{Compressor, CompressorParams};
+use dynamics::OutputLimiter;
 use echo::Echo;
 use eq::Equalizer;
 use hq::{HqChain, HqSettings};
@@ -28,13 +28,6 @@ use waveshaper::{Oversample, WaveShaper, distortion_curve};
 /// Web Audio render quantum.
 pub const QUANTUM: usize = 128;
 
-const NORM_LIMITER: CompressorParams = CompressorParams {
-  threshold: -2.0,
-  knee: 0.0,
-  ratio: 20.0,
-  attack: 0.003,
-  release: 0.1,
-};
 const PAUSE_TIME_CONSTANT: f64 = 0.035;
 const FADE_FLOOR: f32 = 0.001;
 
@@ -123,7 +116,7 @@ pub struct Chain {
   muffled: Muffled,
   ambience: Ambience,
   hq: HqChain,
-  limiter: Compressor,
+  limiter: OutputLimiter,
   hq_enabled: bool,
   reverb_on: bool,
   echo_on: bool,
@@ -167,7 +160,7 @@ impl Chain {
       muffled: Muffled::new(fs),
       ambience: Ambience::new(fs),
       hq: HqChain::new(fs, config.hq_oversample, HqSettings::default()),
-      limiter: Compressor::new(fs as f32, NORM_LIMITER),
+      limiter: OutputLimiter::new(fs as f32),
       hq_enabled: false,
       reverb_on: false,
       echo_on: false,
@@ -483,14 +476,46 @@ mod tests {
   }
 
   #[test]
-  fn neutral_chain_applies_limiter_makeup_and_pre_delay() {
+  fn neutral_live_chain_only_delays_the_sound() {
     let mut c = chain(true);
-    run(&mut c, &vec![0.0; 48_000]);
-    let input = sine(1000.0, 0.1, 48_000);
+    let input = sine(1000.0, 1.0, 48_000);
     let out = run(&mut c, &input);
-    let makeup = 10f32.powf(1.14 / 20.0);
-    for i in 24_000..24_100 {
-      assert!((out[i] - input[i - 288] * makeup).abs() < 1e-3, "i={i}");
+    assert_eq!(out[288..], input[..48_000 - 288]);
+  }
+
+  #[test]
+  fn a_live_chain_that_raises_the_sound_stays_under_full_scale() {
+    let mut equalizer = AudioSettings::default();
+    equalizer.eq.bands = [12.0; 10];
+    let effects = AudioSettings {
+      reverb: 100.0,
+      echo: 100.0,
+      distortion: 100.0,
+      ..AudioSettings::default()
+    };
+    let gain = AudioSettings {
+      volume: 2.0,
+      ..AudioSettings::default()
+    };
+    for (name, settings) in [
+      ("equalizer", equalizer),
+      ("effects", effects),
+      ("rain", raining()),
+      ("gain", gain),
+    ] {
+      let input = sine(1000.0, 1.0, 96_000);
+      let mut bare = chain(false);
+      bare.set_settings(&settings);
+      bare.set_ambience_gate(true);
+      let raised = peak(&run(&mut bare, &input));
+      let mut live = chain(true);
+      live.set_settings(&settings);
+      live.set_ambience_gate(true);
+      let heard = peak(&run(&mut live, &input));
+      assert!(
+        raised > 1.0 && heard <= 1.0,
+        "{name}: {raised} then {heard}"
+      );
     }
   }
 
@@ -672,8 +697,7 @@ mod tests {
     let mut seen = vec![0.0; 2048];
     ring.read_latest(&mut seen);
     assert!(peak(&out[out.len() - 1024..]) < 1e-3);
-    let makeup = 10f32.powf(1.14 / 20.0);
-    assert!((peak(&seen) - 0.1 * makeup).abs() < 2e-3, "{}", peak(&seen));
+    assert!((peak(&seen) - 0.1).abs() < 2e-3, "{}", peak(&seen));
   }
 
   #[test]

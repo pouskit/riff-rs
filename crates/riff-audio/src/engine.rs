@@ -2804,8 +2804,6 @@ mod tests {
       wait_rendered(&output, 4_800);
       output.reset_peak();
       wait_rendered(&output, 4_800);
-      // Make-up gain of the output limiter.
-      let want = want * 10f64.powf(1.14 / 20.0);
       let got = output.peak();
       assert!((got - want).abs() < 0.002, "peak {got} instead of {want}");
     };
