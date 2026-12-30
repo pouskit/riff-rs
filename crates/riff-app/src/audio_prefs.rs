@@ -1,6 +1,7 @@
 //! Sound settings: effects, equalizer, HQ, presets and audio output. The views are in `screens/sound_panel.rs`.
 
 use crate::app::{App, Effect};
+use crate::library::format_duration;
 use crate::settings::LegacyStorage;
 use crate::track_sound::TrackSound;
 use crate::visuals::settings::TvkStyle;
@@ -538,7 +539,7 @@ pub enum SleepChoice {
 }
 
 impl SleepTimer {
-  /// Status text: `Off`, `m:ss` or `End of track` (`updateSleepTimerUI`).
+  /// Status text: `Off`, the time left or `End of track` (`updateSleepTimerUI`).
   #[must_use]
   pub fn status(self, now: Instant, translate: impl Fn(&str) -> String) -> String {
     match self {
@@ -546,7 +547,7 @@ impl SleepTimer {
       Self::EndOfTrack => translate("End of track"),
       Self::Minutes { ends_at, .. } => {
         let left = ends_at.saturating_duration_since(now).as_secs();
-        format!("{}:{:02}", left / 60, left % 60)
+        format_duration(left as f64)
       }
     }
   }

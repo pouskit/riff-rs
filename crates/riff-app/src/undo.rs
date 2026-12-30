@@ -8,7 +8,7 @@ use crate::player::SavedQueue;
 use crate::rules::Rules;
 use crate::ui::{ReplyTag, TrackCommand};
 use crate::update::post_json;
-use crate::user_data::Track;
+use crate::user_data::{SortMode, Track};
 use serde_json::json;
 use std::collections::HashSet;
 use std::time::Instant;
@@ -34,6 +34,12 @@ pub enum Undo {
   },
   /// A proposed song turned away.
   Refusal(Box<crate::reasons::Taken>),
+  /// The manual order a drop in a sorted list replaced, and that sort. `playlist`: `None` for the liked songs.
+  Order {
+    playlist: Option<String>,
+    ids: Vec<Option<String>>,
+    sort: SortMode,
+  },
 }
 
 impl App {
@@ -112,6 +118,11 @@ impl App {
       }
       Undo::LocalFiles(removal) => self.data.restore_local_files(removal),
       Undo::Refusal(taken) => effects = self.give_back(*taken),
+      Undo::Order {
+        playlist,
+        ids,
+        sort,
+      } => self.data.restore_order(playlist.as_deref(), &ids, sort),
       Undo::Rules { id, rules } => {
         if let Some(playlist) = self.data.playlist_mut(&id) {
           playlist.rules = Some(*rules);

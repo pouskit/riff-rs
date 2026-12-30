@@ -106,11 +106,7 @@ pub mod tips {
   }
 
   pub const fn favorite(favorite: bool) -> &'static str {
-    if favorite {
-      "Remove from Favorites"
-    } else {
-      "Add to favorites"
-    }
+    if favorite { "Unlike" } else { "Like" }
   }
 
   pub const fn dislike(blocked: bool) -> &'static str {
@@ -153,8 +149,8 @@ pub mod tips {
     "Turn off repeat",
     "Mute",
     "Unmute",
-    "Add to favorites",
-    "Remove from Favorites",
+    "Like",
+    "Unlike",
     "Dislike",
     "Remove dislike",
     "Maximize",
@@ -751,8 +747,8 @@ mod tests {
     assert_ne!(tips::shuffle(true), tips::shuffle(false));
     assert_ne!(tips::repeat(true), tips::repeat(false));
     assert_eq!(tips::mute(true), "Unmute");
-    assert_eq!(tips::favorite(false), "Add to favorites");
-    assert_eq!(tips::favorite(true), "Remove from Favorites");
+    assert_eq!(tips::favorite(false), "Like");
+    assert_eq!(tips::favorite(true), "Unlike");
     assert_eq!(tips::dislike(false), "Dislike");
     assert_eq!(tips::dislike(true), "Remove dislike");
     assert_eq!(tips::maximize(true), "Restore");
@@ -812,7 +808,7 @@ mod tests {
       "Turn off repeat",
       "Mute",
       "Unmute",
-      "Remove from Favorites",
+      "Unlike",
       "Remove dislike",
       "Previous",
       "Next",

@@ -234,8 +234,7 @@ const fn entry(
 }
 
 /// YouTube playback connection.
-pub const YOUTUBE_HINT: &str =
-  "Send your ratings to YouTube Music, read your likes, Song mixes and history. Off by default.";
+pub const YOUTUBE_HINT: &str = "Send your ratings to YouTube Music, read your liked songs, Song mixes and history. Off by default.";
 
 /// Under `Import`: what the row unfolds to.
 pub const IMPORT_HINT: &str =
@@ -636,7 +635,7 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Account,
     "Export Riff account (.rfacc)",
-    "Save your profile, playlists, favorites, history, and settings to a file",
+    "Save your profile, playlists, liked songs, history, and settings to a file",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(

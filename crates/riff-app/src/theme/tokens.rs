@@ -179,6 +179,8 @@ pub mod playbar {
 
   /// `.time-label` : `width: 36px; font-size: calc(11px * var(--font-scale))`.
   pub const TIME_WIDTH: f32 = css(36.0);
+  /// Room for `1:44:20`.
+  pub const TIME_WIDTH_HOURS: f32 = css(52.0);
   pub const TIME_TEXT: f32 = css(11.0 * FONT_SCALE);
   /// `layout.json`: 12 px between the time and the bar (`.scrubber-bar-wrapper`).
   pub const TIME_GAP: f32 = css(12.0);
@@ -689,6 +691,12 @@ pub mod search_results {
   /// `.empty-hint`: `13px x --font-scale`, `outline` color, centered, `padding: 32px 0`.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(32.0);
+  /// "No results for ...": said large, on a width that fits the narrowest window.
+  pub const NOTHING_TEXT: f32 = 22.0;
+  pub const NOTHING_WIDTH: f32 = 440.0;
+  pub const NOTHING_GAP: f32 = 16.0;
+  /// A past search offered there.
+  pub const NOTHING_CHIP_WIDTH: f32 = 200.0;
 }
 
 /// "Albums" view `#view-albums`, measured in
@@ -921,9 +929,6 @@ pub mod playlist_detail {
   pub const ACTIONS_HEIGHT: f32 = css(44.0);
   /// Gap measured on 07: the button row is 2 px lower than the computed layout.
   pub const ACTIONS_EXTRA: f32 = css(1.9);
-  /// `.playlist-actions #btn-delete-playlist` : 44 px, rond.
-  pub const DELETE_SIZE: f32 = css(44.0);
-  pub const DELETE_ICON: f32 = 18.0;
 
   /// `#playlist-sort-dropdown` : 210 px ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
   /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px.
@@ -938,11 +943,11 @@ pub mod playlist_detail {
   pub const SORT_OPEN_RADIUS: f32 = css(6.0);
   pub const SORT_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const SORT_ARROW: f32 = 18.0;
-  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high` background at 76 %.
+  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high`
+  /// background, opaque: it covers the list.
   pub const MENU_GAP: f32 = css(2.0);
   pub const MENU_PADDING: f32 = css(6.0);
   pub const MENU_RADIUS: f32 = css(12.0);
-  pub const MENU_SHARE: f32 = 0.76;
   /// `.m3-dropdown-option`: `min-height: 40px; padding: 9px 12px; border-radius: 12px`; hover `primary` at 18 %.
   pub const OPTION_HEIGHT: f32 = css(40.0);
   pub const OPTION_PADDING_X: f32 = css(12.0);

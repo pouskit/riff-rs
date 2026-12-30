@@ -157,7 +157,10 @@ impl App {
         || (with_album && text_of(&track.album).contains(query))
     };
     let query = self.ui.favorites_query.trim().to_lowercase();
-    let mut favorites = track_sort::sorted_indices(&self.data.favorites, self.data.favorites_sort);
+    let mut favorites = self
+      .ui
+      .favorites_sorted
+      .sorted(&self.data.favorites, self.data.favorites_sort);
     if !query.is_empty() {
       favorites.retain(|&index| matches(&self.data.favorites[index], &query, false));
     }
@@ -177,8 +180,10 @@ impl App {
     {
       Some(playlist) => {
         let query = self.ui.playlist_query.trim().to_lowercase();
-        let mut order =
-          track_sort::sorted_indices(&playlist.tracks, self.data.playlist_mode(playlist));
+        let mut order = self
+          .ui
+          .playlist_sorted
+          .sorted(&playlist.tracks, self.data.playlist_mode(playlist));
         if !query.is_empty() {
           order.retain(|&index| matches(&playlist.tracks[index], &query, false));
         }
@@ -3301,11 +3306,7 @@ impl App {
     } else {
       let favorite = self.data.is_favorite(track);
       let like = command(
-        if favorite {
-          "Remove from Favorites"
-        } else {
-          "Favorite"
-        },
+        if favorite { "Unlike" } else { "Like" },
         if favorite {
           icons::CTX_FAV_FILLED
         } else {
@@ -3521,9 +3522,10 @@ impl App {
       }
       ListId::Favorites if self.ui.favorites_query.trim().is_empty() => {
         let order = self.ui.favorites_order.clone();
-        self.data.favorites_sort = SortMode::Manual;
+        let sort = std::mem::take(&mut self.data.favorites_sort);
+        let ids = track_sort::ids(&self.data.favorites);
         apply(&mut self.data.favorites, order, from, to);
-        vec![self.data_changed()]
+        self.order_replaced(None, ids, sort)
       }
       ListId::Playlist
         if self.ui.playlist_query.trim().is_empty() && !self.open_list_is_smart(list) =>
@@ -3532,14 +3534,36 @@ impl App {
         let Some(id) = self.ui.playlist_id.clone() else {
           return Vec::new();
         };
-        self.data.playlist_sort = SortMode::Manual;
+        let sort = std::mem::take(&mut self.data.playlist_sort);
+        let mut ids = Vec::new();
         if let Some(playlist) = self.data.playlist_mut(&id) {
+          ids = track_sort::ids(&playlist.tracks);
           apply(&mut playlist.tracks, order, from, to);
         }
-        vec![self.data_changed()]
+        self.order_replaced(Some(id), ids, sort)
       }
       _ => Vec::new(),
     }
+  }
+
+  /// After a drop: in a sorted list, what was shown became the manual order, so the toast gives the former one back.
+  fn order_replaced(
+    &mut self,
+    playlist: Option<String>,
+    ids: Vec<Option<String>>,
+    sort: SortMode,
+  ) -> Vec<Effect> {
+    let mut effects = vec![self.data_changed()];
+    if sort != SortMode::Manual {
+      let undo = Undo::Order {
+        playlist,
+        ids,
+        sort,
+      };
+      let message = self.i18n.t("Manual order replaced");
+      effects.extend(self.offer_undo(undo, &message));
+    }
+    effects
   }
 
   /// Sidebar menu entry: move.
@@ -3918,8 +3942,8 @@ impl App {
           self.data_changed(),
           toast_effect(&self.i18n.count(
             added,
-            "Added 1 track to favorites",
-            "Added {count} tracks to favorites",
+            "Added 1 track to liked songs",
+            "Added {count} tracks to liked songs",
           )),
         ]
       }
@@ -3971,6 +3995,8 @@ impl App {
       UiMessage::SetSearchFilter(filter) => self.set_search_filter(filter),
       UiMessage::SearchEnd => self.search_more(),
       UiMessage::SearchRetry => self.retry_search(),
+      UiMessage::SearchOn(platform) => self.search_on(platform),
+      UiMessage::SearchAgain(query) => self.search_again(query),
       UiMessage::SearchScrolled(offset, height) => {
         let top = crate::screens::search::list_top(self);
         let mut state = self.ui.list(ListId::Search);
@@ -4540,19 +4566,24 @@ Platform: {}
         }
         vec![self.data_changed()]
       }
-      UiMessage::PlaylistDelete => self.confirm_playlist_delete(),
       UiMessage::PlaylistDeleted(id) => {
         let deleted = self.data.delete_playlist(&id);
         if self.player.scope.as_deref() == Some(format!("pl:{id}").as_str()) {
           self.player.scope = None;
         }
-        self.ui.playlist_id = None;
+        // A sidebar row deletes too: only the page of the deleted playlist is left.
+        let open = self.ui.playlist_id.as_ref() == Some(&id);
+        if open {
+          self.ui.playlist_id = None;
+        }
         let mut effects = vec![self.data_changed()];
         if let Some(deleted) = deleted {
           let message = self.i18n.t("Playlist deleted");
           effects.extend(self.offer_undo(Undo::Playlist(Box::new(deleted)), &message));
         }
-        effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
+        if open && self.screen == Screen::PlaylistDetail {
+          effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
+        }
         effects
       }
       UiMessage::PlaylistPickCover => self
@@ -4988,32 +5019,6 @@ Platform: {}
       .replace("{name}", &name);
     effects.push(toast_effect_kind(&text, ToastKind::Success));
     effects
-  }
-
-  fn confirm_playlist_delete(&mut self) -> Vec<Effect> {
-    let Some(id) = self.ui.playlist_id.clone() else {
-      return Vec::new();
-    };
-    let name = self
-      .data
-      .playlist(&id)
-      .and_then(|playlist| playlist.name.clone())
-      .unwrap_or_default();
-    let dialog = crate::widgets::dialog::Dialog {
-      title: self.i18n.t("Delete playlist"),
-      body: self
-        .i18n
-        .t("Delete playlist \"{name}\"?")
-        .replace("{name}", &name),
-      cancel: self.i18n.t("Cancel"),
-      confirm: Some(self.i18n.t("Delete")),
-    };
-    self.update(crate::app::Message::OpenDialog(
-      dialog,
-      Some(Box::new(crate::app::Message::Ui(
-        UiMessage::PlaylistDeleted(id),
-      ))),
-    ))
   }
 
   fn reply(&mut self, tag: ReplyTag, result: Result<Value, String>) -> Vec<Effect> {

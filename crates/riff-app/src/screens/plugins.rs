@@ -30,7 +30,7 @@ fn send(message: PluginMessage) -> Message {
 const fn permission_text(permission: Permission) -> &'static str {
   match permission {
     Permission::Queue => "queue: read and add to the play queue",
-    Permission::Library => "library: read favorites and history",
+    Permission::Library => "library: read liked songs and history",
     Permission::Search => "search: search and get recommendations through Riff",
     Permission::Shuffle => "shuffle: choose the next track in shuffle",
     Permission::Notify => "notify: show notifications",
