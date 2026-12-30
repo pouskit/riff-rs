@@ -339,15 +339,6 @@ pub fn all() -> impl Iterator<Item = &'static str> {
   SPECS.iter().map(|spec| spec.key)
 }
 
-/// Original CSS size of the icon in Riff, or `None` for a plain label.
-#[must_use]
-pub fn css_size(glyph: &str) -> Option<f32> {
-  if glyph == DISCOVER_TUNE {
-    return Some(DISCOVER_TUNE_PX);
-  }
-  spec(glyph).map(|spec| spec.px)
-}
-
 /// SVG drawing tinted by the parent's text color.
 struct SvgIcon {
   handle: svg::Handle,

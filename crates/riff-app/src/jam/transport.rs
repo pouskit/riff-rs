@@ -104,8 +104,6 @@ pub enum TransportError {
   Stale,
   #[error("unreachable")]
   Unreachable,
-  #[error("closed")]
-  Closed,
   #[error("{0}")]
   Other(String),
 }

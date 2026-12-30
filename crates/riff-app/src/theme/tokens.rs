@@ -372,8 +372,6 @@ pub mod home {
   /// Text fade (`.sp-fade`, 28 px) and row edges (`.fade-left/right`, 36 px).
   pub const TEXT_FADE: f32 = css(28.0);
   pub const ROW_FADE: f32 = css(36.0);
-  /// `updateRowFade` threshold: 4 px of scrolling.
-  pub const ROW_FADE_THRESHOLD: f32 = css(4.0);
   /// `.sp-card-cover-empty svg`: 30 % of the side, opacity 0.6.
   pub const EMPTY_ICON_SHARE: f32 = 0.30;
   pub const EMPTY_ICON_OPACITY: f32 = 0.6;
@@ -400,8 +398,6 @@ pub mod home {
   pub const TILE_HEART_ICON: f32 = 24.0;
   pub const TILE_EMPTY_ICON: f32 = css(26.0);
 
-  /// `.m3-spinner-container` of a pending card: 24 px SVG, transparent background.
-  pub const SPINNER_SVG: f32 = css(24.0);
   /// Trends loading: 36 px SVG, 24 px margin.
   pub const SPINNER_BIG_SVG: f32 = css(36.0);
   pub const SPINNER_BIG_MARGIN: f32 = css(24.0);
@@ -613,9 +609,6 @@ pub mod search_results {
   pub const INFO_GAP: f32 = css(2.0);
   pub const TITLE_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const SUB_TEXT: f32 = css(12.0 * FONT_SCALE);
-  /// Row edge fade: `.fade-left`, `.fade-right`.
-  pub const ROW_FADE: f32 = home::ROW_FADE;
-  pub const ROW_FADE_THRESHOLD: f32 = home::ROW_FADE_THRESHOLD;
   /// Album card height: cover, gap, title, gap, subtitle.
   pub const CARD_HEIGHT: f32 =
     CARD_WIDTH + CARD_GAP + TITLE_TEXT * home::H2_LINE + INFO_GAP + SUB_TEXT * home::H2_LINE;
@@ -1233,7 +1226,6 @@ pub mod queue {
   pub const HEADING_LINE: f32 = css(20.0);
   pub const HEADING_PADDING_TOP: f32 = css(12.0);
   pub const HEADING_PADDING_TOP_FIRST: f32 = css(4.0);
-  pub const HEADING_PADDING_X: f32 = css(10.0);
   pub const HEADING_PADDING_BOTTOM: f32 = css(6.0);
 
   /// `.np-queue-row`: `gap: 12px; padding: 8px 10px; border-radius: 12px`. The vertical padding is 6 px.
