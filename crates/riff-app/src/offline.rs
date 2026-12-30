@@ -19,7 +19,7 @@ use crate::widgets::dialog::Dialog;
 use crate::widgets::menu::MenuItem;
 use crate::widgets::toast::ToastKind;
 use iced::Task;
-use riff_audio::Source;
+use riff_audio::{SegmentFetcher, Segmented, Source};
 use riff_core::persist::{Loaded, Read, Store};
 use riff_core::util::sha1_hex;
 use riff_taste::End;
@@ -1450,7 +1450,7 @@ impl App {
       options: ResolveOptions {
         platform: self.data.platform.clone(),
         quality: self.data.audio_quality.clone(),
-        // HLS segments are no file to keep: SoundCloud then gives its MP3.
+        // SoundCloud gives its MP3 when the track has one, else HLS segments.
         force_yt_dlp: is_soundcloud(&track, &self.data.platform),
         // A second try does not take the address that just failed.
         fresh: offline.attempts.contains_key(&key),
@@ -1659,6 +1659,38 @@ async fn save_cover(backend: &Arc<Backend>, url: &str, tracks: &Path) -> Option<
   Some(name)
 }
 
+/// The initialization header, then every segment: end to end, they are one fragmented MP4 file.
+struct JoinedSegments {
+  fetcher: Arc<dyn SegmentFetcher>,
+  current: Box<dyn io::Read + Send>,
+  next: usize,
+  count: usize,
+}
+
+impl JoinedSegments {
+  fn new(segments: &Segmented) -> Self {
+    Self {
+      fetcher: Arc::clone(&segments.fetcher),
+      current: Box::new(io::Cursor::new(segments.init.to_vec())),
+      next: 0,
+      count: segments.starts.len(),
+    }
+  }
+}
+
+impl io::Read for JoinedSegments {
+  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    loop {
+      let read = self.current.read(buffer)?;
+      if read > 0 || buffer.is_empty() || self.next == self.count {
+        return Ok(read);
+      }
+      self.current = self.fetcher.fetch(self.next)?;
+      self.next += 1;
+    }
+  }
+}
+
 async fn save_job(backend: Arc<Backend>, job: SaveJob) -> Result<Done, SaveError> {
   // The chosen video alone: falling back to the song itself would keep the wrong audio for good.
   let lookup = chosen_lookup(&job.track).map_or_else(
@@ -1694,7 +1726,12 @@ async fn save_job(backend: Arc<Backend>, job: SaveJob) -> Result<Done, SaveError
         let len = fetcher.len();
         save_file(&mut reader, &dir, &stem, ticket, len, room, &cancel.0).map(|saved| (saved, true))
       }
-      // Segments or memory: there is no file to keep.
+      Source::Segmented(segments) => {
+        let mut reader = JoinedSegments::new(&segments);
+        save_file(&mut reader, &dir, &stem, ticket, None, room, &cancel.0)
+          .map(|saved| (saved, true))
+      }
+      // Memory: there is no file to keep.
       _ => Err(SaveError::Missed(Reason::Stream)),
     }
   })

@@ -607,7 +607,74 @@ fn starts_are_never_closer_than_18_seconds() {
   assert_eq!(wake(&effects), Some(seconds(5)));
 }
 
-/// HLS segments are no file: SoundCloud is asked for its MP3 (`forceYtDlp`), YouTube as usual.
+/// The fragmented m4a of the `riff-audio` fixtures, whose segments from `missing` on are refused.
+struct Fixture {
+  missing: usize,
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+  let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../riff-audio/tests/data/hls/");
+  fs::read(format!("{data}{name}")).unwrap()
+}
+
+impl SegmentFetcher for Fixture {
+  fn fetch(&self, index: usize) -> io::Result<Box<dyn Read + Send>> {
+    if index >= self.missing {
+      return Err(io::Error::other("refused"));
+    }
+    Ok(Box::new(Cursor::new(fixture(&format!("seg{index}.m4s")))))
+  }
+}
+
+fn segmented(missing: usize) -> Segmented {
+  Segmented {
+    init: fixture("init.mp4").into(),
+    starts: (0..4).map(seconds).collect(),
+    duration: seconds(4),
+    fetcher: Arc::new(Fixture { missing }),
+  }
+}
+
+#[test]
+fn joined_segments_are_a_file_that_plays_and_seeks() {
+  let dir = TempDir::new("offline-segments");
+  let source = segmented(4);
+  // Straight to a file: the fixture is shorter than what a kept track must be.
+  let path = dir.join("sc.m4a");
+  let mut joined = Vec::new();
+  let read = JoinedSegments::new(&source).read_to_end(&mut joined);
+  assert_eq!(read.unwrap(), joined.len());
+  assert_eq!(extension_of(&joined[..HEAD_BYTES]), Some("m4a"));
+  fs::write(&path, joined).unwrap();
+  let decoded = |source: &Source, at: Duration| {
+    let mut decoder = riff_audio::decode::Decoder::open(source).unwrap();
+    if !at.is_zero() {
+      decoder.seek(at).unwrap();
+    }
+    let mut out = Vec::new();
+    while decoder.next_block(&mut out).unwrap().is_some() {}
+    out
+  };
+  let (file, stream) = (Source::File(path), Source::Segmented(source));
+  assert!(decoded(&file, Duration::ZERO) == decoded(&stream, Duration::ZERO));
+  let (whole, tail) = (
+    decoded(&file, Duration::ZERO).len(),
+    decoded(&file, seconds(2)).len(),
+  );
+  assert!(tail > 0 && tail < whole * 3 / 4, "{tail} of {whole}");
+}
+
+#[test]
+fn a_missing_segment_keeps_no_cut_file() {
+  let dir = TempDir::new("offline-segment-cut");
+  let go = AtomicBool::new(false);
+  let mut reader = JoinedSegments::new(&segmented(2));
+  let result = save_file(&mut reader, &dir, "sc", 1, None, u64::MAX, &go);
+  assert!(matches!(result, Err(SaveError::Network)), "{result:?}");
+  assert_eq!(fs::read_dir(&*dir).unwrap().count(), 0);
+}
+
+/// SoundCloud is asked for its MP3 first (`forceYtDlp`), one file rather than segments; YouTube as usual.
 #[test]
 fn a_saved_soundcloud_track_is_asked_as_a_file() {
   let mut app = app();

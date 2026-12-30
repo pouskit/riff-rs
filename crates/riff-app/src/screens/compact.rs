@@ -647,7 +647,7 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
 
 /// Color of a word: opacity of its line, then of the word within the active line.
 fn word_color(
-  roles: Roles,
+  (roles, immersive): (Roles, bool),
   state: Option<WordState>,
   active: bool,
   paren: bool,
@@ -656,8 +656,16 @@ fn word_color(
   let (color, opacity) = match state {
     Some(WordState::Past) => (roles.on_surface, 1.0),
     Some(WordState::Active) => (roles.primary, 1.0),
-    // As the line lights up, its words go from their opacity as the next line to that one.
-    Some(WordState::Future) => (roles.primary, look.unsung.max(compact::WORD_OPACITY)),
+    // As the line lights up, its words go from their opacity as the next line to that one. Over a cover, the accent
+    // is too close to a bright one: they keep the color they had.
+    Some(WordState::Future) => {
+      let color = if immersive {
+        roles.on_surface
+      } else {
+        roles.primary
+      };
+      (color, look.unsung.max(compact::WORD_OPACITY))
+    }
     None if active => (roles.primary, 1.0),
     None => (roles.on_surface, 1.0),
   };
@@ -719,7 +727,13 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
     spans.push(
       Span::new(word.text.as_str())
         .size(word_size)
-        .color(word_color(roles, word_state, active, paren, look)),
+        .color(word_color(
+          (roles, app.immersive_active()),
+          word_state,
+          active,
+          paren,
+          look,
+        )),
     );
   }
   rich_text(spans)
@@ -742,7 +756,8 @@ mod tests {
     for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Immersive] {
       let app = themed(mode);
       let roles = Roles::of(&app);
-      let background = if app.immersive_active() {
+      let immersive = app.immersive_active();
+      let background = if immersive {
         let veil = (app.immersive_panel_alpha() * 0.75).min(0.85);
         over(alpha(roles.panel, veil), white_cover(&app))
       } else {
@@ -750,14 +765,21 @@ mod tests {
       };
       let next = app.flat_look(1, compact::LINE_OPACITY);
       for paren in [false, true] {
-        let ratio = contrast(word_color(roles, None, false, paren, next), background);
+        let ratio = contrast(
+          word_color((roles, immersive), None, false, paren, next),
+          background,
+        );
         assert!(ratio >= 3.0, "{mode:?} paren {paren}: {ratio}");
       }
-      // The words of the active line still to sing, in `primary`: over a white cover, even the sung ones are close
-      // to 3:1.
-      if !app.immersive_active() {
+      {
         let active = app.flat_look(0, compact::LINE_OPACITY);
-        let coming = word_color(roles, Some(WordState::Future), true, false, active);
+        let coming = word_color(
+          (roles, immersive),
+          Some(WordState::Future),
+          true,
+          false,
+          active,
+        );
         let ratio = contrast(coming, background);
         assert!(ratio >= 3.0, "{mode:?} still to sing: {ratio}");
       }

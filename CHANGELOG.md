@@ -121,6 +121,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **Available offline** keeps SoundCloud tracks served in segments, which is nearly all of them: the segments are joined into one `.m4a`.
+- In the compact window, the words still to sing read clearly over a bright cover with the immersive theme.
 - The name of the audio output is readable in the full-screen view with a light theme.
 - Cutting a song works when the downloads folder takes no file: its waveform is made in the data folder of Riff.
 - **Banner of an artist page:** loaded at 1920 px instead of 560, so it is no longer blurred.
