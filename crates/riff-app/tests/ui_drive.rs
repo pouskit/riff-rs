@@ -7470,3 +7470,30 @@ fn whole_with_accounts() {
 fn whole_newcomer() {
   whole::newcomer();
 }
+
+/// The settings page "About": the donation row under the version, and where its button leads.
+#[test]
+#[ignore]
+fn about_support() {
+  let mut d = Driver::new("about_support", drive_app());
+  open_settings(&mut d);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.send(Message::Settings(SettingsMessage::OpenCategory(
+        Category::About,
+      )));
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("about-{lang}-{}", size.height));
+    }
+  }
+  d.take_effects();
+  let button = d.app.i18n.t("Donate on Ko-fi");
+  d.click_text(&button);
+  assert_eq!(
+    d.take_effects(),
+    [Effect::OpenUrl("https://ko-fi.com/pouskit".to_string())]
+  );
+}

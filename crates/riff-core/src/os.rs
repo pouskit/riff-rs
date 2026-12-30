@@ -76,6 +76,7 @@ pub fn is_allowed_external_url(u: &str) -> bool {
     || lower.starts_with("https://last.fm/")
     || lower.starts_with("https://www.last.fm/")
     || lower.starts_with("https://github.com/")
+    || lower.starts_with("https://ko-fi.com/")
 }
 
 pub fn open_external_url(u: &str) {
@@ -167,6 +168,10 @@ mod tests {
     ));
     assert!(is_allowed_external_url(
       "https://accounts.spotify.com/authorize"
+    ));
+    assert!(is_allowed_external_url("https://ko-fi.com/pouskit"));
+    assert!(!is_allowed_external_url(
+      "https://ko-fi.com.example/pouskit"
     ));
   }
 

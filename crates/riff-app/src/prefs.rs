@@ -172,6 +172,8 @@ pub enum Panel {
   BackgroundMedia,
   Plugins,
   Version,
+  /// The donation button.
+  Support,
   AudioWindow,
   Tools,
   /// `Import`, unfolding to the services.
@@ -604,6 +606,12 @@ pub const ENTRIES: &[Entry] = &[
   entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
   entry(
     Category::About,
+    "Support Riff",
+    "",
+    Control::Panel(Panel::Support),
+  ),
+  entry(
+    Category::About,
     "Diagnostics",
     "",
     Control::Panel(Panel::Diagnostics),
@@ -665,6 +673,10 @@ pub fn subtitle(entry: &Entry) -> Option<&'static str> {
 
 /// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
 const KEYWORDS: &[(&str, &str)] = &[
+  (
+    "Support Riff",
+    "donate donation ko-fi kofi · soutenir faire un don",
+  ),
   (
     "UI scale",
     "text size zoom bigger smaller · texte taille zoom agrandir rapetisser",
@@ -1700,6 +1712,13 @@ mod tests {
     assert_eq!(app.settings.ui_scale, 150);
   }
 
+  #[test]
+  fn the_search_finds_the_donation_row() {
+    for query in ["support", "donate", "ko-fi", "soutenir", "faire un don"] {
+      assert!(found(query).contains(&"Support Riff"), "{query}");
+    }
+  }
+
   /// The first entry whose words contain `query`, in English.
   fn found(query: &str) -> Vec<&'static str> {
     matching(query, |label| label.to_string())
@@ -1832,7 +1851,7 @@ mod tests {
       assert_eq!(Category::parse(former), page, "{former}");
     }
     assert_eq!(Category::ALL.len(), 11);
-    assert_eq!(ENTRIES.len(), 61);
+    assert_eq!(ENTRIES.len(), 62);
   }
 
   #[test]

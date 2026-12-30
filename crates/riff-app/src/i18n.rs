@@ -346,6 +346,8 @@ pub const UI_KEYS: &[&str] = &[
   "No public release found.",
   "Version available:",
   "Open release page",
+  "Support Riff",
+  "Donate on Ko-fi",
   "Download and install",
   "Downloading…",
   "Verifying…",

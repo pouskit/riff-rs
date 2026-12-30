@@ -33,6 +33,7 @@ No account is needed for any of this, and none of these requests carries a cooki
 | Spotify export files, if you import them | Nothing. The files are read on your PC | Nowhere |
 | Downloading `yt-dlp` and ffmpeg (file names in [SERVICES.md](SERVICES.md)), on your click | No personal data, one download request | GitHub |
 | "Test" of a proxy address, on your click | One request to `www.youtube.com/generate_204` through that proxy, which gets the user name and password of the address; no cookie. At launch, with a proxy typed in Riff, only a connection to the proxy itself | The proxy, then YouTube |
+| "Donate on Ko-fi" (Settings, About, "Support Riff"), on your click | Your browser opens the page; Riff sends nothing before the click and adds nothing to the address. Ko-fi sees your IP address | `ko-fi.com` |
 | Update check, on your click | A GET request with no body, no token, no version, and no identifier | `api.github.com` |
 | Installing an update (Windows), on your click | Download requests for the installer, its signature and its checksum; GitHub sees your IP address. Goes through the proxy if there is one | `github.com`, `release-assets.githubusercontent.com` |
 | A shared playlist link, once you open it in Riff (clicked or pasted) | The video IDs of the link (150 at most), in groups of 50, to look up titles and artists; a fixed client context, no cookies, no account. Then the thumbnails of those songs, like those of any list. Nothing for "Copy link" | `music.youtube.com`, and its image hosts |
