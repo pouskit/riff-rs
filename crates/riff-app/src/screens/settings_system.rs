@@ -1234,6 +1234,11 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
       }
       Some(icon_row_plain(p, texts, actions))
     }
+    "Support Riff" => Some(icon_row_plain(
+      p,
+      column![name(p, app.i18n.t("Support Riff"))],
+      vec![outline("Donate on Ko-fi", Message::OpenSupportPage)],
+    )),
     "Diagnostics" => Some(icon_row_plain(
       p,
       column![name(p, app.i18n.t("Diagnostics"))],
@@ -2265,6 +2270,35 @@ pub(super) fn account_nav_button<'a>(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_support_button_opens_the_donation_page() {
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    let entry = crate::prefs::in_category(Category::About)
+      .nth(1)
+      .expect("the row under the version");
+    assert_eq!(entry.label, "Support Riff");
+    let messages: Vec<Message> = {
+      let (row, _) = body(&app, Palette::of(&app), entry).expect("its row");
+      let mut ui = iced_test::simulator(row);
+      ui.click("Donate on Ko-fi").expect("the button");
+      ui.into_messages().collect()
+    };
+    let effects: Vec<_> = messages
+      .into_iter()
+      .flat_map(|message| app.update(message))
+      .collect();
+    assert_eq!(
+      effects,
+      [crate::app::Effect::OpenUrl(
+        "https://ko-fi.com/pouskit".to_string()
+      )]
+    );
+  }
 
   /// `settings::panel` only draws these: every other panel is a row of this file, or is drawn whole by `entry_body`
   /// (blocked list, order lists, media rows). Anything else it was asked to draw would be dead code.

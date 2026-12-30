@@ -7,7 +7,7 @@ use crate::app::{App, Effect};
 use crate::theme::fonts;
 use crate::theme::tokens::ZOOM;
 use crate::theme::tokens::karaoke::POP_CURVE;
-use crate::theme::tokens::lyrics::LINE_OPACITY;
+use crate::theme::tokens::lyrics;
 use crate::visuals::settings::{TvkAlign, TvkAnim, TvkStyle};
 use crate::visuals::state::bezier_ease;
 use iced::font::{Family, Weight};
@@ -419,18 +419,23 @@ impl LineTransition {
   }
 }
 
-/// Role of a line during a transition.
+/// Place of a line relative to the active one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineRole {
   Idle,
+  /// The one to sing next.
+  Next,
   Active,
-  Leaving,
 }
 
 /// Look of a line: `opacity` and `transform` of the `.tv-karaoke[data-tvk-anim] .lyric-line` rules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineLook {
   pub opacity: f32,
+  /// 0: the words and parentheses of an inactive line are dimmed further; 1: they are not.
+  pub lift: f32,
+  /// Factor of the letters not sung yet.
+  pub unsung: f32,
   /// Downward offset, in pixels.
   pub offset: f32,
   /// Text size factor.
@@ -448,25 +453,35 @@ pub const fn inactive_opacity(anim: TvkAnim) -> f32 {
   }
 }
 
-/// 0: inactive state, 1: active state. `eased` is the progress after the curve, `None` at rest.
-fn activity(role: LineRole, eased: Option<f32>) -> f32 {
-  match (role, eased) {
-    (LineRole::Idle, _) | (LineRole::Leaving, None) => 0.0,
-    (LineRole::Active, None) => 1.0,
-    (LineRole::Active, Some(eased)) => eased,
-    (LineRole::Leaving, Some(eased)) => 1.0 - eased,
+/// Opacity, lift and unsung factor of a line in `role`, `idle` being the opacity of an inactive one. `leaving`: the
+/// state a transition starts from, where the active line has been sung to its end.
+fn shade(role: LineRole, idle: f32, leaving: bool) -> [f32; 3] {
+  match role {
+    LineRole::Idle => [idle, 0.0, lyrics::UNSUNG_ALPHA],
+    LineRole::Next => [lyrics::NEXT_OPACITY, 1.0, 1.0],
+    LineRole::Active if leaving => [1.0, 1.0, 1.0],
+    LineRole::Active => [1.0, 1.0, lyrics::NEXT_OPACITY],
   }
 }
 
-/// Opacity of a line of the panel: `transition: opacity var(--lyric-duration) var(--lyric-ease)` of `.lyric-line`
-/// between `opacity: 0.48` and `opacity: 1`. `progress`: raw progress, `None` at rest.
+/// Look of a line that goes `from` a role `to` another, `eased` being 1 at rest: no offset, no scale.
 #[must_use]
-pub fn panel_line_opacity(easing: Easing, role: LineRole, progress: Option<f32>) -> f32 {
-  let active = activity(
-    role,
-    progress.map(|value| easing.apply_css(value.clamp(0.0, 1.0))),
-  );
-  LINE_OPACITY + (1.0 - LINE_OPACITY) * active
+pub fn line_shade(from: LineRole, to: LineRole, idle: f32, eased: f32) -> LineLook {
+  let (old, new) = (shade(from, idle, true), shade(to, idle, false));
+  let [opacity, lift, unsung] = std::array::from_fn(|at| {
+    if eased >= 1.0 {
+      new[at]
+    } else {
+      old[at] + (new[at] - old[at]) * eased
+    }
+  });
+  LineLook {
+    opacity,
+    lift,
+    unsung,
+    offset: 0.0,
+    scale: 1.0,
+  }
 }
 
 /// `@keyframes tvk-pop` (`scale(1)`, `scale(1.08)` at 50 %, `scale(1)`): the `cubic-bezier(.2,0,0,1)` curve of `animation` applies to
@@ -482,23 +497,30 @@ fn pop_scale(progress: f32) -> f32 {
 
 /// Look of a line. `progress` is the raw progress of the transition in progress, `None` at rest.
 #[must_use]
-pub fn line_look(anim: TvkAnim, easing: Easing, role: LineRole, progress: Option<f32>) -> LineLook {
+pub fn line_look(
+  anim: TvkAnim,
+  easing: Easing,
+  (from, to): (LineRole, LineRole),
+  progress: Option<f32>,
+) -> LineLook {
   let progress = progress.map(|value| value.clamp(0.0, 1.0));
-  let active = activity(role, progress.map(|value| easing.apply(value)));
+  let eased = progress.map_or(1.0, |value| easing.apply(value));
+  let on = |role| f32::from(u8::from(role == LineRole::Active));
+  let active = on(from) + (on(to) - on(from)) * eased;
   let mix = |inactive: f32, on: f32| inactive * (1.0 - active) + on * active;
-  let scale = match (anim, role, progress) {
+  let scale = match (anim, to, progress) {
     (TvkAnim::Smooth, ..) => mix(SMOOTH_SCALE, 1.0),
     (TvkAnim::Pop, LineRole::Active, Some(progress)) => pop_scale(progress),
     _ => 1.0,
   };
   LineLook {
-    opacity: mix(inactive_opacity(anim), 1.0),
     offset: if anim == TvkAnim::Slide {
       SLIDE_OFFSET * (1.0 - active)
     } else {
       0.0
     },
     scale,
+    ..line_shade(from, to, inactive_opacity(anim), eased)
   }
 }
 
@@ -532,21 +554,34 @@ impl App {
     !self.settings.visual.tvk_cover_mode
   }
 
+  /// Roles of line `index` where the running transition starts and ends: the same twice at rest.
+  fn line_roles(&self, index: usize) -> (LineRole, LineRole) {
+    let state = &self.lyrics;
+    let role = |active: Option<usize>| {
+      if active == Some(index) {
+        LineRole::Active
+      } else if state
+        .lyrics
+        .as_ref()
+        .is_some_and(|lyrics| lyrics.next_line(active) == Some(index))
+      {
+        LineRole::Next
+      } else {
+        LineRole::Idle
+      }
+    };
+    let to = role(state.active);
+    let from = state
+      .transition
+      .map_or(to, |transition| role(transition.prev));
+    (from, to)
+  }
+
   /// Look of line `index` in the full-screen view.
   #[must_use]
   pub fn tvk_look(&self, index: usize) -> LineLook {
     let visual = &self.settings.visual;
     let state = &self.lyrics;
-    let role = if state.active == Some(index) {
-      LineRole::Active
-    } else if state
-      .transition
-      .is_some_and(|transition| transition.prev == Some(index))
-    {
-      LineRole::Leaving
-    } else {
-      LineRole::Idle
-    };
     let anim = visual.tvk.anim;
     // `smooth` and `slide` follow `--lyric-ease`; `fade` and `pop` have their own curve, approximated by a fast ease-out.
     let easing = match anim {
@@ -556,39 +591,29 @@ impl App {
     line_look(
       anim,
       easing,
-      role,
+      self.line_roles(index),
       state
         .transition
         .map(|transition| transition.progress_at(self.now)),
     )
   }
 
-  /// Opacity of a line of the right panel: transition of `.lyric-line`, on the curve and duration of `riff_lyrics_ease`.
+  /// Look of a line of the right panel: `transition: opacity var(--lyric-duration) var(--lyric-ease)` of
+  /// `.lyric-line`, on the curve and duration of `riff_lyrics_ease`.
   #[must_use]
   pub fn panel_look(&self, index: usize) -> LineLook {
-    let state = &self.lyrics;
-    let role = if state.active == Some(index) {
-      LineRole::Active
-    } else if state
-      .transition
-      .is_some_and(|transition| transition.prev == Some(index))
-    {
-      LineRole::Leaving
-    } else {
-      LineRole::Idle
-    };
+    self.flat_look(index, lyrics::LINE_OPACITY)
+  }
+
+  /// Look of a line without offset nor scale (panel, compact window), `idle` being the opacity of an inactive one.
+  #[must_use]
+  pub fn flat_look(&self, index: usize, idle: f32) -> LineLook {
     let easing = Easing::from_key(&self.settings.visual.lyrics_ease);
-    LineLook {
-      opacity: panel_line_opacity(
-        easing,
-        role,
-        state
-          .transition
-          .map(|transition| transition.progress_at(self.now)),
-      ),
-      offset: 0.0,
-      scale: 1.0,
-    }
+    let eased = self.lyrics.transition.map_or(1.0, |transition| {
+      easing.apply_css(transition.progress_at(self.now).clamp(0.0, 1.0))
+    });
+    let (from, to) = self.line_roles(index);
+    line_shade(from, to, idle, eased)
   }
 
   /// Transition of a line that becomes active. Full screen: `none` animates nothing, the duration is `--tvk-speed`. Right panel: duration
@@ -598,8 +623,7 @@ impl App {
     let duration = if self.lyrics.tvk_open {
       (visual.tvk.anim != TvkAnim::None).then(|| metrics(&visual.tvk).speed)
     } else {
-      self
-        .panel_visible()
+      (self.panel_visible() || (self.compact_layout() && self.window.mini_lyrics))
         .then(|| transition_duration(Easing::from_key(&visual.lyrics_ease)))
     }?;
     Some(LineTransition {
@@ -807,6 +831,12 @@ mod tests {
   use iced::Size;
   use iced::font::Weight;
   use std::time::{Duration, Instant};
+
+  /// Roles where a transition starts and ends.
+  const IDLE: (LineRole, LineRole) = (LineRole::Idle, LineRole::Idle);
+  const ACTIVE: (LineRole, LineRole) = (LineRole::Active, LineRole::Active);
+  const ENTERING: (LineRole, LineRole) = (LineRole::Idle, LineRole::Active);
+  const LEAVING: (LineRole, LineRole) = (LineRole::Active, LineRole::Idle);
 
   const SYNCED: &str = "[00:01.00]one\n[00:03.00]two\n[00:05.00]three\n[00:07.00]four";
 
@@ -1247,55 +1277,41 @@ mod tests {
       (TvkAnim::None, 0.5),
     ];
     for (anim, opacity) in expected {
-      let look = line_look(anim, Easing::Linear, LineRole::Idle, None);
+      let look = line_look(anim, Easing::Linear, IDLE, None);
       assert_eq!(look.opacity, opacity, "{anim:?}");
-      assert_eq!(
-        line_look(anim, Easing::Linear, LineRole::Active, None).opacity,
-        1.0
-      );
+      assert_eq!(line_look(anim, Easing::Linear, ACTIVE, None).opacity, 1.0);
     }
   }
 
   #[test]
   fn a_slide_moves_the_inactive_line_down_by_24_pixels() {
-    let rest = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Idle, None);
+    let rest = line_look(TvkAnim::Slide, Easing::Linear, IDLE, None);
     assert_eq!((rest.offset, rest.scale), (24.0, 1.0));
     assert_eq!(
-      line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, None).offset,
+      line_look(TvkAnim::Slide, Easing::Linear, ACTIVE, None).offset,
       0.0
     );
     for anim in [TvkAnim::Smooth, TvkAnim::Fade, TvkAnim::Pop, TvkAnim::None] {
-      assert_eq!(
-        line_look(anim, Easing::Linear, LineRole::Idle, None).offset,
-        0.0
-      );
+      assert_eq!(line_look(anim, Easing::Linear, IDLE, None).offset, 0.0);
     }
   }
 
   #[test]
   fn a_transition_moves_both_lines_between_their_two_looks() {
-    let entering = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, Some(0.5));
-    let leaving = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Leaving, Some(0.5));
+    let entering = line_look(TvkAnim::Slide, Easing::Linear, ENTERING, Some(0.5));
+    let leaving = line_look(TvkAnim::Slide, Easing::Linear, LEAVING, Some(0.5));
     // The incoming line starts from the inactive state; the other one returns to it.
     assert!((entering.opacity - 0.675).abs() < 1e-6 && (entering.offset - 12.0).abs() < 1e-6);
     assert!((leaving.opacity - 0.675).abs() < 1e-6 && (leaving.offset - 12.0).abs() < 1e-6);
-    let start = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, Some(0.0));
+    let start = line_look(TvkAnim::Slide, Easing::Linear, ENTERING, Some(0.0));
     assert_eq!((start.opacity, start.offset), (0.35, 24.0));
-    let end = line_look(TvkAnim::Slide, Easing::Linear, LineRole::Active, Some(1.0));
+    let end = line_look(TvkAnim::Slide, Easing::Linear, ENTERING, Some(1.0));
     assert_eq!((end.opacity, end.offset), (1.0, 0.0));
   }
 
   #[test]
   fn the_popping_line_grows_then_comes_back() {
-    let scale = |progress| {
-      line_look(
-        TvkAnim::Pop,
-        Easing::Linear,
-        LineRole::Active,
-        Some(progress),
-      )
-      .scale
-    };
+    let scale = |progress| line_look(TvkAnim::Pop, Easing::Linear, ENTERING, Some(progress)).scale;
     assert_eq!(scale(0.0), 1.0);
     assert!((scale(0.5) - 1.08).abs() < 1e-6);
     assert_eq!(scale(1.0), 1.0);
@@ -1306,12 +1322,12 @@ mod tests {
     assert!((scale(0.25) - (1.0 + 0.08 * eased)).abs() < 1e-6);
     assert!((scale(0.75) - (1.08 - 0.08 * eased)).abs() < 1e-6);
     assert_eq!(
-      line_look(TvkAnim::Pop, Easing::Linear, LineRole::Active, None).scale,
+      line_look(TvkAnim::Pop, Easing::Linear, ACTIVE, None).scale,
       1.0
     );
-    let leaving = line_look(TvkAnim::Pop, Easing::Linear, LineRole::Leaving, Some(0.5));
+    let leaving = line_look(TvkAnim::Pop, Easing::Linear, LEAVING, Some(0.5));
     assert_eq!(leaving.scale, 1.0);
-    let smooth = line_look(TvkAnim::Smooth, Easing::Linear, LineRole::Idle, None);
+    let smooth = line_look(TvkAnim::Smooth, Easing::Linear, IDLE, None);
     assert_eq!(smooth.scale, 0.92, "the smooth CSS shrinks inactive lines");
   }
 
@@ -1474,7 +1490,11 @@ mod tests {
       0.48,
       "start of the line that lights up"
     );
-    assert_eq!(panel.panel_look(0).opacity, 0.48);
+    assert_eq!(
+      panel.panel_look(0).opacity,
+      lyrics::NEXT_OPACITY,
+      "it was the one to come"
+    );
     tick(&mut panel, start + Duration::from_millis(240));
     let expected = 0.48 + 0.52 * Easing::InOut.apply_css(0.5);
     assert!((panel.panel_look(1).opacity - expected).abs() < 1e-4);
@@ -1514,10 +1534,13 @@ mod tests {
     let half = start + Duration::from_millis(1240);
     tick(&mut panel, half);
     let (entering, leaving) = (panel.panel_look(1).opacity, panel.panel_look(0).opacity);
+    let eased = Easing::InOut.apply_css(0.5);
+    let next = lyrics::NEXT_OPACITY;
     assert!(
-      (entering + leaving - 1.48).abs() < 1e-4,
-      "{entering} {leaving}"
+      (entering - (next + (1.0 - next) * eased)).abs() < 1e-4,
+      "{entering}"
     );
+    assert!((leaving - (1.0 - 0.52 * eased)).abs() < 1e-4, "{leaving}");
     assert!(entering > leaving);
   }
 
@@ -1526,7 +1549,11 @@ mod tests {
     let mut app = with_lyrics();
     paused_on_second_line(&mut app);
     let rest = app.tvk_look(0);
-    assert_eq!(rest.opacity, 0.35, "no active line yet");
+    assert_eq!(
+      rest.opacity,
+      lyrics::NEXT_OPACITY,
+      "no active line yet: the first to come"
+    );
     let start = Instant::now();
     tick(&mut app, start);
     assert_eq!(app.lyrics.active, Some(1));
@@ -1538,7 +1565,63 @@ mod tests {
     tick(&mut app, start + Duration::from_millis(900));
     assert_eq!(app.tvk_look(1).opacity, 1.0);
     assert_eq!(app.tvk_look(0).opacity, 0.35);
-    assert_eq!(app.tvk_look(2).opacity, 0.35);
+    assert_eq!(app.tvk_look(2).opacity, lyrics::NEXT_OPACITY);
+    assert_eq!(app.tvk_look(3).opacity, 0.35);
+  }
+
+  /// A change of line moves no opacity at once: the line that lights up, the one that leaves, the one that becomes
+  /// next and the one that stops being it all start from what was shown.
+  #[test]
+  fn a_change_of_line_starts_from_the_opacities_on_screen() {
+    let mut app = with_lyrics();
+    app.lyrics.tvk_open = false;
+    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
+    app.relayout();
+    app.playback.is_playing = false;
+    let start = Instant::now();
+    let shown = |app: &App| {
+      [0, 1, 2, 3].map(|index| {
+        let look = app.panel_look(index);
+        let words = look.opacity * (0.85 + 0.15 * look.lift);
+        [look.opacity, words]
+      })
+    };
+    for (position, at) in [(1.5, 0), (3.5, 1), (1.5, 2), (7.5, 3)] {
+      // The transition of the step before is over.
+      tick(&mut app, start + Duration::from_secs(at * 2 + 1));
+      let before = shown(&app);
+      app.playback.position = Duration::from_secs_f64(position);
+      tick(&mut app, start + Duration::from_secs(at * 2 + 2));
+      assert!(app.lyrics.transition.is_some());
+      for (line, (old, new)) in before.into_iter().zip(shown(&app)).enumerate() {
+        // The active line is drawn unlifted: its words are at its opacity.
+        assert!((old[0] - new[0]).abs() < 1e-4, "{position}: line {line}");
+      }
+    }
+  }
+
+  #[test]
+  fn the_next_line_is_the_next_one_with_words() {
+    let lyrics = Lyrics::parse("[00:01.00]one\n[00:02.00]\n[00:03.00]two", false);
+    assert_eq!(lyrics.next_line(None), Some(0), "before the first line");
+    assert_eq!(lyrics.next_line(Some(0)), Some(2), "over a pause");
+    assert_eq!(lyrics.next_line(Some(1)), Some(2), "during a pause");
+    assert_eq!(lyrics.next_line(Some(2)), None);
+    assert_eq!(Lyrics::parse("plain words", false).next_line(None), None);
+  }
+
+  #[test]
+  fn the_compact_window_moves_its_lyrics_in_a_transition() {
+    let mut app = with_lyrics();
+    app.lyrics.tvk_open = false;
+    app.settings.side_panel = crate::ui::SidePanel::Closed;
+    app.update(Message::ToggleMiniMode);
+    app.update(Message::ToggleMiniLyrics);
+    app.update(Message::WindowResized(Size::new(420.0, 400.0)));
+    app.relayout();
+    paused_on_second_line(&mut app);
+    tick(&mut app, Instant::now());
+    assert!(app.lyrics.transition.is_some() && app.animation_needed());
   }
 
   #[test]

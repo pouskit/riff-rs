@@ -112,6 +112,8 @@ const UPDATE_LAUNCH_DELAY: Duration = Duration::from_secs(10);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const NETWORK_POLL: Duration = Duration::from_secs(30);
+/// Where the donation button of About leads.
+const SUPPORT_URL: &str = "https://ko-fi.com/pouskit";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
 const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
@@ -246,6 +248,8 @@ pub enum Message {
   UpdateInstallEvent(update_install::InstallEvent),
   /// Opens the proposed release page in the browser.
   OpenReleasePage,
+  /// The donation page, in the browser.
+  OpenSupportPage,
   /// Switches the main window to the compact layout, or restores it.
   ToggleMiniMode,
   /// `#btn-mini-lyrics` button of the compact mode: shows or hides the lyrics in the window.
@@ -1469,6 +1473,7 @@ impl App {
         }
         _ => Vec::new(),
       },
+      Message::OpenSupportPage => vec![Effect::OpenUrl(SUPPORT_URL.to_string())],
       Message::ProbeFrame
       | Message::BenchFrame(_)
       | Message::AnimationFrame(_)

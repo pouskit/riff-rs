@@ -243,6 +243,11 @@ mod tests {
             if host == "127.0.0.1" {
               continue;
             }
+            // The donation page: opened in the browser, never requested by Riff, so it stays off the list.
+            if host == "ko-fi.com" {
+              assert!(!is_allowed(host));
+              continue;
+            }
             seen += 1;
             if !is_allowed(host) {
               missing.insert(format!("{host} ({})", path.display()));
