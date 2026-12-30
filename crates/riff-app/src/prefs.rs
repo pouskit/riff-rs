@@ -246,14 +246,14 @@ pub const IMPORT_HINT: &str =
 pub const TRANSLATION_OFF: &str = "off";
 
 /// Shown under the interface language: what choosing a language sends, before the choice.
-pub const LANGUAGE_HINT: &str = "Choosing a language other than English or French sends interface texts to Google, or to DeepL if a key is set.";
+pub const LANGUAGE_HINT: &str = "Choosing a language other than English, French, Russian or Ukrainian sends interface texts to Google, or to DeepL if a key is set.";
 
 /// Shown under the lyrics translation: what choosing a language sends, before the choice.
-pub const LYRICS_TRANSLATION_HINT: &str = "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English or French.";
+pub const LYRICS_TRANSLATION_HINT: &str = "Choosing a language sends lyrics to Google, or to DeepL if a key is set, and interface texts if the interface is not in English, French, Russian or Ukrainian.";
 
 /// Interface languages shipped whole: showing them sends nothing.
 fn needs_no_translation(lang: &str) -> bool {
-  matches!(lang, "en" | "fr")
+  matches!(lang, "en" | "fr" | "ru" | "uk")
 }
 
 const THEME_MODES: &[(&str, &str)] = &[

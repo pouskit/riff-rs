@@ -86,7 +86,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Artist pages:** a discography opened with "Show all" is kept, like the artist page, instead of being asked again.
 - **Daily Mixes** have their own home row.
 - A song without a radio now gets the radio of its artist. The Deezer recommendation engine is gone: Deezer no longer receives anything for recommendations or radio. Plugins keep `vibe`, answered on your computer without any request: from the tracks the plugin gives, or, with the `library` permission, from the songs already listed around them.
-- The texts of the recommendations, "Why this song?", "Your listening", the listening history and the YouTube Music account are translated into Russian and Ukrainian.
+- **Russian and Ukrainian** are complete: choosing one of them no longer sends any interface text to Google or DeepL. No native speaker has reviewed them yet.
 - **Equalizer:** the ten sliders are visible in full, with five ready curves (Flat, Bass, Vocal, Crisp, Night). The Lows, Mids and Highs sliders are gone, their values are carried over to the ten bands.
 - **"Trending now"** is the chart of your country on YouTube Music, with its YouTube videos, instead of the iTunes or Deezer chart. Your country and the interface language are sent for it, see `docs/PRIVACY.md`.
 - YouTube Music pages are downloaded compressed.

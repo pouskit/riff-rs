@@ -802,7 +802,7 @@ mod tests {
 
   #[test]
   fn choosing_an_interface_language_to_translate_is_the_consent_for_the_interface_only() {
-    for lang in ["en", "fr"] {
+    for lang in ["en", "fr", "ru", "uk"] {
       let mut app = playing();
       let effects = choose(&mut app, TextKey::UiLang, lang);
       assert_eq!(
@@ -841,7 +841,7 @@ mod tests {
     assert_eq!(app.text_pref(TextKey::TrLang), "off");
 
     // The interface still needs it.
-    choose(&mut app, TextKey::UiLang, "ru");
+    choose(&mut app, TextKey::UiLang, "de");
     choose(&mut app, TextKey::TrLang, "de");
     let effects = choose(&mut app, TextKey::TrLang, "off");
     assert_eq!(consent_effects(&effects), []);
@@ -856,7 +856,7 @@ mod tests {
     );
 
     // The lyrics still need it.
-    choose(&mut app, TextKey::UiLang, "ru");
+    choose(&mut app, TextKey::UiLang, "de");
     choose(&mut app, TextKey::TrLang, "de");
     let effects = choose(&mut app, TextKey::UiLang, "en");
     assert_eq!(
