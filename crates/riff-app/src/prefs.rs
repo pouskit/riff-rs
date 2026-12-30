@@ -2369,7 +2369,7 @@ mod tests {
     send(&mut app, SettingsMessage::OrderEnter(OrderList::Sidebar, 2));
     assert_eq!(
       app.data.sidebar_order[..3],
-      ["favorites", "albums", "discover"]
+      ["history", "local", "discover"]
     );
     send(&mut app, SettingsMessage::OrderRelease);
     let before = app.data.sidebar_order.clone();
@@ -2392,7 +2392,7 @@ mod tests {
       &mut app,
       SettingsMessage::OrderMove(OrderList::Sidebar, 0, 1),
     );
-    assert_eq!(app.sidebar_order()[..2], ["favorites", "discover"]);
+    assert_eq!(app.sidebar_order()[..2], ["history", "discover"]);
     send(&mut app, SettingsMessage::OrderMove(OrderList::Home, 3, 2));
     assert_ne!(app.settings.home_order, DEFAULT_HOME_ORDER);
     send(&mut app, SettingsMessage::OrderResetAll);

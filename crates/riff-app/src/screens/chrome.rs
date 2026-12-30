@@ -289,7 +289,7 @@ pub fn sidebar_edge(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn rail_glyph(screen: Screen) -> &'static str {
+pub(super) fn rail_glyph(screen: Screen) -> &'static str {
   match screen {
     Screen::Home => icons::HOME,
     Screen::Explore => icons::EXPLORE,
@@ -333,31 +333,11 @@ fn rail_entry(app: &App, id: String, screen: Screen) -> Element<'_, Message> {
   )
 }
 
-/// `btn-sb-presets`: opens the audio window, where the presets are (no drawer), or closes it.
-pub fn presets_message() -> Message {
-  ui(UiMessage::Side(SidePanel::Sound))
-}
-
-fn presets_button(app: &App) -> Element<'_, Message> {
-  tip(
-    named(
-      "rail-audio-presets",
-      icon(icons::DISCOVER_TUNE, Some(presets_message()), 32, 32),
-    ),
-    app.i18n.t("Audio presets"),
-  )
-}
-
 /// Collapsed bar: icons only, like `body:not(.sidebar-expanded)`.
 fn rail(app: &App) -> Element<'_, Message> {
-  // "Explore" follows the home, wherever the sidebar order puts it.
-  let entries = app.sidebar_screens().into_iter().flat_map(|(id, screen)| {
-    let explore =
-      (screen == Screen::Home).then(|| rail_entry(app, "explore".to_string(), Screen::Explore));
-    [Some(rail_entry(app, id, screen)), explore]
-      .into_iter()
-      .flatten()
-  });
+  let entries = super::sidebar::column_screens(app)
+    .into_iter()
+    .map(|(id, screen)| rail_entry(app, id, screen));
   let mut nav = Column::with_children(entries)
     .spacing(4)
     .align_x(Horizontal::Center)
@@ -369,7 +349,6 @@ fn rail(app: &App) -> Element<'_, Message> {
   let bottom = column![
     rule::horizontal(1),
     rail_entry(app, "settings".to_string(), Screen::Settings),
-    presets_button(app),
     tip_at(
       named(
         "rail-new-playlist",
@@ -722,15 +701,16 @@ mod tests {
   }
 
   #[test]
-  fn the_presets_button_opens_the_audio_window_and_closes_it() {
+  fn the_sound_button_opens_the_audio_window_and_closes_it() {
     let mut app = App::new(
       crate::window::PersistedWindowState::default(),
       crate::settings::NativeSettings::default(),
       crate::i18n::I18n::default(),
     );
-    app.update(presets_message());
+    let sound = || ui(UiMessage::Side(SidePanel::Sound));
+    app.update(sound());
     assert!(app.sound_window_open());
-    app.update(presets_message());
+    app.update(sound());
     assert!(!app.sound_window_open());
   }
 

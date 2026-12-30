@@ -3671,10 +3671,12 @@ fn the_sidebar_order_can_change_and_be_reset() {
   let mut app = app();
   let first = |app: &App| app.sidebar_screens()[0].1;
   assert_eq!(first(&app), Screen::Home);
-  ui(
-    &mut app,
-    UiMessage::SidebarMove("favorites".to_string(), -1),
-  );
+  for _ in 0..3 {
+    ui(
+      &mut app,
+      UiMessage::SidebarMove("favorites".to_string(), -1),
+    );
+  }
   assert_eq!(first(&app), Screen::Liked);
   ui(
     &mut app,

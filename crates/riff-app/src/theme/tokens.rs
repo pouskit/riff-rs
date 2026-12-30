@@ -752,13 +752,17 @@ pub mod local {
 pub mod sidebar {
   use super::{css, playbar::FONT_SCALE};
 
-  /// Window height under which "Home" and "Explore" share one line.
-  pub const BANNER_SHORT_WINDOW: f32 = 620.0;
+  /// Window height under which the lines of the navigation are lower: at 720 px, four playlists stay in sight.
+  pub const NAV_SHORT_WINDOW: f32 = 800.0;
+  pub const NAV_HEIGHT_SHORT: f32 = 27.0;
+  pub const NAV_SPACING_SHORT: f32 = 1.0;
+  pub const NAV_ICON: f32 = 20.0;
+  /// "+" beside the title of the playlists.
+  pub const ADD_BUTTON: f32 = 24.0;
+  pub const ADD_ICON: f32 = 18.0;
   /// Navigation lines: height, text, inner and outer spacing, corners.
   pub const NAV_HEIGHT: f32 = css(38.0);
   pub const NAV_TEXT: f32 = css(14.0 * FONT_SCALE);
-  pub const NAV_TEXT_SHARED: f32 = css(12.0 * FONT_SCALE);
-  pub const NAV_GAP_SHARED: f32 = css(6.0);
   /// Sides of the expanded bar.
   pub const PADDING_X: f32 = css(12.0);
   pub const NAV_GAP: f32 = css(10.0);
@@ -823,8 +827,6 @@ pub mod sidebar {
   pub const COVER_ICON_LARGE: f32 = 22.0;
   /// `.sb-lib-cover.liked-grad`: 135deg gradient from `primary` to `primary` at 52 % + white.
   pub const LIKED_END_SHARE: f32 = 0.52;
-  /// `.sb-lib-cover.local-grad`: `primary` at 22 % in `surface-container-highest`.
-  pub const LOCAL_SHARE: f32 = 0.22;
   /// `.sb-lib-info` : `gap: 4px`.
   pub const INFO_GAP: f32 = css(4.0);
   /// `.sb-lib-title` : `15px x --font-scale`, graisse 600, `line-height: 1.25`.

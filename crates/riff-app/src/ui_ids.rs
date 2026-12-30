@@ -8,8 +8,8 @@
 //! the main window and the one of the expanded player): the first one in tree order is the one on screen.
 //!
 //! Names (kebab-case, stable):
-//! - Sidebar: `nav-home`, `nav-explore`, `sidebar-settings`, `sidebar-audio-presets`, `sidebar-new-playlist`. Collapsed sidebar: `rail-<screen>`
-//!   (`rail-home`, `rail-liked`, `rail-settings`...), `rail-audio-presets`, `rail-new-playlist`.
+//! - Sidebar: `nav-home`, `nav-explore`, `nav-history`, `nav-files`, `sidebar-settings`, `sidebar-new-playlist`. Collapsed
+//!   sidebar: `rail-<screen>` (`rail-home`, `rail-liked`, `rail-settings`...), `rail-new-playlist`.
 //! - Window chrome: `top-mini-player`, `window-minimize`, `window-maximize`, `window-close`, `top-search-clear`,
 //!   `top-platform-<id>` (`ytmusic`, `soundcloud`, `youtube`).
 //! - Playback bar: `bar-shuffle`, `bar-previous`, `bar-play`, `bar-next`, `bar-repeat`, `bar` (the whole of it),
