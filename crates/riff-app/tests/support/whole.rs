@@ -295,10 +295,17 @@ impl Walk {
     }
   }
 
-  /// What left since the last call, but for the lyrics and the stream of what plays.
+  /// What left since the last call, but for the lyrics and the stream of what plays, and what the settings read on this
+  /// computer as they open.
   fn sent(&mut self) -> Vec<String> {
+    const LEFT_OUT: [&str; 4] = [
+      "/api/lyrics",
+      "/api/prefetch",
+      "/api/tools-status",
+      "/api/spotify-status",
+    ];
     let mut out = std::mem::take(&mut self.out);
-    out.retain(|one| !one.starts_with("/api/lyrics") && !one.starts_with("/api/prefetch"));
+    out.retain(|one| !LEFT_OUT.iter().any(|path| one.starts_with(path)));
     out
   }
 
@@ -748,3 +755,290 @@ pub fn without_account() {
   offline(&mut walk);
   erase(&mut walk);
 }
+
+/// A new profile: the home of someone Riff knows nothing of, then what sixteen songs of the chart make of it.
+pub fn newcomer() {
+  let data = UserData {
+    autoplay: true,
+    volume: 0.7,
+    ..UserData::default()
+  };
+  let mut walk = Walk::new("whole_newcomer", data, NativeSettings::default());
+  let empty = Reserve::load(&walk.dir.join("neighbours.json"), MORNING);
+  walk.launch(ListenLog::new(7), empty);
+  chart(&mut walk);
+  walk.d.app.ui.home.trending = (20_000..20_128).step_by(8).map(song).collect();
+  walk.home();
+  walk.sent_nothing("launch");
+  assert!(walk.shows("Pick 3 artists you like"));
+  assert!(walk.now().is_empty());
+  assert!(!walk.shows("Right now") && !walk.shows("Daily Mixes"));
+  walk.show("new");
+  walk.click_id("starter-close");
+  assert!(!walk.shows("Pick 3 artists you like"));
+  assert!(walk.shows("Listen to a few songs first"));
+  walk.d.leave();
+  walk.d.snap("without-the-card");
+  walk.click_id("home-refresh");
+  walk.click_id("home-radio");
+  assert!(walk.d.app.player.current.is_none(), "nothing to play yet");
+  walk.sent_nothing("nothing is known");
+
+  let hits = walk.d.app.ui.home.trending.clone();
+  for (place, hit) in hits.iter().enumerate() {
+    walk.d.app.clock = Clock::fixed(MORNING + place as i64 * 60_000, 60);
+    walk.ui(UiMessage::RowActivated(ListId::Trending, place));
+    assert_eq!(walk.playing().id, hit.id);
+    walk.hear(40);
+    // Its radio, and the songs listed around it once it counts.
+    walk.sent_only(hit);
+  }
+  // The row never changes under the eyes: it is drawn as the home opens again.
+  assert!(walk.d.app.song_tracks().is_empty());
+  walk.send(Message::Navigate(Screen::Explore));
+  walk.out.clear();
+  walk.home();
+  let songs = walk.d.app.song_tracks().to_vec();
+  assert!(songs.len() >= 8, "{} songs for you", songs.len());
+  let known: Vec<&str> = ids(&hits);
+  assert!(ids(&songs).iter().all(|id| !known.contains(id)), "all new");
+  walk.sent_nothing("home");
+  walk.show("sixteen-songs");
+
+  // A song just heard is not proposed again for an hour and a half.
+  assert!(walk.now().is_empty());
+  walk.d.app.clock = Clock::fixed(MORNING + DAY, 60);
+  walk.send(Message::Navigate(Screen::Library));
+  walk.home();
+  assert!(walk.now().len() >= 8, "{} for now", walk.now().len());
+  walk.show("next-day");
+  walk.click_id("home-radio");
+  assert!(walk.d.app.player.my_wave);
+  walk.sent_nothing("the next day");
+}
+
+/// The answers of the page of the account, invented: what it proposes and what was heard on the phone.
+#[cfg(windows)]
+mod accounts {
+  use super::*;
+  use riff_core::services::ytm_account::LikedList;
+
+  const PROPOSED: usize = 30_000;
+  const ON_THE_PHONE: usize = 31_000;
+
+  fn answered(songs: impl Iterator<Item = usize>) -> Vec<serde_json::Value> {
+    songs
+      .map(|n| {
+        let one = song(n);
+        serde_json::json!({
+          "id": one.id, "title": one.title, "artist": one.artist, "duration": 200, "platform": "ytmusic"
+        })
+      })
+      .collect()
+  }
+
+  fn heard_from(walk: &Walk, source: Source) -> usize {
+    let listens = walk.d.app.journal.log.listens().iter();
+    listens.filter(|listen| listen.source == source).count()
+  }
+
+  fn manage(walk: &mut Walk, message: ManageMessage) {
+    walk.send(Message::Manage(message));
+  }
+
+  /// The settings on the row of this account.
+  fn row_of(walk: &mut Walk, account: &str) {
+    if walk.d.app.screen != Screen::Settings {
+      walk.click_id("sidebar-settings");
+    }
+    let search = SettingsMessage::Search(account.to_string());
+    walk.send(Message::Settings(search));
+  }
+
+  fn close(walk: &mut Walk) {
+    walk.send(Message::Settings(SettingsMessage::Search(String::new())));
+    walk.click_id("settings-close");
+    walk.home();
+  }
+
+  /// "Refresh" of "For you": the page is opened once, and only told to open.
+  fn refresh(walk: &mut Walk, history: bool) -> u64 {
+    walk.sent();
+    walk.click_id("home-refresh");
+    let sent = walk.sent();
+    assert_eq!(sent.len(), 1, "one opening, nothing else: {sent:?}");
+    let words: Vec<&str> = sent[0].split(' ').collect();
+    assert_eq!(words[..2], ["account", "visit"], "{sent:?}");
+    assert_eq!(words[3], history.to_string(), "the history, once a day");
+    words[2].parse().expect("a serial")
+  }
+
+  fn sign_in(walk: &mut Walk) {
+    row_of(walk, "YouTube Account");
+    walk.click("Sign in to YouTube");
+    assert!(walk.shows("suspend your whole Google account"));
+    walk.click("I understand, sign in");
+    assert_eq!(walk.sent(), ["account sign in"]);
+    manage(walk, ManageMessage::YtmSignInEnded(Ok(())));
+    assert_eq!(walk.sent(), ["account likes"]);
+    let likes = AccountLikes {
+      list: LikedList {
+        items: answered(32_000..32_030),
+        complete: true,
+      },
+      account: "invented".to_string(),
+    };
+    manage(walk, ManageMessage::YtmLikesRead(Ok(Box::new(likes))));
+    walk.show("youtube-connected");
+    close(walk);
+  }
+
+  fn youtube(walk: &mut Walk) {
+    let serial = refresh(walk, true);
+    let visit = Visit {
+      // As many artists as songs: each has three places at most.
+      mixes: answered((PROPOSED..PROPOSED + 240).step_by(8)),
+      history: Some(Ok(vec![
+        answered(ON_THE_PHONE..ON_THE_PHONE + 6),
+        answered(ON_THE_PHONE + 6..ON_THE_PHONE + 14),
+      ])),
+    };
+    manage(walk, ManageMessage::YtmVisited(serial, Ok(Box::new(visit))));
+    assert_eq!(heard_from(walk, Source::Youtube), 14, "the phone counts");
+    let asked = walk.sent();
+    let of_likes = |one: &String| one.starts_with("neighbours whole032");
+    assert!(asked.iter().all(of_likes), "{asked:?}");
+    assert_eq!(asked.len(), 20, "twenty likes of the account a day");
+
+    walk.home();
+    assert!(walk.shows("From YouTube Music"));
+    walk.show("for-you-account");
+    let row = walk.d.app.song_tracks().to_vec();
+    let proposed = |track: &&Track| {
+      track
+        .id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("whole030"))
+    };
+    assert_eq!(row.iter().filter(proposed).count(), 16, "sixteen of the 24");
+
+    menu(walk, &row[0], "Why this song?");
+    assert!(walk.shows("YouTube Music proposes it to your account."));
+    walk.d.snap("why-account");
+    walk.click("Close");
+    walk.click(&Walk::title_of(&row[0]));
+    assert_eq!(walk.playing().id, row[0].id);
+    walk.sent_only(&row[0]);
+    walk.click_id("bar-like");
+    let id = row[0].id.clone().expect("an id");
+    assert_eq!(walk.sent(), [format!("account rate {id} Like")]);
+    walk.click_id("bar-like");
+    walk.sent();
+
+    // Again the same day, without the history; then a page that fails: the engine takes over, without a window.
+    let serial = refresh(walk, false);
+    let failed = Err(PageError::Changed);
+    manage(walk, ManageMessage::YtmVisited(serial, failed));
+    assert!(walk.d.app.ui.modal.is_none() && walk.d.app.dialog.is_none());
+    assert!(!walk.d.app.song_tracks().is_empty());
+    assert!(!walk.shows("From YouTube Music"));
+    walk.sent_nothing("a page that fails");
+
+    walk.ui(UiMessage::NetworkStatus(false));
+    walk.home();
+    walk.ui(UiMessage::HomeRefresh);
+    walk.sent_nothing("offline");
+    walk.ui(UiMessage::NetworkStatus(true));
+    walk.home();
+    walk.sent();
+  }
+
+  fn lastfm(walk: &mut Walk) {
+    walk.d.app.ui.manage.lastfm.connected = true;
+    walk.d.app.settings.lastfm_user = "nova".to_string();
+    row_of(walk, "Last.fm");
+    walk.click("Read my listening history");
+    let sent = walk.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with("/api/lastfm/history"), "{sent:?}");
+    assert!(!sent[0].contains("whole"), "nothing of what Riff knows");
+    let listens: Vec<serde_json::Value> = (0..40_i64)
+      .map(|n| {
+        let one = song(33_000 + n as usize % 10);
+        // At eleven: at the second of a listen of Riff, it would be that listen.
+        let at = (MORNING + 3 * HOUR - (n / 10 + 1) * DAY) / 1000 + n * 400;
+        serde_json::json!({ "artist": one.artist, "title": one.title, "at": at })
+      })
+      .collect();
+    let token = walk.d.app.ui.manage.lastfm.read_token;
+    walk.ui(UiMessage::Reply(
+      ReplyTag::Manage(ManageReply::LastfmHistory(token)),
+      Ok(serde_json::json!({ "success": true, "page": 1, "pages": 1, "listens": listens })),
+    ));
+    assert_eq!(heard_from(walk, Source::Lastfm), 40);
+    walk.show("lastfm-read");
+    close(walk);
+    walk.sent_nothing("Last.fm read");
+  }
+
+  /// Both sign-outs: what came from each account leaves, the rest stays, and nothing is asked any more.
+  fn sign_out(walk: &mut Walk) {
+    let own = heard_from(walk, Source::Riff);
+    row_of(walk, "YouTube Account");
+    walk.click("Log out");
+    assert_eq!(walk.sent(), ["account forget"]);
+    manage(walk, ManageMessage::YtmForgotten(true));
+    walk.show("youtube-signed-out");
+    row_of(walk, "Last.fm");
+    assert_eq!(heard_from(walk, Source::Youtube), 0);
+    assert_eq!(
+      heard_from(walk, Source::Lastfm),
+      40,
+      "the other account stays"
+    );
+    walk.click("Log out");
+    assert_eq!(heard_from(walk, Source::Lastfm), 0);
+    assert_eq!(
+      heard_from(walk, Source::Riff),
+      own,
+      "the listens of Riff stay"
+    );
+    let kept = std::fs::read_to_string(walk.dir.join("listen-log.json")).expect("the log");
+    for gone in ["whole031", "whole033"] {
+      assert!(!kept.contains(gone), "{gone} still in the log");
+    }
+    close(walk);
+    assert!(walk.now().len() >= 8 && walk.d.app.song_tracks().len() >= 8);
+    assert!(!walk.shows("From YouTube Music"));
+    // Of what the account proposed, only the song played here stays, in the history, and its unlike: signing in again
+    // must not bring the like back.
+    let data = serde_json::to_value(&walk.d.app.data).expect("the data");
+    for (key, value) in data.as_object().expect("an object") {
+      let text = value.to_string();
+      let held = text.contains("whole030") || text.contains("whole031");
+      let may = ["history", "riff_rs_ytm_sync"].contains(&key.as_str());
+      assert!(!held || may, "{key} still names them: {text}");
+    }
+    walk.show("home-signed-out");
+    walk.sent_nothing("signed out");
+    walk.click_id("home-refresh");
+    walk.click_id("home-now-refresh");
+    walk.sent_nothing("refreshed without an account");
+  }
+
+  pub fn run() {
+    let mut walk = Walk::new("whole_with_accounts", listener(), NativeSettings::default());
+    let reserve = reserve(&walk.dir);
+    walk.launch(log(), reserve);
+    chart(&mut walk);
+    walk.home();
+    walk.sent_nothing("launch");
+    sign_in(&mut walk);
+    youtube(&mut walk);
+    lastfm(&mut walk);
+    sign_out(&mut walk);
+  }
+}
+
+#[cfg(windows)]
+pub use accounts::run as with_accounts;
