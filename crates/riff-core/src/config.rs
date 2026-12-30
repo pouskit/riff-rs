@@ -82,6 +82,15 @@ pub fn set_download_dir_config(dir: Option<&str>) -> Option<PathBuf> {
   resolve_download_dir()
 }
 
+/// The former default downloads folders were looked at, once for the profile: after "Reset", the music folder stays.
+pub fn download_dir_settled() -> bool {
+  flag("downloadDirSettled", false)
+}
+
+pub fn settle_download_dir() {
+  set_flag("downloadDirSettled", true);
+}
+
 fn flag(key: &str, default: bool) -> bool {
   read_config()
     .get(key)

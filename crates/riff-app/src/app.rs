@@ -3057,6 +3057,21 @@ impl Program {
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       tasks.push(neighbours::read_later(FOLDER_READ_DELAY));
     }
+    // Downloads of the former default folder stay found. Once per profile, after the window.
+    if args.real_start() {
+      let known = app.profile_track_names();
+      let settle = !app.import_waiting();
+      let keep = async move {
+        tokio::time::sleep(FOLDER_READ_DELAY).await;
+        // A silent network share blocks for seconds.
+        let _ = tokio::task::spawn_blocking(move || {
+          let former = paths::former_download_dirs();
+          riff_core::services::download::keep_former_download_dir(&former, &known, settle)
+        })
+        .await;
+      };
+      tasks.push(Task::future(keep).discard());
+    }
     // Followed folders: never during a measurement.
     if args.scene.is_none() && args.bench_scroll.is_none() && args.startup_probe.is_none() {
       tasks.push(Task::future(async {
@@ -4362,6 +4377,12 @@ async fn perform_download(
 fn run_download(backend: Arc<Backend>, job: download_ui::DownloadJob) -> Task<Message> {
   let token = job.token;
   Task::future(async move {
+    // The check writes a file: off the async threads.
+    let missing =
+      tokio::task::spawn_blocking(riff_core::services::playback::download_dir_missing).await;
+    if missing.unwrap_or(false) {
+      return Message::Download(DownloadMessage::NoFolder(Box::new(job)));
+    }
     Message::Download(DownloadMessage::Finished(
       token,
       perform_download(backend, job).await,

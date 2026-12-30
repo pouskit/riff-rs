@@ -296,14 +296,24 @@ fn data_dir_from(configured: Option<&str>) -> PathBuf {
   configured.map_or_else(default_data_dir, PathBuf::from)
 }
 
-pub fn default_download_dir() -> PathBuf {
+/// Downloads folder when none is chosen: a folder of Riff in the music folder of the system, which follows a
+/// redirection (OneDrive). `None` when the system names no music folder. A folder of its own: the search of the
+/// downloaded titles lists every file of the downloads folder.
+pub fn default_download_dir() -> Option<PathBuf> {
+  dirs::audio_dir().map(|music| music.join("Riff"))
+}
+
+/// Where the downloads went before the music folder was the default. Touches the disk.
+pub fn former_download_dirs() -> Vec<PathBuf> {
+  let mut former = Vec::new();
   if cfg!(target_os = "windows") {
     let d_drive = Path::new("D:\\");
     if d_drive.is_dir() {
-      return d_drive.join("Downloads");
+      former.push(d_drive.join("Downloads"));
     }
   }
-  dirs::download_dir().unwrap_or_else(|| home_dir().join("Downloads"))
+  former.push(dirs::download_dir().unwrap_or_else(|| home_dir().join("Downloads")));
+  former
 }
 
 pub fn tracks_dir() -> PathBuf {

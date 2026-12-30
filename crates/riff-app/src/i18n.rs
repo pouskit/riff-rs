@@ -1043,6 +1043,7 @@ pub const UI_KEYS: &[&str] = &[
   "Thanks, we will play this less",
   "Track trim saved",
   "Download complete",
+  "No download folder chosen: nothing was downloaded",
   "Playlists imported",
   "Playlist imported",
   "Diagnostics copied",
