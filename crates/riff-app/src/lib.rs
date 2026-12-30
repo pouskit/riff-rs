@@ -45,6 +45,7 @@ pub mod offline;
 pub mod past_listens;
 pub mod player;
 pub mod playlist_link;
+mod plugin_vibe;
 pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;
@@ -82,6 +83,8 @@ pub mod window;
 pub mod ytm_daily;
 pub mod ytm_sync;
 
+#[cfg(test)]
+mod no_account_tests;
 #[cfg(test)]
 #[path = "../tests/support/temp.rs"]
 mod test_temp;

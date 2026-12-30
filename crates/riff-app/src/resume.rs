@@ -1163,7 +1163,7 @@ mod tests {
     assert_eq!(app.player.radio_continuation, None);
     let effects = app.update(Message::Player(PlayerMessage::Next));
     let request = effects.iter().find_map(|effect| match effect {
-      Effect::CoreJson { path, body, .. } if path.contains("radio") || path.contains("vibe") => {
+      Effect::CoreJson { path, body, .. } if path.contains("radio") => {
         Some((*path, body.clone().unwrap_or_default()))
       }
       _ => None,

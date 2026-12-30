@@ -378,6 +378,7 @@ fn register_api(engine: &mut Engine, ctx: &Rc<Ctx>, permissions: &[Permission]) 
     });
     engine.register_fn("search", move |query: &str| search(query, &Map::new()));
     let c = Rc::clone(ctx);
+    let library = allows(Permission::Library);
     engine.register_fn(
       "vibe",
       move |body: Map| -> Result<Dynamic, Box<EvalAltResult>> {
@@ -385,7 +386,9 @@ fn register_api(engine: &mut Engine, ctx: &Rc<Ctx>, permissions: &[Permission]) 
           return Ok(Dynamic::from_array(Array::new()));
         }
         let body = from_dynamic(&Dynamic::from_map(body));
-        Ok(track_list(&c.ask(HostRequest::Vibe(body), SEARCH_WAIT)?))
+        Ok(track_list(
+          &c.ask(HostRequest::Vibe { body, library }, READ_WAIT)?,
+        ))
       },
     );
   }

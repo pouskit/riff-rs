@@ -429,3 +429,20 @@ fn the_habits_are_asked_as_the_page_opens() {
   app.ask_habits();
   assert!(matches!(app.taste_wanted(HABITS), Some(wanted) if wanted.songs == Songs::Habits));
 }
+
+#[test]
+fn clearing_from_the_page_empties_what_it_shows() {
+  let mut app = app();
+  let mut log = ListenLog::new(7);
+  log.extend((0..40).map(|n| listen(n, 20, false)));
+  app.journal.log = Arc::new(log);
+  app.screen = Screen::Listening;
+  command(&mut app, 91, TrackCommand::Less);
+  app.refresh_learned();
+  let learned = &app.ui.listening.learned;
+  assert!(learned.hours.is_some() && !learned.set_aside.is_empty());
+  app.update(Message::Ui(UiMessage::ClearListening));
+  let learned = &app.ui.listening.learned;
+  assert_eq!(learned.hours, None, "the hours of a log that is gone");
+  assert!(learned.set_aside.is_empty() && learned.habits.is_empty());
+}

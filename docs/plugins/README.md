@@ -66,7 +66,7 @@ A permission-guarded function **does not exist** in the engine without that perm
 | `queue_append(tracks)` | `queue` | appends tracks not already in the queue (50 per call), returns those added |
 | `favorites()`, `history()` | `library` | liked tracks, history (read-only) |
 | `search(q)`, `search(q, #{ limit, platform })` | `search` | search through Riff, `limit` from 1 to 30 (default 10) |
-| `vibe(body)` | `search` | recommendations, same body as `/api/vibe`: the YouTube Music radios of two songs of `seeds` (else `favorites`, else `history`), without what the body says was heard or liked, 4 to 16 tracks |
+| `vibe(body)` | `search` | recommendations, answered on this computer without any request, 4 to 16 tracks (see below) |
 | `shuffle_on()` | `shuffle` | whether shuffle is enabled |
 | `notify(message)`, `notify(message, type)` | `notify` | notification (`info`, `success`, `warning`, `error`), 200 chars, 5 per 10 s; returns `false` if rejected |
 
@@ -74,7 +74,12 @@ A track is a map with only the fields `id`, `title`, `artist`, `album`, `duratio
 
 `ctx` for `shuffle_pick`: `#{ queue, queue_index, context, current }`. The function returns a track from the queue, or `()` to let Riff pick randomly. Riff waits at most 3.5 s, then picks randomly; it also does so if the returned track is not in the queue.
 
-`search` and `vibe` go through Riff (same servers and checks as the app's search), at most 30 calls per minute; beyond that, they return an empty list. Waiting for a response (at most 10 s) does not count against the plugin's time budget. One call of a plugin function can ask Riff at most 64 things (`track`, `queue`, `search`...); the next one is an error. A value nested more than 32 levels deep is not passed to Riff nor saved in the state, and `this` cannot hold a function: both empty the state and count as an error. `queue_append` adds nothing to a queue of 5,000 tracks or more.
+`search` goes through Riff (same servers and checks as the app's search). `vibe` makes no request: Riff answers it on this computer. Together they are limited to 30 calls per minute; beyond that, they return an empty list. Waiting for a response (at most 10 s for `search`, 1 s for `vibe`) does not count against the plugin's time budget. One call of a plugin function can ask Riff at most 64 things (`track`, `queue`, `search`...); the next one is an error. A value nested more than 32 levels deep is not passed to Riff nor saved in the state, and `this` cannot hold a function: both empty the state and count as an error. `queue_append` adds nothing to a queue of 5,000 tracks or more.
+
+`vibe(body)` reads `seeds`, `favorites` and `history` (lists of tracks, 200 each, a `title` and an `id` or a `url` needed), `avoid` (`ids`, `keys` and `artists`, 2,000 each) and `limit` (4 to 16, 10 by default). It starts from `seeds`, else `favorites`, else `history`.
+
+- With `search` alone, it returns those starting tracks, in the order given, once per song, without what `avoid` lists. The answer depends on the body only: nothing of the listener is read.
+- With `library` too, it returns songs YouTube Music lists around the starting tracks, among those Riff already holds (around tracks that were listened to or started a radio), the first of each, then the second of each. It leaves out everything the body gives, liked songs and their versions, blocked, disliked and turned away songs, titles that could not be played lately, and offline what cannot be played. With nothing left, or home recommendations off, the answer is the one without `library`.
 
 Available language features: Rhai operators, strings, arrays, maps, loops, functions, and closures, math functions. Unavailable: `eval`, file `import`, `sleep`, `exit`, time, I/O. `print` and `debug` produce no output: use `log`.
 

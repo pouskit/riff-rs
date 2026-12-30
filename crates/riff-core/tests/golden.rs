@@ -1,6 +1,6 @@
 //! References of `tests/golden/` replayed on `riff_core::dispatch::call`, in memory, without an HTTP server.
 //!
-//! The 53 files are what is left of those recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
+//! The 52 files are what is left of those recorded on the old HTTP server (`src-tauri/src/server.rs`, since removed), except `82` and `87`,
 //! written for the pages of YouTube Music (the routes of `74` and `76` follow them). The native app has no
 //! server (`riff://local`, `dispatch` router): only the status and the body are compared, never the recorded
 //! headers (CORS, `content-length`, `accept-ranges`, `content-range`, `content-type`). Binary bodies are
@@ -9,7 +9,7 @@
 //! Categories (the `golden_files_are_all_accounted_for` test requires their sum to equal the number of files):
 //! - 39 exact cases: identical status and body, in script order (state shared between cases);
 //! - 2 `None` cases: `05` and `06`, the 501 "pas encore porté" and the 404 "Not found" are produced by the server;
-//! - 10 network cases `82` to `91`, replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
+//! - 9 network cases `82` to `91` (no `88`), replayed from `tests/fixtures/http` (shape compared, zero missing fixtures required);
 //! - 2 not-applicable cases: `09-devsize-memes` (route removed with the old interface) and `12-lyrics-stream` (SSE
 //!   framing of the server; the core part, `subscribe` and `current_app_state`, is tested in `core_env.rs`).
 
@@ -328,10 +328,6 @@ fn cases() -> Vec<Case> {
       "GET",
       "/api/ytm/artist?id=UCRr1xG_2WIDs18a6cIiCxeA",
       Network,
-    ),
-    with_body(
-      c(88, "net-vibe", "POST", "/api/vibe", Network),
-      r#"{"seeds":[{"title":"Alors on danse","artist":"Stromae","id":"SXoQHp2cQQc"}],"limit":5}"#,
     ),
     c(
       89,
@@ -720,7 +716,6 @@ network_tests! {
   net_lyrics_words => 85,
   net_search => 86,
   net_artist => 87,
-  net_vibe => 88,
   net_brand_icon => 89,
   net_translate => 90,
   net_lastfm_token => 91,
@@ -740,7 +735,7 @@ fn golden_files_are_all_accounted_for() {
   let count = |kind: Kind| all.iter().filter(|c| c.kind == kind).count();
   assert_eq!(count(Exact), 39);
   assert_eq!(count(Absent), 2);
-  assert_eq!(count(Network), 10);
+  assert_eq!(count(Network), 9);
   assert_eq!(count(NotApplicable), 2);
 
   let mut on_disk: Vec<String> = fs::read_dir(golden_dir())

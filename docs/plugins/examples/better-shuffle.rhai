@@ -232,7 +232,7 @@ fn add_to_session(sid, added, is_smart) {
   if !is_smart { this._s.upcoming = fix_adjacent(this._s.upcoming, this._s.last_artist); }
 }
 
-// ---------- enrichment (search and vibe go through Riff) ----------
+// ---------- enrichment (search goes through Riff to the service; vibe is answered on this computer) ----------
 
 fn expand_search(sid, job) {
   let names = #{};
@@ -276,6 +276,7 @@ fn recommend(sid, current) {
     if keys.len() < 120 { keys.push(loose(t)); }
   }
   let recs = vibe(#{
+    seeds: seeds,
     history: seeds,
     favorites: favorites().extract(0, 10),
     limit: cfg().smart_batch,

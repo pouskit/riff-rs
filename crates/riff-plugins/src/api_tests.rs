@@ -108,6 +108,36 @@ fn every_guarded_function_works_with_its_permission() {
 }
 
 #[test]
+fn vibe_says_whether_the_plugin_may_read_the_library_whatever_its_body_claims() {
+  for (tag, permissions, claim, library) in [
+    ("vibe-search", "search", true, false),
+    ("vibe-library", "search, library", false, true),
+  ] {
+    let mut fake = FakeHost::new(tag);
+    fake.start(
+      &format!("{tag}.rhai"),
+      &format!(
+        "// @name Vibe\n// @permissions {permissions}\n\
+         fn on_ready() {{ vibe(#{{ library: {claim}, limit: 5 }}); }}\n"
+      ),
+    );
+    assert!(
+      fake.wait_for(WAIT, |seen| !seen.requests.is_empty()),
+      "{permissions}"
+    );
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(
+      seen.requests[0].1,
+      HostRequest::Vibe {
+        body: json!({ "library": claim, "limit": 5 }),
+        library
+      },
+      "{permissions}"
+    );
+  }
+}
+
+#[test]
 fn functions_without_permission_are_always_available() {
   let mut fake = FakeHost::new("free");
   fake.start(

@@ -779,7 +779,7 @@ pub(super) fn play_button<'a>(app: &App, roles: Roles, message: Message) -> Elem
         }
       })
       .on_press(message);
-  tip(widget.into(), app.i18n.t("Play"))
+  tip(named("card-play", widget), app.i18n.t("Play"))
 }
 
 /// Columns of a row: card width, gap, row height and height of the arrows.
@@ -1090,28 +1090,27 @@ fn for_you_section<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message
       .color(roles.variant)
       .into()
   };
-  let refresh = tip(
-    icon_pill(
-      roles,
-      icons::SP_REFRESH,
-      metrics::REFRESH_ICON,
-      metrics::REFRESH,
-      ui(UiMessage::HomeRefresh),
-    ),
-    app.i18n.t(tips::REFRESH),
+  let refresh = icon_pill(
+    roles,
+    icons::SP_REFRESH,
+    metrics::REFRESH_ICON,
+    metrics::REFRESH,
+    ui(UiMessage::HomeRefresh),
+  );
+  let refresh = tip(named("home-refresh", refresh), app.i18n.t(tips::REFRESH));
+  let discovery = icon_toggle_pill(
+    roles,
+    icons::SP_DISCOVER,
+    metrics::REFRESH_ICON,
+    metrics::REFRESH,
+    app.data.discovery,
+    Message::Settings(SettingsMessage::SetBool(
+      BoolKey::Discovery,
+      !app.data.discovery,
+    )),
   );
   let discovery = tip(
-    icon_toggle_pill(
-      roles,
-      icons::SP_DISCOVER,
-      metrics::REFRESH_ICON,
-      metrics::REFRESH,
-      app.data.discovery,
-      Message::Settings(SettingsMessage::SetBool(
-        BoolKey::Discovery,
-        !app.data.discovery,
-      )),
-    ),
+    named("home-discovery", discovery),
     app.i18n.t(tips::DISCOVERY),
   );
   let actions = row![radio_button(app, roles), discovery, refresh]

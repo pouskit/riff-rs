@@ -3420,23 +3420,19 @@ impl Program {
         if let Some(platform) = platform {
           params.insert("platform".to_string(), platform);
         }
-        (Vec::new(), Some(("/api/search", params, None)))
+        (Vec::new(), Some(params))
       }
-      PluginAnswer::Vibe(body) => (
-        Vec::new(),
-        Some(("/api/vibe", HashMap::new(), Some(body.to_string()))),
-      ),
     };
     let mut tasks: Vec<Task<Message>> = effects
       .into_iter()
       .map(|effect| self.run_effect(effect))
       .collect();
-    if let Some((path, params, body)) = search {
+    if let Some(params) = search {
       let backend = Arc::clone(&self.backend);
       tasks.push(Task::future(async move {
         let reply = tokio::time::timeout(
           riff_plugins::api::SEARCH_WAIT,
-          backend.call(path, params, body.map(Into::into)),
+          backend.call("/api/search", params, None),
         )
         .await;
         let response = match reply {

@@ -44,7 +44,7 @@ fn music_host() -> Responder {
         .map(|n| json!({ "id": format!("s-{query}-{n}"), "title": format!("Found {n}"), "artist": query, "platform": "youtube" }))
         .collect(),
     ))),
-    HostRequest::Vibe(_) => Some(HostResponse::Value(Value::Array(
+    HostRequest::Vibe { .. } => Some(HostResponse::Value(Value::Array(
       (0..15)
         .map(|n| json!({ "id": format!("v{n}"), "title": format!("Vibe {n}"), "artist": format!("Vibe artist {n}"), "platform": "youtube" }))
         .collect(),
@@ -250,17 +250,26 @@ fn smart_mode_asks_for_recommendations_and_mixes_them_in() {
       .iter()
       .any(|(_, r)| matches!(r, HostRequest::QueueAppend(_)))
   }));
-  let vibe_limit = fake
+  let vibe_body = fake
     .seen
     .lock()
     .unwrap()
     .requests
     .iter()
     .find_map(|(_, r)| match r {
-      HostRequest::Vibe(body) => body["limit"].as_i64(),
+      HostRequest::Vibe { body, .. } => Some(body.clone()),
       _ => None,
-    });
-  assert_eq!(vibe_limit, Some(10), "smartBatch");
+    })
+    .unwrap();
+  assert_eq!(vibe_body["limit"].as_i64(), Some(10), "smartBatch");
+  // Its seeds are the queue: without them `vibe` starts from the likes sent beside it.
+  let seeds = vibe_body["seeds"].as_array().expect("seeds from the queue");
+  assert!(!seeds.is_empty());
+  assert!(
+    seeds
+      .iter()
+      .all(|seed| queue.iter().any(|track| track["id"] == seed["id"]))
+  );
   // `smartEvery` = 3: a recommended track arrives after three queue tracks.
   let mut picks = Vec::new();
   for _ in 0..4 {

@@ -8,9 +8,9 @@ use std::time::Duration;
 pub const EVENT_BUDGET: Duration = Duration::from_millis(500);
 /// Budget of `shuffle_pick`.
 pub const PICK_BUDGET: Duration = Duration::from_secs(3);
-/// Maximum wait for an application reply to `search` and `vibe`.
+/// Maximum wait for an application reply to `search`.
 pub const SEARCH_WAIT: Duration = Duration::from_secs(10);
-/// Maximum wait for an application reply to a state read (queue, favorites).
+/// Maximum wait for an application reply to a state read (queue, favorites) or to `vibe`, answered on the spot.
 pub const READ_WAIT: Duration = Duration::from_secs(1);
 /// Consecutive failures before deactivation.
 pub const MAX_FAILURES: u32 = 3;
@@ -78,7 +78,11 @@ pub enum HostRequest {
     limit: u32,
     platform: Option<String>,
   },
-  Vibe(Value),
+  /// `library`: the plugin holds that permission. Set by the host, never read from the body.
+  Vibe {
+    body: Value,
+    library: bool,
+  },
   Notify {
     message: String,
     kind: NotifyKind,

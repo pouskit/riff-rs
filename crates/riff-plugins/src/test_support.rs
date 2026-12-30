@@ -57,7 +57,7 @@ pub fn default_answer(request: &HostRequest) -> Option<HostResponse> {
     HostRequest::QueueIndex => json!(0),
     HostRequest::QueueContext => json!("playlist"),
     HostRequest::QueueAppend(tracks) => Value::Array(tracks.clone()),
-    HostRequest::Search { .. } | HostRequest::Vibe(_) => {
+    HostRequest::Search { .. } | HostRequest::Vibe { .. } => {
       json!([{ "id": "s1", "title": "Found", "artist": "B", "platform": "youtube" }])
     }
     HostRequest::Notify { .. } | HostRequest::Log(_) => return None,

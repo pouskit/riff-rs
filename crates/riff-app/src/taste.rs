@@ -1252,7 +1252,7 @@ impl App {
 
   /// What can be played as far as Riff knows, without trying to open anything: a network share that is off would
   /// hold the answer for twenty seconds. `None`: everything.
-  fn taste_playable(&self) -> Option<HashSet<SongId>> {
+  pub(crate) fn taste_playable(&self) -> Option<HashSet<SongId>> {
     if !self.ui.home.offline {
       return None;
     }

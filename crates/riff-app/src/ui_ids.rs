@@ -19,7 +19,7 @@
 //! - Row of cards: `row-back-<row>` and `row-forward-<row>`, `<row>` being `home-songs`, `explore-chart`, `albums`...
 //! - Audio window: `sound-window`, `sound-close`.
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
-//! - Home: `home-radio` ("Radio" of "For you"), `home-now-refresh` ("Right now"). Card of a new listener: `starter-close`, `starter-field`,
+//! - Home: `home-radio`, `home-discovery` and `home-refresh` ("For you"), `home-now-refresh` ("Right now"), `card-play` (card under the pointer). Card of a new listener: `starter-close`, `starter-field`,
 //!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` ("Sound"), `track-sound` (expanded player).

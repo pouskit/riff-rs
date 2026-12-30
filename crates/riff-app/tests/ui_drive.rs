@@ -73,6 +73,9 @@ mod drive;
 
 use drive::{Driver, SIZE, drive_app};
 
+#[path = "support/whole.rs"]
+mod whole;
+
 /// Settle time of the slide of the playback panel and of a hover fade.
 const SETTLE: Duration = Duration::from_millis(1000);
 
@@ -7443,4 +7446,26 @@ fn mixes() {
   d.advance(SETTLE);
   d.leave();
   both_sizes(&mut d, "page-fr");
+}
+
+/// Every row and every button of the home, without any account.
+#[test]
+#[ignore]
+fn whole_without_account() {
+  whole::without_account();
+}
+
+/// The same listener with a YouTube Music and a Last.fm account, whose answers are invented, then signed out of both.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn whole_with_accounts() {
+  whole::with_accounts();
+}
+
+/// A new profile, without any account: from an empty home to one of its own.
+#[test]
+#[ignore]
+fn whole_newcomer() {
+  whole::newcomer();
 }
