@@ -607,6 +607,27 @@ fn starts_are_never_closer_than_18_seconds() {
   assert_eq!(wake(&effects), Some(seconds(5)));
 }
 
+/// HLS segments are no file: SoundCloud is asked for its MP3 (`forceYtDlp`), YouTube as usual.
+#[test]
+fn a_saved_soundcloud_track_is_asked_as_a_file() {
+  let mut app = app();
+  let soundcloud = Track {
+    id: Some("123456789".to_string()),
+    platform: Some("soundcloud".to_string()),
+    ..Track::default()
+  };
+  app.data.playlists[0].tracks.insert(0, soundcloud);
+  app.data.offline_lists = vec!["pl:a".to_string()];
+  let start = Instant::now();
+  let first = job(&app.offline_reconcile(start, Erase::All)).expect("soundcloud");
+  assert!(first.options.force_yt_dlp);
+  let effects = app.offline_done(first.ticket, done(&first), start + seconds(1));
+  assert_eq!(job(&effects), None);
+  let next = app.offline_step(start + seconds(60)).expect("due");
+  let next = job(&[next]).expect("youtube");
+  assert!(!next.options.force_yt_dlp);
+}
+
 #[test]
 fn a_track_that_needs_a_search_leaves_36_seconds() {
   let mut app = app();

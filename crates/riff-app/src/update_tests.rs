@@ -409,8 +409,13 @@ fn the_next_track_is_prefetched_after_five_seconds() {
   loaded(&mut app);
   // What is prepared (`ready_tests`) takes the place of the prefetch: repeating prepares nothing.
   player(&mut app, PlayerMessage::ToggleRepeat);
+  app.data.audio_quality = "low".to_string();
   let effects = audio(&mut app, AudioEvent::Position(Duration::from_secs(6)));
-  assert!(effects.iter().any(|effect| matches!(effect, Effect::CoreJson { path: "/api/prefetch", query, .. } if query.contains(&("id".to_string(), "b".to_string())))));
+  assert!(effects.iter().any(
+    |effect| matches!(effect, Effect::CoreJson { path: "/api/prefetch", query, .. }
+    if query.contains(&("id".to_string(), "b".to_string()))
+      && query.contains(&("quality".to_string(), "low".to_string())))
+  ));
 }
 
 #[test]

@@ -309,7 +309,7 @@ async fn a_click_during_the_preload_keeps_the_loudness() {
   });
   let url = format!("https://www.youtube.com/watch?v={vid}");
   let (_, reply) = tokio::join!(
-    stream::prefetch_track(&core, &url, vid, "youtube"),
+    stream::prefetch_track(&core, &url, vid, "youtube", "medium"),
     stream::stream_info(&core, youtube_track(vid)),
   );
   let (status, out) = json_of(reply);
@@ -317,6 +317,39 @@ async fn a_click_during_the_preload_keeps_the_loudness() {
   let asked = requests();
   let players = asked.iter().filter(|line| line.contains("/player")).count();
   assert_eq!(players, 1, "the click waited for the preload: {asked:?}");
+}
+
+/// The quality enters the cache keys: what is preloaded in one must be what playback asks for. A value of an older
+/// version (`medium`) or none is the best.
+#[tokio::test]
+async fn a_preloaded_track_is_found_by_playback_in_each_quality() {
+  for (preloaded, played, kept) in [
+    ("low", "low", "low"),
+    ("high", "high", "high"),
+    ("medium", "high", "high"),
+    ("", "medium", "high"),
+  ] {
+    let vid = "qual000test";
+    let ok = gv("VISIONOS", "q");
+    let core = core_hand_written(|dir| {
+      write_home(dir);
+      write_post(dir, INNERTUBE, &visionos_body(vid), 200, &player_json(&ok));
+      write_fixture(dir, "GET", &ok, 206, "xx", "audio/mp4");
+    });
+    let url = format!("https://www.youtube.com/watch?v={vid}");
+    stream::prefetch_track(&core, &url, vid, "youtube", preloaded).await;
+    let mut params = youtube_track(vid);
+    params
+      .query
+      .insert("quality".to_string(), played.to_string());
+    let (status, out) = json_of(stream::stream_info(&core, params).await);
+    assert_eq!(status, 200, "{preloaded} then {played}: {out}");
+    let asked = requests();
+    let players = asked.iter().filter(|line| line.contains("/player")).count();
+    assert_eq!(players, 1, "{preloaded} then {played}: {asked:?}");
+    // What the preload of a search, which names no quality, then uses.
+    assert_eq!(stream::last_quality(&core), kept);
+  }
 }
 
 #[tokio::test]
@@ -497,7 +530,7 @@ async fn prefetch_acknowledges_the_request() {
 #[tokio::test]
 async fn prefetch_track_without_a_key_returns_without_a_request() {
   let core = core_offline();
-  stream::prefetch_track(&core, "", "", "youtube").await;
+  stream::prefetch_track(&core, "", "", "youtube", "high").await;
   assert!(misses().is_empty());
   assert!(core.playback.prefetching.lock().expect("verrou").is_empty());
 }

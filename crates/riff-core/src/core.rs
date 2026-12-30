@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{Mutex as AsyncMutex, broadcast, watch};
 use url::Url;
@@ -165,6 +166,8 @@ pub struct LibraryState {
 pub struct PlaybackState {
   pub stream_inflight: Mutex<HashMap<String, watch::Receiver<stream::InflightValue>>>,
   pub prefetching: Mutex<HashSet<String>>,
+  /// The last quality a playback asked for was `low`: the preload of a search, which names none, follows it.
+  pub low_quality: AtomicBool,
   pub download_inflight: Mutex<HashMap<String, watch::Receiver<DownloadOutcome>>>,
   pub current_app_state: Mutex<Value>,
 }
@@ -221,6 +224,7 @@ impl Core {
       playback: PlaybackState {
         stream_inflight: Mutex::new(HashMap::new()),
         prefetching: Mutex::new(HashSet::new()),
+        low_quality: AtomicBool::new(false),
         download_inflight: Mutex::new(HashMap::new()),
         current_app_state: Mutex::new(json!({})),
       },
