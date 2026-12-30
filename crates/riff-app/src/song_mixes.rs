@@ -77,13 +77,6 @@ pub struct Rules {
 impl Rules {
   #[must_use]
   pub fn new(data: &UserData, stats: &ListenStats, avoid: &Value) -> Self {
-    let strings = |key: &str| {
-      avoid[key]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    };
     Self {
       platform: data.platform.clone(),
       liked_ids: data
@@ -103,14 +96,29 @@ impl Rules {
         .filter(|_| data.discovery)
         .flat_map(artists_of)
         .collect(),
-      avoid_keys: strings("keys").map(str::to_string).collect(),
-      avoid_artists: strings("artists").map(normalize_artist_name).collect(),
       disliked: stats
         .tracks
         .iter()
         .filter(|(_, stat)| stat.disliked())
         .map(|(key, _)| key.clone())
         .collect(),
+      ..Self::avoiding(avoid)
+    }
+  }
+
+  /// The `avoid` lists alone: nothing of the listener.
+  pub(crate) fn avoiding(avoid: &Value) -> Self {
+    let strings = |key: &str| {
+      avoid[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    };
+    Self {
+      avoid_keys: strings("keys").map(str::to_string).collect(),
+      avoid_artists: strings("artists").map(normalize_artist_name).collect(),
+      ..Self::default()
     }
   }
 

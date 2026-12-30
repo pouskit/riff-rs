@@ -93,7 +93,6 @@ pub enum PluginAnswer {
     limit: u32,
     platform: Option<String>,
   },
-  Vibe(Value),
 }
 
 fn toast_kind(kind: NotifyKind) -> ToastKind {
@@ -107,7 +106,7 @@ fn toast_kind(kind: NotifyKind) -> ToastKind {
 
 /// A plugin is not trusted: its tracks keep covers only on the image CDNs and links only on
 /// the allowed service hosts, so a track cannot make Riff contact a host the plugin chooses.
-fn confine_plugin_track(track: &mut Track) {
+pub(crate) fn confine_plugin_track(track: &mut Track) {
   let cover = |url: Option<String>| url.and_then(|url| crate::images::peer_cover(&url));
   track.thumbnail = cover(track.thumbnail.take());
   track.cover = cover(track.cover.take());
@@ -303,7 +302,7 @@ impl App {
           platform: platform.clone(),
         };
       }
-      HostRequest::Vibe(body) => return PluginAnswer::Vibe(body.clone()),
+      HostRequest::Vibe { body, library } => self.vibe(body, *library),
       HostRequest::Notify { message, kind } => {
         let text = format!("{} : {message}", self.plugin_name(plugin));
         let effects = self.update(crate::app::Message::ShowToast(
@@ -559,7 +558,7 @@ impl App {
           }
           PluginAnswer::Silent(effects) => effects,
           // Without `Program` (tests), search has no core: empty reply.
-          PluginAnswer::Search { .. } | PluginAnswer::Vibe(_) => {
+          PluginAnswer::Search { .. } => {
             call.reply(HostResponse::Value(Value::Array(Vec::new())));
             Vec::new()
           }

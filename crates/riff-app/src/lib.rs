@@ -45,6 +45,7 @@ pub mod offline;
 pub mod past_listens;
 pub mod player;
 pub mod playlist_link;
+mod plugin_vibe;
 pub mod plugins;
 pub mod prefs;
 pub mod prefs_visual;
