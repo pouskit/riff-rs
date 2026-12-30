@@ -71,12 +71,9 @@ fn run(
   report
     .tray_active
     .store(tray.is_some(), std::sync::atomic::Ordering::Relaxed);
-  let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
+  let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session, None);
   // MPRIS needs no window: the session opens from the start if wanted.
-  core.apply(HostRequest::MediaSession {
-    enabled: init.media_session,
-    hwnd: None,
-  });
+  core.apply(HostRequest::MediaSession(init.media_session));
   while let Ok(request) = requests.recv() {
     match request {
       HostRequest::Labels(labels) => {

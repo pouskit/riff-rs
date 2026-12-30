@@ -20,11 +20,8 @@ pub fn spawn(
   let join = std::thread::Builder::new()
     .name("riff-system-host".into())
     .spawn(move || {
-      let mut core = Core::new(events, thread_report, init.media_session);
-      core.apply(HostRequest::MediaSession {
-        enabled: init.media_session,
-        hwnd: None,
-      });
+      let mut core = Core::new(events, thread_report, init.media_session, None);
+      core.apply(HostRequest::MediaSession(init.media_session));
       while let Ok(request) = receiver.recv() {
         match request {
           HostRequest::Resume => core.recreate_session(),

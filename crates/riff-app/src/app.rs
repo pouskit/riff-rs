@@ -218,7 +218,7 @@ pub enum Message {
   System(SystemEvent),
   /// "Always on top" toggle of the main window (tray menu).
   ToggleMainAlwaysOnTop,
-  /// Native identifier of the main window (HWND on Windows), for the media session.
+  /// Native identifier of the main window (HWND on Windows), for the taskbar buttons.
   MainHandle(u64),
   /// Cover of the current track, loaded for the media session.
   SystemCover(String, Option<Arc<images::Decoded>>),
