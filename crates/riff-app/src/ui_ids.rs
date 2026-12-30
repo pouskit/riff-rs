@@ -21,6 +21,7 @@
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
 //! - Home: `home-radio`, `home-discovery` and `home-refresh` ("For you"), `home-now-refresh` ("Right now"), `card-play` (card under the pointer). Card of a new listener: `starter-close`, `starter-field`,
 //!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.
+//! - Notice of a newer version on the home: `update-notice` (the card), `update-close`.
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
 //! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` ("Sound"), `track-sound` (expanded player).
 //! - Right column: `side-panel` (the whole column), `side-tab-next`, `side-tab-lyrics`, `side-tab-jam`, `side-close`, `lyrics-edit`, `lyrics-sync`,

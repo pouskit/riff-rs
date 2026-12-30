@@ -454,6 +454,10 @@ pub mod home {
   /// `#btn-spotify-promo-close`: 36 px `.btn-icon-pill`, 14 px cross (CSS size).
   pub const PROMO_CLOSE: f32 = css(36.0);
   pub const PROMO_CLOSE_ICON: f32 = 14.0;
+  /// Card of a newer version: one line, lower than the import card.
+  pub const NOTICE_WIDTH: f32 = css(520.0);
+  pub const NOTICE_PADDING_Y: f32 = css(6.0);
+  pub const NOTICE_BUTTON_PADDING_Y: f32 = css(8.0);
   /// Card of a new listener, styled like the import promo: gap between its lines, field, artists found and picked.
   pub const STARTER_GAP: f32 = css(12.0);
   pub const STARTER_FIELD_WIDTH: f32 = css(420.0);

@@ -1797,6 +1797,7 @@ impl App {
       ManageMessage::ChangeFolder(kind) => vec![Effect::PickDataFolder(kind)],
       ManageMessage::ResetDownloadFolder => vec![Effect::ResetDownloadFolder],
       ManageMessage::FolderChanged(kind, result) => {
+        let chosen = matches!(&result, Ok(path) if !path.is_empty());
         match result {
           Ok(path) if path.is_empty() => {}
           Ok(path) => {
@@ -1811,7 +1812,10 @@ impl App {
           }
           Err(error) => self.ui.manage.storage.progress = Progress::Failed(error),
         }
-        Vec::new()
+        match kind {
+          FolderKind::Download => self.download_folder_answered(chosen),
+          FolderKind::Data { .. } => Vec::new(),
+        }
       }
       ManageMessage::OpenLogs => vec![Effect::OpenLogs],
       ManageMessage::CrashReportFound(report) => self.crash_notice(report),

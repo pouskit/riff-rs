@@ -74,10 +74,7 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
     "riff_home_pane",
     "The native home shows every section, without panes",
   ),
-  (
-    "riff_ignored_update_ver",
-    "Updates are checked on click only, nothing to ignore",
-  ),
+  ("riff_ignored_update_ver", "No native equivalent"),
   ("riff_adv_ui_alpha_auto", "The native window is opaque"),
   ("riff_adv_clip_fx", "No CSS effects to clip natively"),
   (

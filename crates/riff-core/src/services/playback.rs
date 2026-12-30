@@ -17,12 +17,50 @@ pub(super) fn is_playable(path: &Path) -> bool {
     .is_some_and(|ext| PLAYABLE.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
+/// Folder of the downloads. The default one is not made by a read, only by a write. Without a choice and without a
+/// music folder, a folder of Riff's data, where only the temporary files of a waveform go: a download asks for a
+/// folder first ([`download_dir_missing`]).
 pub fn downloads_dir() -> PathBuf {
-  let dir = config::resolve_download_dir().unwrap_or_else(paths::default_download_dir);
-  if !dir.exists() {
-    let _ = fs::create_dir_all(&dir);
+  let Some(chosen) = config::resolve_download_dir() else {
+    return paths::default_download_dir()
+      .unwrap_or_else(|| paths::resolve_data_dir().join("downloads"));
+  };
+  if !chosen.exists() {
+    let _ = fs::create_dir_all(&chosen);
   }
-  dir
+  chosen
+}
+
+/// A download must ask for a folder first: none was chosen, and the default one is unknown or refuses a file
+/// ("Controlled folder access" of Windows, read-only share). Touches the disk: call it outside the UI thread.
+pub fn download_dir_missing() -> bool {
+  lacks_folder(
+    config::resolve_download_dir(),
+    paths::default_download_dir(),
+  )
+}
+
+fn lacks_folder(chosen: Option<PathBuf>, default: Option<PathBuf>) -> bool {
+  chosen.is_none() && !default.is_some_and(|dir| takes_a_file(&dir))
+}
+
+/// Writes a small file in `dir`, made if needed, and removes it.
+fn takes_a_file(dir: &Path) -> bool {
+  if fs::create_dir_all(dir).is_err() {
+    return false;
+  }
+  let probe = dir.join(format!(
+    ".riff-write-test-{}-{}",
+    std::process::id(),
+    now_millis()
+  ));
+  let Ok(mut file) = File::create_new(&probe) else {
+    return false;
+  };
+  let written = std::io::Write::write_all(&mut file, b"ok").is_ok();
+  drop(file);
+  let _ = fs::remove_file(&probe);
+  written
 }
 
 pub async fn downloaded_track(params: Params) -> CoreResult {
@@ -297,4 +335,31 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
     headers: out,
     body,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_temp::TempDir;
+
+  #[test]
+  fn a_download_asks_for_a_folder_when_the_default_one_takes_no_file() {
+    let dir = TempDir::new("download-folder");
+    let music = dir.join("Music").join("Riff");
+    assert!(!lacks_folder(None, Some(music.clone())));
+    assert_eq!(
+      fs::read_dir(&music).unwrap().count(),
+      0,
+      "the probe is gone"
+    );
+    assert!(lacks_folder(None, None), "no music folder");
+    let file = dir.join("file");
+    fs::write(&file, b"x").unwrap();
+    let refused = file.join("Riff");
+    assert!(lacks_folder(None, Some(refused.clone())));
+    assert!(
+      !lacks_folder(Some(refused.clone()), Some(refused)),
+      "a chosen folder is never asked again"
+    );
+  }
 }

@@ -1,7 +1,7 @@
 //! Track download and trimming. The view is in `screens/download.rs`.
 
 use crate::app::{App, Effect, Message};
-use crate::manage::{ToolsWhy, tools_status_read};
+use crate::manage::{FolderKind, ToolsWhy, tools_status_read};
 use crate::ui::{Modal, ReplyTag};
 use crate::update::post_json;
 use crate::user_data::Track;
@@ -283,6 +283,8 @@ pub struct DownloadUi {
   pub already: bool,
   /// Number of the last check of the downloads folder: an older answer is ignored.
   pub check_token: u64,
+  /// Download that waits for the folder the dialog asks for.
+  pub waiting: Option<Box<DownloadJob>>,
 }
 
 /// Messages of the window.
@@ -297,6 +299,8 @@ pub enum DownloadMessage {
   ToggleEffects(bool),
   Start,
   Cancel,
+  /// No folder was chosen and the default one cannot be written: nothing was downloaded yet.
+  NoFolder(Box<DownloadJob>),
   Finished(u64, Result<String, String>),
   WaveReady(u64, Result<WaveData, String>),
   MoveHandle(Handle, f64),
@@ -719,6 +723,13 @@ impl App {
         }
         Vec::new()
       }
+      DownloadMessage::NoFolder(job) => {
+        if job.token != self.ui.download.token {
+          return Vec::new();
+        }
+        self.ui.download.waiting = Some(job);
+        vec![Effect::PickDataFolder(FolderKind::Download)]
+      }
       DownloadMessage::Finished(token, result) => {
         if token != self.ui.download.token {
           return Vec::new();
@@ -786,6 +797,56 @@ impl App {
     }
   }
 
+  /// The folder dialog of the downloads closed: the download that waited runs, or is given up.
+  pub(crate) fn download_folder_answered(&mut self, chosen: bool) -> Vec<Effect> {
+    let download = &mut self.ui.download;
+    let Some(job) = download.waiting.take() else {
+      return Vec::new();
+    };
+    // Cancelled while the dialog was open.
+    if job.token != download.token {
+      return Vec::new();
+    }
+    let cancelled = download
+      .batch
+      .as_ref()
+      .is_some_and(|batch| batch.cancelling);
+    if chosen && !cancelled {
+      return vec![Effect::RunDownload(job)];
+    }
+    download.state = DownloadState::Idle;
+    let batch = download.batch.take().is_some();
+    let mut effects = if batch && self.ui.modal == Some(Modal::Download) {
+      self.dismiss_modal().unwrap_or_default()
+    } else {
+      Vec::new()
+    };
+    if !chosen {
+      effects.push(Effect::Toast(
+        "No download folder chosen: nothing was downloaded".to_string(),
+        crate::widgets::toast::ToastKind::Error,
+      ));
+    }
+    effects
+  }
+
+  /// Artist and title of every track the profile names: how the file of an earlier download is recognized.
+  pub(crate) fn profile_track_names(&self) -> Vec<(String, String)> {
+    let data = &self.data;
+    data
+      .favorites
+      .iter()
+      .chain(data.playlists.iter().flat_map(|playlist| &playlist.tracks))
+      .chain(&data.history)
+      .map(|track| {
+        (
+          track.artist.clone().unwrap_or_default(),
+          track.title.clone().unwrap_or_default(),
+        )
+      })
+      .collect()
+  }
+
   fn preview_trim(&mut self) -> Vec<Effect> {
     if let Some(blocked) = self.jam_unavailable() {
       return blocked;
@@ -825,6 +886,7 @@ mod tests {
   use super::*;
   use crate::app::Message;
   use crate::i18n::I18n;
+  use crate::manage::ManageMessage;
   use crate::settings::NativeSettings;
   use crate::ui::{ListCommand, ListRef, ReplyTag, UiMessage};
   use crate::window::PersistedWindowState;
@@ -1099,6 +1161,71 @@ mod tests {
     assert_eq!(
       app.ui.download.state,
       DownloadState::Done("a.mp3".to_string())
+    );
+  }
+
+  fn folder_answer(app: &mut App, path: &str) -> Vec<Effect> {
+    let chosen = Ok(path.to_string());
+    let message = ManageMessage::FolderChanged(FolderKind::Download, chosen);
+    app.update(Message::Manage(message))
+  }
+
+  /// Starts the download of the window and finds no folder to write it in.
+  fn without_folder(app: &mut App) -> DownloadJob {
+    let job = job_of(&send(app, DownloadMessage::Start)).clone();
+    let effects = send(app, DownloadMessage::NoFolder(Box::new(job.clone())));
+    assert_eq!(effects, vec![Effect::PickDataFolder(FolderKind::Download)]);
+    job
+  }
+
+  #[test]
+  fn without_a_folder_the_download_asks_for_one_then_runs() {
+    let mut app = app();
+    send(&mut app, DownloadMessage::Open(track()));
+    let job = without_folder(&mut app);
+    assert!(send(&mut app, DownloadMessage::Start).is_empty(), "waits");
+    let effects = folder_answer(&mut app, "somewhere");
+    assert_eq!(effects, vec![Effect::RunDownload(Box::new(job))]);
+    assert!(folder_answer(&mut app, "elsewhere").is_empty(), "once");
+  }
+
+  #[test]
+  fn a_closed_folder_dialog_downloads_nothing_and_says_so() {
+    let mut app = app();
+    send(&mut app, DownloadMessage::Open(track()));
+    without_folder(&mut app);
+    let effects = folder_answer(&mut app, "");
+    assert!(
+      matches!(effects.as_slice(), [Effect::Toast(text, _)] if text.starts_with("No download folder")),
+      "{effects:?}"
+    );
+    assert_eq!(app.ui.download.state, DownloadState::Idle);
+    assert!(folder_answer(&mut app, "").is_empty(), "no loop");
+  }
+
+  #[test]
+  fn a_download_cancelled_during_the_folder_dialog_does_not_start() {
+    let mut app = app();
+    send(&mut app, DownloadMessage::Open(track()));
+    without_folder(&mut app);
+    send(&mut app, DownloadMessage::Cancel);
+    assert!(folder_answer(&mut app, "somewhere").is_empty());
+  }
+
+  #[test]
+  fn a_batch_without_a_folder_stops_when_none_is_chosen() {
+    let mut app = app();
+    app.open_download_batch("Mix".to_string(), vec![*track(), *track()], "Nothing");
+    app.ui.download.batch.as_mut().unwrap().present = Some(vec![false; 2]);
+    without_folder(&mut app);
+    let effects = folder_answer(&mut app, "");
+    assert!(app.ui.download.batch.is_none());
+    assert_eq!(app.ui.modal, None);
+    assert!(
+      !effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::RunDownload(_))),
+      "{effects:?}"
     );
   }
 
