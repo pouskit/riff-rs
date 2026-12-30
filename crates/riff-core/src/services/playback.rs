@@ -40,6 +40,20 @@ pub fn download_dir_missing() -> bool {
   )
 }
 
+/// Folder of what a waveform or a render reads once: the downloads one or, when it takes no file, Riff's data. Nothing
+/// is kept there, so nothing is asked. Touches the disk, as [`download_dir_missing`].
+pub fn work_dir() -> PathBuf {
+  work_folder(download_dir_missing(), downloads_dir)
+}
+
+fn work_folder(missing: bool, downloads: impl FnOnce() -> PathBuf) -> PathBuf {
+  if missing {
+    paths::resolve_data_dir().join("downloads")
+  } else {
+    downloads()
+  }
+}
+
 fn lacks_folder(chosen: Option<PathBuf>, default: Option<PathBuf>) -> bool {
   chosen.is_none() && !default.is_some_and(|dir| takes_a_file(&dir))
 }
@@ -341,6 +355,14 @@ pub async fn audio_proxy(core: &Arc<Core>, method: Method, params: Params) -> Co
 mod tests {
   use super::*;
   use crate::test_temp::TempDir;
+
+  #[test]
+  fn a_waveform_does_without_the_downloads_folder() {
+    let downloads = PathBuf::from("downloads-of-the-listener");
+    assert_eq!(work_folder(false, || downloads.clone()), downloads);
+    let own = work_folder(true, || downloads.clone());
+    assert!(own.starts_with(paths::resolve_data_dir()), "{own:?}");
+  }
 
   #[test]
   fn a_download_asks_for_a_folder_when_the_default_one_takes_no_file() {

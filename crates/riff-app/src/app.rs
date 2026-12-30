@@ -4266,12 +4266,10 @@ async fn raw_source(
     );
   }
   let name = body["tempName"].as_str().ok_or("tempName absent")?;
-  Ok((
-    riff_core::services::playback::downloads_dir()
-      .join(".tmp")
-      .join(name),
-    true,
-  ))
+  let folder = tokio::task::spawn_blocking(riff_core::services::playback::work_dir)
+    .await
+    .map_err(|err| err.to_string())?;
+  Ok((folder.join(".tmp").join(name), true))
 }
 
 /// Waveform of a track for the cut, computed off the UI thread.

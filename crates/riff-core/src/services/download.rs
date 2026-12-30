@@ -1,5 +1,5 @@
 use super::matching::{Verdict, Wanted};
-use super::playback::downloads_dir;
+use super::playback::{downloads_dir, work_dir};
 use super::soundcloud::normalize_soundcloud_url;
 use super::stream::{
   YT_EXTRACTOR_ARGS, download_names, find_video, invalidate_downloads_index, sanitize_filename,
@@ -391,9 +391,10 @@ fn pick_format(format: &str) -> String {
   }
 }
 
-// (output folder, .tmp folder). `customDir` replaces the downloads folder if it exists or can be created.
-fn resolve_dirs(custom_dir: &str) -> (PathBuf, PathBuf) {
-  let mut dir = downloads_dir();
+// (output folder, .tmp folder). `customDir` replaces the downloads folder if it exists or can be created. `raw`: the
+// audio is read once by the application, which looks for it in the same `work_dir`.
+fn resolve_dirs(custom_dir: &str, raw: bool) -> (PathBuf, PathBuf) {
+  let mut dir = if raw { work_dir() } else { downloads_dir() };
   if !custom_dir.is_empty() {
     let custom = PathBuf::from(custom_dir);
     if !custom.exists() {
@@ -684,7 +685,7 @@ fn shell_quoted(text: &str) -> String {
 }
 
 async fn perform_download(core: &Core, r: &DownloadReq) -> (u16, Value) {
-  let (downloads, tmp_dir) = resolve_dirs(&r.custom_dir);
+  let (downloads, tmp_dir) = resolve_dirs(&r.custom_dir, r.raw);
   let cover = if !r.thumb.is_empty() && !r.raw {
     download_cover_temp(core, &r.thumb, &tmp_dir).await
   } else {
@@ -1046,7 +1047,7 @@ pub async fn encode_file(core: &Core, request: &EncodeFile) -> Result<Encoded, S
   let artist = request.artist.clone().if_empty_str("unknown artist");
   let ext = pick_format(&request.format.clone().if_empty_str("mp3"));
   let bitrate = bitrate_for(&request.quality.clone().if_empty_str("0"));
-  let (downloads, tmp_dir) = resolve_dirs(&request.custom_dir);
+  let (downloads, tmp_dir) = resolve_dirs(&request.custom_dir, false);
   let cover = if request.thumbnail.is_empty() {
     TempFile(None)
   } else {

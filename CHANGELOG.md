@@ -121,6 +121,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- The name of the audio output is readable in the full-screen view with a light theme.
+- Cutting a song works when the downloads folder takes no file: its waveform is made in the data folder of Riff.
 - **Banner of an artist page:** loaded at 1920 px instead of 560, so it is no longer blurred.
 - **Covers in the expanded player** are sharp: Riff asks for the largest image there is (`maxresdefault.jpg` on YouTube, 1400 px on YouTube Music), then for the next ones. Small covers of videos are sharper too.
 - **Covers from YouTube videos** no longer show black bars above and below, or on both sides. Square covers are left as they are.

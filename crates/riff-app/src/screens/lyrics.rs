@@ -293,12 +293,26 @@ fn line_colors(app: &App, tvk: bool) -> (Color, Color) {
     return (palette.text, palette.primary);
   }
   let scheme = &app.theme.scheme;
-  // A dark theme has a text lighter than its surface.
-  if scheme.surface.green < scheme.on_surface.green {
+  if is_dark(scheme) {
     (rgb(scheme.on_surface), palette.primary)
   } else {
     (rgb(scheme.inverse_on_surface), rgb(scheme.inverse_primary))
   }
+}
+
+/// A dark theme has a text lighter than its surface.
+fn is_dark(scheme: &material_colors::scheme::Scheme) -> bool {
+  scheme.surface.green < scheme.on_surface.green
+}
+
+/// Name of the output under the cover of the full-screen view, dark with every theme.
+fn output_color(scheme: &material_colors::scheme::Scheme) -> Color {
+  let text = if is_dark(scheme) {
+    scheme.on_surface_variant
+  } else {
+    scheme.inverse_on_surface
+  };
+  alpha(rgb(text), 0.8)
 }
 
 fn line_view<'a>(
@@ -816,7 +830,7 @@ fn tvk_side(
   ]
   .spacing(tokens::css(8.0))
   .width(meta_width);
-  let output = tvk_output(app, alpha(rgb(scheme.on_surface_variant), 0.8 * fade));
+  let output = tvk_output(app, alpha(output_color(scheme), fade));
 
   let playing = app.playback.is_playing;
   let on_press = |message| Message::Player(message);
@@ -1833,6 +1847,14 @@ pub(super) mod tests {
         assert_eq!(other.unsung, tokens::lyrics::UNSUNG_ALPHA);
         assert!(other.opacity < next.opacity);
       }
+    }
+  }
+
+  #[test]
+  fn the_output_name_reads_in_full_screen_with_every_theme() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Immersive] {
+      let ratio = contrast(output_color(&themed(mode).theme.scheme), Color::BLACK);
+      assert!(ratio >= 4.5, "{mode:?}: {ratio}");
     }
   }
 
