@@ -11,8 +11,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use url::{Url, form_urlencoded};
 
-/// Memory budget of the cache (decision 5).
+/// Memory budget of the images the screen asks for (decision 5).
 pub const BUDGET_BYTES: usize = 64 * 1024 * 1024;
+/// Memory kept for the images it no longer asks for: going back to the page before shows its covers at once.
+pub const OFF_SCREEN_BYTES: usize = 16 * 1024 * 1024;
 const MAX_IN_FLIGHT: usize = 6;
 /// Waits before a failed image is asked again: first, second, then every following failure.
 /// The last one matches the core, which keeps a cover host dead for 10 minutes.
@@ -103,7 +105,7 @@ impl Failure {
   }
 }
 
-/// Cover cache. Eviction removes the least recently requested images.
+/// Cover cache. Eviction removes the least recently requested images, never one the screen asks for.
 #[derive(Debug, Clone, Default)]
 pub struct ImageCache {
   entries: HashMap<ImageKey, Entry>,
@@ -142,7 +144,7 @@ impl ImageCache {
     self.total
   }
 
-  /// Marks wanted images as recent and returns those to load, in the requested order.
+  /// Marks wanted images as recent, frees those left too long, and returns those to load, in the requested order.
   /// Only the longest prefix of `wanted` that fits the budget is kept and loaded.
   /// A failed image is returned again once its delay has passed: there is no timer, only
   /// a later request that still wants it.
@@ -180,6 +182,7 @@ impl ImageCache {
         starts.push(key.clone());
       }
     }
+    self.evict();
     starts
   }
 
@@ -272,17 +275,25 @@ impl ImageCache {
   fn evict(&mut self) {
     let budget = self.budget.unwrap_or(BUDGET_BYTES);
     let wanted_clock = self.wanted_clock;
-    while self.total > budget && self.entries.len() > 1 {
+    let left = |entry: &Entry| wanted_clock == 0 || entry.used < wanted_clock;
+    let mut off_screen: usize = self
+      .entries
+      .values()
+      .filter(|entry| left(entry))
+      .map(|entry| entry.bytes)
+      .sum();
+    while (self.total > budget || off_screen > OFF_SCREEN_BYTES) && self.entries.len() > 1 {
       let oldest = self
         .entries
         .iter()
-        .filter(|(_, entry)| wanted_clock == 0 || entry.used < wanted_clock)
+        .filter(|(_, entry)| left(entry))
         .min_by_key(|(_, entry)| entry.used)
         .map(|(key, _)| key.clone());
       let Some(entry) = oldest.and_then(|key| self.entries.remove(&key)) else {
         return;
       };
       self.total -= entry.bytes;
+      off_screen -= entry.bytes;
     }
   }
 }
@@ -854,6 +865,36 @@ mod tests {
     }
     assert!(cache.get(&key("0")).is_none());
     assert!(cache.get(&key(&format!("{}", count - 1))).is_some());
+  }
+
+  #[test]
+  fn what_the_screen_no_longer_asks_for_is_bounded_apart() {
+    let mut cache = ImageCache::default();
+    let side = 512;
+    let page = |name: &str| -> Vec<ImageKey> {
+      (0..24)
+        .map(|index| key(&format!("{name}{index}")))
+        .collect()
+    };
+    let show = |cache: &mut ImageCache, keys: &[ImageKey]| {
+      cache.request(keys, Instant::now());
+      for key in keys {
+        cache.insert(key.clone(), decoded(side, side));
+      }
+      cache.request(keys, Instant::now());
+    };
+    let held = |cache: &ImageCache, keys: &[ImageKey]| {
+      keys.iter().filter(|key| cache.get(key).is_some()).count()
+    };
+    let (first, second) = (page("first"), page("second"));
+    show(&mut cache, &first);
+    assert_eq!(held(&cache, &first), 24, "24 MiB on screen, all kept");
+    show(&mut cache, &second);
+    assert_eq!(held(&cache, &second), 24);
+    assert_eq!(held(&cache, &first), 16, "16 MiB of the page before");
+    cache.request(&[], Instant::now());
+    assert!(cache.total_bytes() <= OFF_SCREEN_BYTES);
+    assert_eq!(held(&cache, &second), 16, "the oldest page goes first");
   }
 
   #[test]
