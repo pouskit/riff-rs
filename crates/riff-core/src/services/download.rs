@@ -115,8 +115,8 @@ fn sweep_tmp(dir: &Path) {
   }
 }
 
-/// Moves a finished file to `wanted`, or to the first free `name (2).ext`, `name (3).ext`... The folder is by default
-/// the one of the browser: what is already there may be anything, so nothing is ever replaced.
+/// Moves a finished file to `wanted`, or to the first free `name (2).ext`, `name (3).ext`... The folder may be the
+/// one of the browser: what is already there may be anything, so nothing is ever replaced.
 fn publish(finished: TempFile, wanted: &Path) -> Result<PathBuf, String> {
   let error = |e: std::io::Error| format!("could not write the file: {e}");
   let stem = wanted.file_stem().unwrap_or_default().to_string_lossy();
@@ -235,6 +235,75 @@ fn present_files(dir: &Path, format: &str, tracks: &[Value]) -> Vec<Option<Strin
         .find_map(|name| files.get(&name.to_lowercase()).cloned())
     })
     .collect()
+}
+
+/// Once per profile: without a chosen folder, the first of `former` that holds downloads of Riff is chosen, so that
+/// they are still found. Nothing is moved. `known`: artist and title of the tracks of the profile. `settle`: the
+/// profile is read, so finding nothing is final. Reads folders: call it outside the UI thread.
+pub fn keep_former_download_dir(
+  former: &[PathBuf],
+  known: &[(String, String)],
+  settle: bool,
+) -> Option<PathBuf> {
+  if config::download_dir_settled() || paths::config_unreadable() {
+    return None;
+  }
+  if config::resolve_download_dir().is_some() {
+    config::settle_download_dir();
+    return None;
+  }
+  let names: HashSet<String> = known
+    .iter()
+    .flat_map(|(artist, title)| {
+      VALID_FORMATS
+        .iter()
+        .flat_map(move |ext| download_names(artist, title, ext))
+    })
+    .map(|name| name.to_lowercase())
+    .collect();
+  let mut unread = false;
+  for dir in former {
+    match holds_downloads(dir, &names) {
+      Ok(true) => {
+        config::set_download_dir_config(Some(&dir.to_string_lossy()));
+        config::settle_download_dir();
+        invalidate_downloads_index();
+        return Some(dir.clone());
+      }
+      Ok(false) => {}
+      // A drive or a share that does not answer: looked at again at the next launch.
+      Err(_) => unread = true,
+    }
+  }
+  if settle && !unread {
+    config::settle_download_dir();
+  }
+  None
+}
+
+/// A sign that Riff downloaded here: the `.tmp` folder that every download leaves, or a file named as the download of
+/// a track of the profile. A doubt keeps the folder: losing the titles is worse.
+fn holds_downloads(dir: &Path, names: &HashSet<String>) -> std::io::Result<bool> {
+  let absent = |err: &std::io::Error| err.kind() == std::io::ErrorKind::NotFound;
+  match fs::metadata(dir.join(".tmp")) {
+    Ok(found) if found.is_dir() => return Ok(true),
+    Err(err) if !absent(&err) => return Err(err),
+    _ => {}
+  }
+  let entries = match fs::read_dir(dir) {
+    Ok(entries) => entries,
+    Err(err) if absent(&err) => return Ok(false),
+    Err(err) => return Err(err),
+  };
+  for entry in entries {
+    let entry = entry?;
+    if names.contains(&entry.file_name().to_string_lossy().to_lowercase())
+      && entry.file_type()?.is_file()
+    {
+      return Ok(true);
+    }
+  }
+  Ok(false)
 }
 
 /// Reads a folder apart from the async threads; nothing if it takes longer than `limit` (network, OneDrive).

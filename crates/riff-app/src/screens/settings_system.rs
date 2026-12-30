@@ -1170,7 +1170,7 @@ fn update_lines<'a>(app: &App, p: Palette) -> Vec<Element<'a, Message>> {
 }
 
 /// Download and install state, only once started.
-fn install_line(app: &App) -> Option<String> {
+pub(super) fn install_line(app: &App) -> Option<String> {
   Some(match &app.install {
     InstallState::Idle => return None,
     InstallState::Downloading(percent) => format!("{} {percent} %", app.i18n.t("Downloading…")),
@@ -1181,7 +1181,7 @@ fn install_line(app: &App) -> Option<String> {
 }
 
 /// "Download and install": only when a newer version is offered, on Windows, outside the installation.
-fn can_start_install(app: &App) -> bool {
+pub(super) fn can_start_install(app: &App) -> bool {
   update_install::can_install()
     && matches!(app.install, InstallState::Idle | InstallState::Failed(_))
 }

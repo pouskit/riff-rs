@@ -21,7 +21,7 @@ Behind a proxy, everything goes through it, except a Jam and the images outside 
 | Genius | Lyrics | `genius.com` |
 | NetEase Cloud Music | Word-by-word lyrics timing only | `music.163.com` |
 | Simple Icons | Brand icons, brand name only | `cdn.simpleicons.org` |
-| GitHub | Downloading `yt-dlp` and ffmpeg, application update checks and installs | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `api.github.com` |
+| GitHub | Downloading `yt-dlp` and ffmpeg, application update checks (once per launch and on click) and installs (on click) | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `api.github.com` |
 
 ### With an account
 | Service | Usage in Riff | Hosts |

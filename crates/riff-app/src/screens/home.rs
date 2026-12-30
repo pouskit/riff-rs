@@ -9,6 +9,7 @@
 use super::chrome::{tip, tips};
 use super::common::list_context;
 use super::right_panel::ellipsize;
+use super::settings_system::{can_start_install, install_line};
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
 use crate::daily_mixes::{mix_covers, without_lyrics};
@@ -17,7 +18,8 @@ use crate::images::{ImageKey, SIZE_ROW};
 use crate::now_row::{MIN_SONGS, NowMessage};
 use crate::prefs::{BoolKey, DAILY_MIXES, FOR_YOU, NOW_SECTION, SettingsMessage, TRENDING};
 use crate::song_mixes::{FROM_ACCOUNT, FROM_LIBRARY, NOTHING_YET, columns};
-use crate::theme::tokens::home as metrics;
+use crate::system::update_install;
+use crate::theme::tokens::{home as metrics, shell};
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{HomeRow, ListId, ListRef, PlayerMessage, UiMessage};
 use crate::ui_ids::{named, named_key};
@@ -33,8 +35,8 @@ use iced::widget::canvas::{self, Frame, Geometry, LineCap, Path, Stroke};
 use iced::widget::scrollable::{self, Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::{
-  Column, Row, button, canvas as canvas_widget, column, container, image, mouse_area, responsive,
-  row, scrollable as scrollable_widget, sensor, space, stack, text,
+  Column, Row, button, canvas as canvas_widget, column, container, image, mouse_area, opaque,
+  responsive, row, scrollable as scrollable_widget, sensor, space, stack, text,
 };
 use iced::{
   Background, Color, ContentFit, Element, Fill, Gradient, Length, Padding, Point, Radians,
@@ -303,7 +305,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     bottom: metrics::MAIN_BOTTOM,
     left: metrics::MAIN_LEFT,
   });
-  scrollable_widget(content)
+  let page = scrollable_widget(content)
     .direction(Direction::Vertical(
       Scrollbar::new()
         .width(metrics::SCROLLBAR)
@@ -312,8 +314,93 @@ pub fn view(app: &App) -> Element<'_, Message> {
     ))
     .style(move |_, status| page_scroll_style(roles, status))
     .width(Fill)
-    .height(Fill)
-    .into()
+    .height(Fill);
+  // Over the page, not in it: the reply comes seconds after the home, and nothing may move under a click. Always
+  // the same two layers, so that the page keeps its scroll when the notice comes and goes.
+  let notice = update_notice(app).unwrap_or_else(|| space().into());
+  stack![page, notice].width(Fill).height(Fill).into()
+}
+
+/// Card of a newer version, centered at the top, where the header of the first section is empty.
+#[must_use]
+pub fn update_notice(app: &App) -> Option<Element<'_, Message>> {
+  let release = app.update_notice()?;
+  let roles = Roles::of(app);
+  let mut texts = column![
+    text(format!(
+      "{} {}",
+      app.i18n.t("Version available:"),
+      release.version
+    ))
+    .size(metrics::PROMO_SUB)
+    .font(fonts::BOLD)
+  ]
+  .spacing(metrics::PROMO_TEXT_GAP)
+  .width(Fill);
+  if let Some(status) = install_line(app) {
+    texts = texts.push(text(status).size(metrics::PROMO_SUB).color(roles.variant));
+  }
+  let action = if !update_install::can_install() {
+    Some(("Open release page", Message::OpenReleasePage))
+  } else {
+    can_start_install(app).then_some(("Install", Message::UpdateInstall))
+  };
+  let mut content = row![texts]
+    .spacing(metrics::PROMO_GAP)
+    .align_y(Vertical::Center);
+  if let Some((label, message)) = action {
+    let pill = button(
+      text(app.i18n.t(label))
+        .size(metrics::PROMO_BUTTON_TEXT)
+        .font(fonts::MEDIUM),
+    )
+    .padding(Padding::from([
+      metrics::NOTICE_BUTTON_PADDING_Y,
+      metrics::PROMO_BUTTON_PADDING_X,
+    ]))
+    .style(primary_pill_style(roles))
+    .on_press(message.clone());
+    content = content.push(
+      focusable(pill)
+        .ripple(label, roles.on_primary, tokens::css(18.0))
+        .on_activate(Some(message))
+        .radius(tokens::css(18.0)),
+    );
+  }
+  let close = icon_pill(
+    roles,
+    icons::CLOSE,
+    metrics::PROMO_CLOSE_ICON,
+    metrics::PROMO_CLOSE,
+    Message::UpdateNoticeClose,
+  );
+  let content = content.push(tip(named("update-close", close), app.i18n.t(tips::CLOSE)));
+  // Opaque even over a backdrop: the page scrolls under it.
+  let card = container(content)
+    .padding(Padding::from([
+      metrics::NOTICE_PADDING_Y,
+      metrics::PROMO_PADDING_X,
+    ]))
+    .width(Fill)
+    .style(move |_| {
+      container::Style::default()
+        .background(roles.highest)
+        .color(roles.on_surface)
+        .border(border::rounded(metrics::PROMO_RADIUS))
+    });
+  // The width is bounded outside the card: the clicks beside it stay with the page.
+  let bounded = container(opaque(named("update-notice", card))).max_width(metrics::NOTICE_WIDTH);
+  Some(
+    container(bounded)
+      .center_x(Fill)
+      .padding(Padding {
+        top: shell::FADE_TOP,
+        left: metrics::MAIN_LEFT,
+        right: metrics::MAIN_RIGHT,
+        bottom: 0.0,
+      })
+      .into(),
+  )
 }
 
 pub(super) fn page_scroll_style(roles: Roles, status: scrollable::Status) -> scrollable::Style {

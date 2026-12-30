@@ -6,7 +6,7 @@ use riff_core::events::{self, CoreEvent};
 use riff_core::reply::{Method, Params, Reply};
 use riff_core::secrets::MemoryStore;
 use riff_core::services::playback::PLAYABLE;
-use riff_core::services::spotify;
+use riff_core::services::{download, spotify};
 use riff_core::{config, dispatch, library, paths};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -149,6 +149,64 @@ fn download_dir_config_round_trips() {
   assert_eq!(config::read_config()["downloadDir"], json!(chosen));
   assert_eq!(config::set_download_dir_config(None), None);
   assert_eq!(config::resolve_download_dir(), None);
+}
+
+#[test]
+fn a_former_download_folder_with_downloads_stays_the_folder() {
+  root();
+  let _turn = CONFIG_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+  let forget = || {
+    config::set_download_dir_config(None);
+    config::update_config(|map| {
+      map.remove("downloadDirSettled");
+    })
+    .expect("config.json");
+  };
+  let folder = |name: &str, file: Option<&str>| {
+    let dir = root().join("former").join(name);
+    std::fs::create_dir_all(&dir).expect("folder");
+    if let Some(file) = file {
+      std::fs::write(dir.join(file), b"x").expect("file");
+    }
+    dir
+  };
+  let known = [("Some Artist".to_string(), "Night: Road".to_string())];
+  let absent = root().join("former").join("absent");
+  let strangers = folder("strangers", Some("setup.mp3"));
+  let traced = folder("traced", None);
+  std::fs::create_dir_all(traced.join(".tmp")).expect("folder");
+  let named = folder("named", Some("some artist - Night Road.M4A"));
+  let keep =
+    |former: &[PathBuf], settle| download::keep_former_download_dir(former, &known, settle);
+
+  for found in [&traced, &named] {
+    forget();
+    let former = [absent.clone(), strangers.clone(), found.clone()];
+    assert_eq!(keep(&former, true).as_ref(), Some(found));
+    assert_eq!(config::resolve_download_dir().as_ref(), Some(found));
+    assert!(config::download_dir_settled());
+    assert!(found.read_dir().unwrap().count() == 1, "nothing is moved");
+  }
+  // After "Reset", the choice is not undone at the next launch.
+  config::set_download_dir_config(None);
+  assert_eq!(keep(std::slice::from_ref(&named), true), None);
+  assert_eq!(config::resolve_download_dir(), None);
+
+  // Profile not read yet: finding nothing is not final.
+  forget();
+  assert_eq!(keep(std::slice::from_ref(&strangers), false), None);
+  assert!(!config::download_dir_settled());
+  assert_eq!(keep(&[absent, strangers], true), None);
+  assert!(config::download_dir_settled());
+  assert_eq!(keep(std::slice::from_ref(&named), true), None, "once");
+
+  // A chosen folder does not change.
+  forget();
+  let chosen = root().join("chosen");
+  config::set_download_dir_config(Some(&chosen.to_string_lossy()));
+  assert_eq!(keep(std::slice::from_ref(&named), true), None);
+  assert_eq!(config::resolve_download_dir(), Some(chosen));
+  forget();
 }
 
 #[test]
