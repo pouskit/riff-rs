@@ -441,7 +441,6 @@ pub const UI_KEYS: &[&str] = &[
   "Download track",
   "Copy share link",
   "download & options",
-  "Audio presets",
   "Compact mini player",
   "Lyrics",
   "Downloading...",

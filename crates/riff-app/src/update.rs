@@ -67,8 +67,9 @@ const QUICK_RECENT: usize = 5;
 const ARTIST_META_MAX: usize = 8;
 /// Key of a radio seed that names the radio list of an artist.
 pub(crate) const RADIO_ID: &str = "radioId";
+/// Both columns of the sidebar follow it, "Explore" after the home ("discover"): an order chosen before is kept.
 pub const DEFAULT_SIDEBAR_ORDER: [&str; 5] =
-  ["discover", "favorites", "albums", "local", "history"];
+  ["discover", "history", "local", "favorites", "albums"];
 
 /// What [`App::listen_counted`] and [`App::listen_closed`] were told.
 #[cfg(test)]

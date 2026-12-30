@@ -475,7 +475,7 @@ fn bar_buttons() {
   assert_eq!(blocked, 1, "the dislike blocks the track");
 }
 
-/// The window of the sound settings opens from the bar and from the sidebar, and closes; it takes the place of the right
+/// The window of the sound settings opens from the bar and closes; it takes the place of the right
 /// column in one click, and gives it back.
 #[test]
 #[ignore]
@@ -485,32 +485,28 @@ fn sound_window() {
     let whole = Rectangle::with_size(size);
     d.resize(size);
     d.advance(SETTLE);
-    for button in ["bar-sound", "sidebar-audio-presets"] {
-      d.click_id("bar-lyrics");
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "side-panel"));
-      d.click_id(button);
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "sound-window"), "{button}");
-      assert!(!both_shown(&mut d), "{button} closes the column");
-      if button == "bar-sound" {
-        d.leave();
-        d.snap_crop(&format!("open-{}", size.height), whole);
-      }
-      d.click_id(button);
-      d.advance(SETTLE);
-      assert_eq!(d.app.side_shown(), SidePanel::Lyrics, "back as it was");
-      assert!(!both_shown(&mut d) && named_on_screen(&mut d, "side-panel"));
-      d.click_id(button);
-      d.advance(SETTLE);
-      // One click opens another view in its place.
-      d.click_id("bar-queue");
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "side-panel"));
-      assert!(!both_shown(&mut d), "the queue closes the window");
-      d.click_id("bar-queue");
-      d.advance(SETTLE);
-    }
+    d.click_id("bar-lyrics");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "side-panel"));
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "sound-window"));
+    assert!(!both_shown(&mut d), "the window closes the column");
+    d.leave();
+    d.snap_crop(&format!("open-{}", size.height), whole);
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Lyrics, "back as it was");
+    assert!(!both_shown(&mut d) && named_on_screen(&mut d, "side-panel"));
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    // One click opens another view in its place.
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "side-panel"));
+    assert!(!both_shown(&mut d), "the queue closes the window");
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
     // Its button, its cross, Escape and a click on the page close it.
     let page = Point::new(size.width / 2.0, size.height / 3.0);
     for close in ["bar-sound", "sound-close", "escape", "page"] {
@@ -4469,7 +4465,7 @@ fn assert_sliders_in_window(d: &mut Driver) {
 #[ignore]
 fn equalizer() {
   let mut d = Driver::new("equalizer", drive_app());
-  d.click_id("sidebar-audio-presets");
+  d.click_id("bar-sound");
   d.click_text("Equalizer");
   d.click_id("eq-curve-night");
   assert_eq!(d.app.active_curve(), Some(EqCurve::Night));
@@ -7921,4 +7917,83 @@ fn jump_back_in() {
       ));
     }
   }
+}
+
+/// Bounds of the first visible text equal to `wanted` in the sidebar, `width` wide.
+fn in_sidebar(d: &mut Driver, width: f32, wanted: &str) -> Option<Rectangle> {
+  d.visible_texts()
+    .into_iter()
+    .find(|(text, bounds)| text == wanted && bounds.x < width)
+    .map(|(_, bounds)| bounds)
+}
+
+/// The two columns of the sidebar list the same pages in the same order; the "+" of the playlists is beside their
+/// title, "Settings" is a line of its own, and a 720 px window keeps four playlists in sight.
+#[test]
+#[ignore]
+fn sidebar_columns() {
+  let mut app = drive_app();
+  let one = app.data.playlists[0].clone();
+  for (n, name) in ["Focus", "Road trip", "Sunday", "Workout", "Old favorites"]
+    .into_iter()
+    .enumerate()
+  {
+    let mut playlist = one.clone();
+    playlist.id = Some(format!("more-{n}"));
+    playlist.name = Some(name.to_string());
+    app.data.playlists.push(playlist);
+  }
+  let expanded = app.data.sidebar_width;
+  let width = riff_app::theme::tokens::css(expanded as f32);
+  let mut d = Driver::new("sidebar_columns", app);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.app.data.sidebar_width = expanded;
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("open-{lang}-{}", size.height));
+      let lines = ["nav-home", "nav-explore", "nav-history", "nav-files"].map(|id| d.bounds(id));
+      assert!(
+        lines.windows(2).all(|pair| pair[0].y < pair[1].y),
+        "{lines:?}"
+      );
+      let settings = d.bounds("sidebar-settings");
+      assert!(settings.y > lines[3].y && settings.width == lines[0].width);
+      let title = d.app.i18n.t("Playlists").to_uppercase();
+      let title = in_sidebar(&mut d, width, &title).expect("the title of the playlists");
+      let plus = d.bounds("sidebar-new-playlist");
+      assert!(plus.x >= title.x + title.width, "{plus:?} {title:?}");
+      assert!((plus.center_y() - title.center_y()).abs() < 8.0);
+      for name in ["Night road", "Concentration", "Focus", "Road trip"] {
+        let found = in_sidebar(&mut d, width, name).expect(name);
+        // The title of a row, then its line of detail under it.
+        assert!(found.y + 2.0 * found.height + 8.0 <= settings.y, "{name}");
+      }
+
+      d.app.data.sidebar_width = 84;
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("rail-{lang}-{}", size.height));
+      let rail = [
+        "rail-home",
+        "rail-explore",
+        "rail-history",
+        "rail-library",
+        "rail-liked",
+        "rail-albums",
+        "rail-playlists",
+        "rail-settings",
+        "rail-new-playlist",
+      ];
+      let tops = rail.map(|id| d.visible_names().into_iter().find(|(name, _)| name == id));
+      let tops = tops.map(|found| found.expect("on screen").1.y);
+      assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    }
+  }
+  d.app.data.sidebar_width = expanded;
+  d.advance(SETTLE);
+  d.click_id("sidebar-new-playlist");
+  assert!(matches!(d.app.ui.modal, Some(Modal::CreatePlaylist { .. })));
 }
