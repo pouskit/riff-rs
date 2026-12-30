@@ -998,9 +998,6 @@ impl App {
     if let Some(listen) = &mut self.listen {
       listen.forget();
     }
-    if self.screen == Screen::Listening {
-      self.refresh_listening();
-    }
     let mut effects = vec![
       self.stats_write(),
       self.months_write(),
@@ -1010,6 +1007,10 @@ impl App {
     // The mixes drawn from those listens leave the disk with them, shown again or not.
     let mixes = self.data.daily_mixes.is_some();
     effects.push(self.taste_clear());
+    // Once all is gone: the page also shows the hours of the log and what the engine learned.
+    if self.screen == Screen::Listening {
+      self.refresh_listening();
+    }
     if mixes {
       effects.push(self.data_changed());
     }
