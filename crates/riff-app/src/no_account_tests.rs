@@ -18,7 +18,6 @@ use riff_audio::Event as AudioEvent;
 use riff_core::services::ytm_radio::{Kind, Listed, Panel};
 use riff_taste::{Device, DeviceId, DeviceKind, End, Listen, Moment, Origin, SongId, Source};
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::Duration;
 
 /// 2026-12-29 at 08:00 in Paris.
