@@ -179,6 +179,8 @@ pub mod playbar {
 
   /// `.time-label` : `width: 36px; font-size: calc(11px * var(--font-scale))`.
   pub const TIME_WIDTH: f32 = css(36.0);
+  /// Room for `1:44:20`.
+  pub const TIME_WIDTH_HOURS: f32 = css(52.0);
   pub const TIME_TEXT: f32 = css(11.0 * FONT_SCALE);
   /// `layout.json`: 12 px between the time and the bar (`.scrubber-bar-wrapper`).
   pub const TIME_GAP: f32 = css(12.0);
@@ -685,6 +687,12 @@ pub mod search_results {
   /// `.empty-hint`: `13px x --font-scale`, `outline` color, centered, `padding: 32px 0`.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(32.0);
+  /// "No results for ...": said large, on a width that fits the narrowest window.
+  pub const NOTHING_TEXT: f32 = 22.0;
+  pub const NOTHING_WIDTH: f32 = 440.0;
+  pub const NOTHING_GAP: f32 = 16.0;
+  /// A past search offered there.
+  pub const NOTHING_CHIP_WIDTH: f32 = 200.0;
 }
 
 /// "Albums" view `#view-albums`, measured in

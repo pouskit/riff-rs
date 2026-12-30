@@ -1,8 +1,9 @@
 use super::*;
 use crate::i18n::I18n;
+use crate::screens::Screen;
 use crate::settings::NativeSettings;
 use crate::ui::{ListCommand, UiMessage};
-use crate::user_data::UserData;
+use crate::user_data::{Playlist, UserData};
 use crate::window::PersistedWindowState;
 use serde_json::json;
 use std::time::Duration;
@@ -614,4 +615,97 @@ fn a_song_and_its_video_are_told_apart_on_the_all_tab_only() {
     found(Value::Null, items, None),
   );
   assert!(app.ui.search.page().videos.is_empty());
+}
+
+/// A row of the All tab without a duration takes it from what Riff already has: no request.
+#[test]
+fn missing_durations_come_from_the_replies_and_the_library() {
+  let mut app = app();
+  let song = |id: &str, seconds: f64| Track {
+    id: Some(id.to_string()),
+    duration: Some(seconds),
+    ..Track::default()
+  };
+  app.data.favorites = vec![song("liked", 100.0)];
+  app.data.history = vec![song("heard", 200.0)];
+  app.data.playlists = vec![Playlist {
+    tracks: vec![song("listed", 300.0)],
+    ..Playlist::default()
+  }];
+  app.data.local_files = vec![song("file", 400.0)];
+  let durations = |app: &App| -> Vec<Option<f64>> {
+    let tracks = &app.ui.search.page().tracks;
+    tracks.iter().map(|track| track.duration).collect()
+  };
+  searching(&mut app, "daft");
+  let items = ["liked", "heard", "listed", "file", "video"].map(|id| track(id, 0, ""));
+  let effects = reply(
+    &mut app,
+    SearchFilter::All,
+    found(Value::Null, items.to_vec(), None),
+  );
+  assert!(requests(&effects).is_empty());
+  let known = [Some(100.0), Some(200.0), Some(300.0), Some(400.0)];
+  assert_eq!(durations(&app), [&known[..], &[None]].concat());
+  // The "Videos" tab, asked by the user, has the last one.
+  ui(&mut app, UiMessage::SetSearchFilter(SearchFilter::Videos));
+  reply(
+    &mut app,
+    SearchFilter::Videos,
+    found(Value::Null, vec![track("video", 500, "")], None),
+  );
+  ui(&mut app, UiMessage::SetSearchFilter(SearchFilter::All));
+  assert_eq!(durations(&app), [&known[..], &[Some(500.0)]].concat());
+}
+
+#[test]
+fn the_field_holds_the_search_on_screen_only() {
+  let mut app = app();
+  searching(&mut app, "daft punk");
+  assert_eq!(app.ui.search.input, "daft punk");
+  // Typed over, not launched: gone with the page.
+  ui(
+    &mut app,
+    UiMessage::SearchInput("daft punk tour".to_string()),
+  );
+  app.update(Message::Navigate(Screen::History));
+  assert_eq!(app.ui.search.input, "");
+  app.update(Message::Back);
+  assert_eq!(app.screen, Screen::Search);
+  assert_eq!(app.ui.search.input, "daft punk");
+  app.update(Message::Navigate(Screen::Liked));
+  app.update(Message::Navigate(Screen::Search));
+  assert_eq!(app.ui.search.input, "daft punk");
+  // Typed on another page: gone too at the next one.
+  app.update(Message::Navigate(Screen::Home));
+  ui(&mut app, UiMessage::SearchInput("half".to_string()));
+  app.update(Message::Navigate(Screen::History));
+  assert_eq!(app.ui.search.input, "");
+}
+
+#[test]
+fn an_empty_search_is_tried_elsewhere_or_replaced_by_a_past_one() {
+  let mut app = app();
+  for query in ["first", "second", "Second", "third"] {
+    searching(&mut app, query);
+    reply(
+      &mut app,
+      SearchFilter::All,
+      found(Value::Null, Vec::new(), None),
+    );
+  }
+  assert_eq!(app.recent_queries(), ["Second", "first"]);
+  app.update(Message::Navigate(Screen::Search));
+  let effects = ui(&mut app, UiMessage::SearchOn("soundcloud".to_string()));
+  assert_eq!(app.data.platform, "soundcloud");
+  assert_eq!(app.ui.search.query, "third");
+  assert!(app.ui.search.plain);
+  assert!(
+    requests(&effects)
+      .iter()
+      .any(|(path, query)| *path == "/api/search" && query.contains(&("q", "third")))
+  );
+  ui(&mut app, UiMessage::SearchAgain("first".to_string()));
+  assert_eq!(app.ui.search.query, "first");
+  assert_eq!(app.ui.search.input, "first");
 }

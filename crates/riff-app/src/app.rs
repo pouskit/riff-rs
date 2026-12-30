@@ -1904,6 +1904,12 @@ impl App {
       self.ui.playlists_size = None;
     }
     self.ui.search.history_open = false;
+    // The field holds the search of the results page only: emptied on the way out, filled again on the way back.
+    if screen == Screen::Search {
+      self.ui.search.input.clone_from(&self.ui.search.query);
+    } else {
+      self.ui.search.input.clear();
+    }
     // Six megabytes that only the page of an artist shows.
     if screen != Screen::Artist {
       self.images.release_size(images::SIZE_BANNER, &[]);

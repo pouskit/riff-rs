@@ -7,10 +7,12 @@ use crate::ui::{ArtistHit, ListId, ReplyTag, SearchFilter, SearchNext, SearchPag
 use crate::update::{toast_effect, tracks_of};
 use crate::user_data::{SavedAlbum, Track};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Tracks of a page of `/api/search`.
 const PLAIN_PAGE: usize = 12;
+/// Past searches an empty page offers.
+const RECENT_QUERIES: usize = 5;
 /// Kept per tab, whatever the number of pages.
 const MAX_TRACKS: usize = 500;
 const MAX_CARDS: usize = 100;
@@ -353,6 +355,7 @@ impl App {
       .or_else(|| page.albums.first().and_then(|album| album.cover.clone()));
     let artist_on_top = matches!(page.top, Some(SearchTop::Artist(_)));
     *self.ui.search.page_mut(filter) = page;
+    self.complete_durations();
     let mut effects = Vec::new();
     if !self.ui.search.recorded {
       self.ui.search.recorded = true;
@@ -461,9 +464,73 @@ impl App {
     page.loading_more = false;
     let first = page.tracks.len();
     append(page, more);
+    self.complete_durations();
     if shown {
       self.entered_more_rows(Screen::Search, first);
     }
+  }
+
+  /// Gives the rows without a duration the one Riff already has for the same id, from another reply of this search or
+  /// from the library. Nothing is asked for it.
+  fn complete_durations(&mut self) {
+    let pages = &self.ui.search.pages;
+    let missing: HashSet<&str> = pages
+      .iter()
+      .flat_map(|page| &page.tracks)
+      .filter(|track| track.duration.is_none())
+      .filter_map(|track| track.id.as_deref())
+      .collect();
+    if missing.is_empty() {
+      return;
+    }
+    let data = &self.data;
+    let known: HashMap<String, f64> = pages
+      .iter()
+      .flat_map(|page| &page.tracks)
+      .chain(&data.favorites)
+      .chain(data.playlists.iter().flat_map(|list| &list.tracks))
+      .chain(&data.history)
+      .chain(&data.local_files)
+      .filter_map(|track| {
+        let id = track.id.as_deref().filter(|id| missing.contains(id))?;
+        let seconds = track.duration.filter(|seconds| *seconds > 0.0)?;
+        Some((id.to_string(), seconds))
+      })
+      .collect();
+    for page in &mut self.ui.search.pages {
+      for track in page.tracks.iter_mut().filter(|t| t.duration.is_none()) {
+        track.duration = track.id.as_ref().and_then(|id| known.get(id)).copied();
+      }
+    }
+  }
+
+  /// The last searches typed, without the one on screen.
+  #[must_use]
+  pub(crate) fn recent_queries(&self) -> Vec<&str> {
+    let shown = library::normalize_match_text(&self.ui.search.query);
+    self
+      .data
+      .search_history
+      .iter()
+      .filter(|entry| entry.kind.as_deref() == Some("query"))
+      .filter_map(|entry| entry.query.as_deref().or(entry.title.as_deref()))
+      .filter(|query| library::normalize_match_text(query) != shown)
+      .take(RECENT_QUERIES)
+      .collect()
+  }
+
+  /// "Search on SoundCloud" or back: the search on screen, on `platform`.
+  pub(crate) fn search_on(&mut self, platform: String) -> Vec<Effect> {
+    self.data.platform = platform;
+    let mut effects = vec![self.data_changed()];
+    effects.extend(self.search_again(self.ui.search.query.clone()));
+    effects
+  }
+
+  /// A search run from the page itself: the field shows it.
+  pub(crate) fn search_again(&mut self, query: String) -> Vec<Effect> {
+    self.ui.search.input.clone_from(&query);
+    self.open_search(query)
   }
 
   /// "Retry": the first page if it failed, else the following one.

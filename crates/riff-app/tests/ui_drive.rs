@@ -2684,8 +2684,14 @@ fn backups() {
 
   d.send(Message::Manage(ManageMessage::BackupsListed(copies)));
   d.snap("storage-page");
-  assert!(shows(&mut d, "568 liked songs, 12 playlists · Before an import"));
-  assert!(shows(&mut d, "1 liked song, 12 playlists · Before an update"));
+  assert!(shows(
+    &mut d,
+    "568 liked songs, 12 playlists · Before an import"
+  ));
+  assert!(shows(
+    &mut d,
+    "1 liked song, 12 playlists · Before an update"
+  ));
   assert!(shows(&mut d, "2026-03-01, 08:05"));
   d.take_effects();
   d.click_text_nth("Restore", 1);
@@ -7566,4 +7572,87 @@ fn playlist_sort() {
   d.snap("sort-menu-nothing-found");
   d.click_text("Duration");
   assert_eq!(d.app.data.playlist_sort, SortMode::DurationAsc);
+}
+
+/// A reply of the search, `seconds` 0 when the answer has no duration for the title.
+fn found_songs(songs: &[(&str, u32)]) -> serde_json::Value {
+  let items: Vec<serde_json::Value> = songs
+    .iter()
+    .map(|(id, seconds)| {
+      serde_json::json!({
+        "kind": "song", "id": id, "title": format!("Song {id}"), "artist": "Daft Punk",
+        "duration": seconds, "url": format!("https://exemple.invalid/{id}"), "platform": "ytmusic",
+      })
+    })
+    .collect();
+  serde_json::json!({ "success": true, "items": items })
+}
+
+fn search_answered(d: &mut Driver, query: &str, found: serde_json::Value) {
+  d.send(Message::Ui(UiMessage::SearchInput(query.to_string())));
+  d.send(Message::Ui(UiMessage::SearchSubmit));
+  let tag = ReplyTag::Search {
+    token: d.app.ui.search.token,
+    filter: SearchFilter::All,
+  };
+  d.send(Message::Ui(UiMessage::Reply(tag, Ok(found))));
+  d.advance(SETTLE);
+}
+
+/// The results page: durations over an hour and completed ones, then no result at all, with what it offers; the field
+/// empties on the way out and fills again on the way back.
+#[test]
+#[ignore]
+fn search_page() {
+  let mut d = Driver::new("search_page", drive_app());
+  let long = "the extended anniversary remix of a song whose name never seems to end, live at the \
+    very last night of the summer festival, remastered from the original tapes";
+  let count = |d: &mut Driver, wanted: &str| {
+    let texts = d.visible_texts();
+    texts.iter().filter(|(text, _)| text == wanted).count()
+  };
+  for (lang, size) in [("fr", SIZE), ("en", Size::new(1280.0, 720.0))] {
+    d.resize(size);
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.app.data.platform = "ytmusic".to_string();
+    let songs = [("aaaaaaaaaaa", 6260), ("track-3", 0), ("ccccccccccc", 0)];
+    search_answered(&mut d, "daft punk", found_songs(&songs));
+    d.app.playback.duration = Some(Duration::from_secs(6260));
+    d.app.playback.position = Duration::from_secs(3725);
+    d.leave();
+    d.snap(&format!("all-{lang}-{}", size.height));
+    // The row and the end of the playback bar, on one line each; the library knew "track-3".
+    assert_eq!(count(&mut d, "1:44:20"), 2);
+    assert_eq!(count(&mut d, "1:02:05"), 1);
+    assert_eq!(count(&mut d, "3:21"), 1);
+    assert_eq!(count(&mut d, "0:00"), 0);
+
+    let query = if size == SIZE { "zzzz" } else { long };
+    search_answered(&mut d, query, found_songs(&[]));
+    d.leave();
+    d.snap(&format!("nothing-{lang}-{}", size.height));
+
+    d.send(Message::Navigate(Screen::History));
+    assert_eq!(d.app.ui.search.input, "");
+    d.send(Message::Back);
+    assert_eq!(d.app.ui.search.input, query);
+    d.advance(SETTLE);
+
+    let elsewhere = d.app.i18n.t("Search on SoundCloud");
+    d.click_text(&elsewhere);
+    assert_eq!(d.app.data.platform, "soundcloud");
+    assert_eq!(d.app.ui.search.query, query);
+    let tag = ReplyTag::Search {
+      token: d.app.ui.search.token,
+      filter: SearchFilter::All,
+    };
+    let none = serde_json::json!({ "success": true, "tracks": [] });
+    d.send(Message::Ui(UiMessage::Reply(tag, Ok(none))));
+    d.advance(SETTLE);
+    let back = d.app.i18n.t("Search on YouTube Music");
+    assert_eq!(count(&mut d, &back), 1, "the way back is offered");
+    d.click_text("daft punk");
+    assert_eq!(d.app.ui.search.input, "daft punk");
+    assert_eq!(d.app.ui.search.query, "daft punk");
+  }
 }

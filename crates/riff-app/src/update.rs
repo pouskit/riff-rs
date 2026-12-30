@@ -3968,6 +3968,8 @@ impl App {
       UiMessage::SetSearchFilter(filter) => self.set_search_filter(filter),
       UiMessage::SearchEnd => self.search_more(),
       UiMessage::SearchRetry => self.retry_search(),
+      UiMessage::SearchOn(platform) => self.search_on(platform),
+      UiMessage::SearchAgain(query) => self.search_again(query),
       UiMessage::SearchScrolled(offset, height) => {
         let top = crate::screens::search::list_top(self);
         let mut state = self.ui.list(ListId::Search);

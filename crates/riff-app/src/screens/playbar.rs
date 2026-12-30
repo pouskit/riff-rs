@@ -1073,13 +1073,13 @@ fn transport<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   .into()
 }
 
-fn time_label<'a>(seconds: f32, color: Color) -> Element<'a, Message> {
+fn time_label<'a>(seconds: f32, color: Color, width: f32) -> Element<'a, Message> {
   container(
     text(format_duration(f64::from(seconds)))
       .size(bar::TIME_TEXT)
       .color(color),
   )
-  .center_x(bar::TIME_WIDTH)
+  .center_x(width)
   .into()
 }
 
@@ -1096,12 +1096,18 @@ fn center_column<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Mess
   };
   // Elapsed time and duration always shown, without hiding at rest (requested by Hugo, former `autohide` setting).
   let label_color = roles.outline;
+  // Both labels grow together once the track is long enough to show hours.
+  let label_width = if duration >= 3600.0 {
+    bar::TIME_WIDTH_HOURS
+  } else {
+    bar::TIME_WIDTH
+  };
   let timeline = row![
-    time_label(shown, label_color),
+    time_label(shown, label_color, label_width),
     canvas_widget(scrubber)
       .width(Fill)
       .height(bar::SCRUBBER_HEIGHT),
-    time_label(duration, label_color),
+    time_label(duration, label_color, label_width),
   ]
   .spacing(bar::TIME_GAP)
   .align_y(Vertical::Center);

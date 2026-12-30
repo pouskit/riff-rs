@@ -976,13 +976,86 @@ fn error_box<'a>(app: &App, roles: Roles, error: &str) -> Element<'a, Message> {
   .into()
 }
 
-/// `.empty-hint` of an empty page.
+/// `text` on two lines of `width` at most, the second one cut with "\u{2026}" when it cannot hold the rest.
+fn two_lines(text: &str, size: f32, font: Font, width: f32) -> (String, Option<String>) {
+  let cut = ellipsize(text, size, font, width);
+  let Some(fits) = cut.strip_suffix('\u{2026}').filter(|_| cut != text) else {
+    return (cut, None);
+  };
+  // The first line breaks at its last space; a single word breaks anywhere.
+  let end = fits.rfind(' ').filter(|&at| at > 0).unwrap_or(fits.len());
+  let (first, rest) = text.split_at(end);
+  let second = ellipsize(rest.trim_start(), size, font, width);
+  (first.to_string(), Some(second))
+}
+
+/// An empty page: what was not found, then what to do about it (another spelling, the other platform, a past search).
 fn no_results<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let message = app
     .i18n
-    .t("No results for “{query}”")
+    .t("No results for \u{201c}{query}\u{201d}")
     .replace("{query}", &app.ui.search.query);
-  container(text(message).size(metrics::HINT_TEXT).color(roles.outline))
+  let heading = |label: String| line(label, metrics::NOTHING_TEXT, fonts::BOLD, roles.on_surface);
+  let (first, second) = two_lines(
+    &message,
+    metrics::NOTHING_TEXT,
+    fonts::BOLD,
+    metrics::NOTHING_WIDTH,
+  );
+  let said = column![heading(first)]
+    .push(second.map(heading))
+    .push(line(
+      app.i18n.t("Check the spelling"),
+      metrics::HINT_TEXT,
+      fonts::UI,
+      roles.variant,
+    ))
+    .align_x(Horizontal::Center);
+  let (label, glyph, platform) = if app.ui.search.plain {
+    ("Search on YouTube Music", icons::PLATFORM_YTM, "ytmusic")
+  } else {
+    ("Search on SoundCloud", icons::PLATFORM_SC, "soundcloud")
+  };
+  let elsewhere = action_pill(
+    roles,
+    app.i18n.t(label),
+    glyph,
+    false,
+    Some(ui(UiMessage::SearchOn(platform.to_string()))),
+  );
+  let past: Vec<Element<'a, Message>> = app
+    .recent_queries()
+    .into_iter()
+    .map(|query| {
+      let label = ellipsize(
+        query,
+        metrics::CHIP_TEXT,
+        fonts::MEDIUM,
+        metrics::NOTHING_CHIP_WIDTH,
+      );
+      let message = ui(UiMessage::SearchAgain(query.to_string()));
+      filter_chip(roles, label, false, message)
+    })
+    .collect();
+  let past = (!past.is_empty()).then(|| {
+    column![
+      line(
+        app.i18n.t("Recent searches"),
+        metrics::HINT_TEXT,
+        fonts::MEDIUM,
+        roles.variant,
+      ),
+      container(Row::with_children(past).spacing(metrics::CHIPS_GAP).wrap())
+        .max_width(metrics::NOTHING_WIDTH),
+    ]
+    .spacing(metrics::CHIPS_GAP)
+    .align_x(Horizontal::Center)
+  });
+  let content = column![said, elsewhere]
+    .push(past)
+    .spacing(metrics::NOTHING_GAP)
+    .align_x(Horizontal::Center);
+  container(content)
     .padding([metrics::HINT_PADDING_Y, 0.0])
     .width(Fill)
     .align_x(Horizontal::Center)
@@ -1068,6 +1141,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 #[cfg(test)]
 mod tests {
+  use super::super::right_panel::text_width;
   use super::*;
   use crate::i18n::I18n;
   use crate::settings::NativeSettings;
@@ -1287,5 +1361,24 @@ mod tests {
         assert!(play.ends_with("Play)))"), "{play}");
       }
     }
+  }
+
+  #[test]
+  fn a_long_query_is_cut_on_the_second_line() {
+    let width = 200.0;
+    let fits = |line: &str| text_width(line, 22.0, fonts::BOLD) <= width;
+    assert_eq!(
+      two_lines("No results", 22.0, fonts::BOLD, width),
+      ("No results".to_string(), None)
+    );
+    let long = "No results for \u{201c}one two three four five six seven eight nine ten eleven twelve\u{201d}";
+    let (first, second) = two_lines(long, 22.0, fonts::BOLD, width);
+    let second = second.expect("two lines");
+    assert!(fits(&first) && fits(&second), "{first} / {second}");
+    assert!(long.starts_with(&format!("{first} ")), "{first}");
+    assert!(second.ends_with('\u{2026}'), "{second}");
+    // One word without a space breaks anywhere.
+    let (first, second) = two_lines(&"a".repeat(400), 22.0, fonts::BOLD, width);
+    assert!(fits(&first) && fits(&second.expect("two lines")));
   }
 }

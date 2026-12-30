@@ -896,6 +896,10 @@ pub enum UiMessage {
   /// The end of the results page came near the screen.
   SearchEnd,
   SearchRetry,
+  /// The search on screen, on another platform.
+  SearchOn(String),
+  /// A past search run again.
+  SearchAgain(String),
   /// Pointer entered (`true`) or left (`false`) a result card.
   SearchCardHover(SearchFilter, usize, bool),
   /// Scrolled card row of the All tab.
