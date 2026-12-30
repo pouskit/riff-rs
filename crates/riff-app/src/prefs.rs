@@ -277,7 +277,8 @@ const UI_FONTS: &[(&str, &str)] = &[
   ("arial", "Arial"),
   ("verdana", "Verdana"),
 ];
-const QUALITIES: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High")];
+/// Values of the song quality, the only two the core tells apart.
+const QUALITIES: &[(&str, &str)] = &[("low", "Data saver"), ("high", "Best quality")];
 /// Values of `DiscordStatus::key`.
 const DISCORD_STATUSES: &[(&str, &str)] = &[
   ("riff", "Riff"),

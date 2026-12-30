@@ -164,8 +164,30 @@ fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>, loudness: Optio
   data
 }
 
+/// The two qualities, as they enter the cache keys and reach YouTube: any other value, from an older version or
+/// absent, is the best.
+fn quality_key(quality: &str) -> &'static str {
+  if quality == "low" { "low" } else { "high" }
+}
+
+/// Quality of the last playback asked for, `high` before any.
+pub fn last_quality(core: &Core) -> &'static str {
+  if core.playback.low_quality.load(Ordering::Relaxed) {
+    "low"
+  } else {
+    "high"
+  }
+}
+
 // Preloading: resolves the stream URL (without yt-dlp) so that the play click is instant.
-pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platform: &str) {
+pub async fn prefetch_track(
+  core: &Core,
+  track_url: &str,
+  track_id: &str,
+  platform: &str,
+  quality: &str,
+) {
+  let quality = quality_key(quality);
   let track_url = soundcloud::normalize_soundcloud_url(track_url);
   let mut clean_id = clean_track_id(track_id);
   if clean_id.is_empty()
@@ -181,7 +203,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   if key_src.is_empty() {
     return;
   }
-  let cache_key = format!("{}_medium", key_src.to_lowercase());
+  let cache_key = format!("{}_{quality}", key_src.to_lowercase());
   {
     let Ok(mut set) = core.playback.prefetching.lock() else {
       return;
@@ -208,7 +230,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
       .await
       .map(YtStream::from)
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
-    youtube::fetch_direct_yt_stream(core, &clean_id, "medium")
+    youtube::fetch_direct_yt_stream(core, &clean_id, quality)
       .await
       .ok()
   } else {
@@ -218,7 +240,7 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
     let data = stream_data(core.local_base_url(), &found.url, None, found.loudness);
     stream_cache_set(core, &cache_key, &data);
     if !clean_id.is_empty() {
-      stream_cache_set(core, &format!("{clean_id}_medium"), &data);
+      stream_cache_set(core, &format!("{clean_id}_{quality}"), &data);
     }
   }
   guard.resolve(stream);
@@ -956,11 +978,7 @@ pub async fn stream_info(core: &Arc<Core>, params: Params) -> CoreResult {
     for_share: get("forShare") == "1",
     force_yt_dlp: get("forceYtDlp") == "1",
     fresh: get("fresh") == "1",
-    quality: if get("quality").is_empty() {
-      "medium".to_string()
-    } else {
-      get("quality")
-    },
+    quality: quality_key(&get("quality")).to_string(),
     query_q: get("q").trim().to_string(),
   };
   match tokio::time::timeout(
@@ -996,6 +1014,10 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     quality,
     query_q,
   } = req;
+  core
+    .playback
+    .low_quality
+    .store(quality == "low", Ordering::Relaxed);
   let artist = strip_youtube_topic(&artist);
   // Before a title is guessed from the address: a guess is not a title to check results against.
   let wanted_title = title.clone();
@@ -1142,7 +1164,6 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
   } else {
     match quality.as_str() {
       "low" => "wa[ext=m4a]/ba[ext=m4a]/18/b/best",
-      "high" | "max" => "ba[ext=m4a]/18/b/best",
       _ => "ba[ext=m4a]/ba[ext=webm]/ba/18/b/best",
     }
   };
@@ -1386,14 +1407,20 @@ pub async fn prefetch(core: &Arc<Core>, params: Params) -> CoreResult {
   } else {
     get("platform")
   };
-  spawn_prefetch(core, url, id, platform);
+  spawn_prefetch(core, url, id, platform, get("quality"));
   json_response(200, &json!({ "success": true }))
 }
 
-pub fn spawn_prefetch(core: &Arc<Core>, url: String, id: String, platform: String) {
+pub fn spawn_prefetch(
+  core: &Arc<Core>,
+  url: String,
+  id: String,
+  platform: String,
+  quality: String,
+) {
   let core = Arc::clone(core);
   tokio::spawn(async move {
-    prefetch_track(&core, &url, &id, &platform).await;
+    prefetch_track(&core, &url, &id, &platform, &quality).await;
   });
 }
 

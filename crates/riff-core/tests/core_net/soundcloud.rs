@@ -664,7 +664,7 @@ async fn stream_info_of_a_permalink_with_a_numeric_id_resolves_the_hls_stream_di
 async fn prefetch_of_a_permalink_with_a_numeric_id_fills_the_cache() {
   let hls = "https://cf-hls.sndcdn.com/fake/playlist.m3u8?expires=4102444800";
   let core = core_hand_written(|dir| write_hls_track_by_id(dir, hls));
-  prefetch_track(&core, PERMALINK, "123456789", "soundcloud").await;
+  prefetch_track(&core, PERMALINK, "123456789", "soundcloud", "high").await;
   no_misses();
   let cache = core.caches.stream_url_cache.lock().expect("verrou");
   let (_, (_, data)) = cache

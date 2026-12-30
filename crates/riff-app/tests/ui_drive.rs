@@ -296,6 +296,29 @@ fn discord_lyrics() {
   }
 }
 
+/// Settings, Playback: two qualities of sound, the best by default, at 1280x720 in English and French.
+#[test]
+#[ignore]
+fn song_quality() {
+  let mut d = Driver::new("song_quality", drive_app());
+  open_settings(&mut d);
+  d.resize(Size::new(1280.0, 720.0));
+  let mut chosen = vec![d.app.data.audio_quality.clone()];
+  for (lang, option) in [("en", 1), ("fr", 0)] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+    d.send(Message::Settings(SettingsMessage::OpenCategory(
+      Category::Playback,
+    )));
+    d.advance(SETTLE);
+    d.click_id("settings-audio-quality");
+    d.leave();
+    d.snap(lang);
+    d.pick("settings-audio-quality", option, 2);
+    chosen.push(d.app.data.audio_quality.clone());
+  }
+  assert_eq!(chosen, ["high", "high", "low"]);
+}
+
 /// Snapshots of one settings page, one per screen until the pane no longer moves.
 fn capture_page(d: &mut Driver, category: Category, size: Size, lang: &str) {
   d.send(Message::Settings(SettingsMessage::OpenCategory(category)));

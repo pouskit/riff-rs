@@ -347,7 +347,8 @@ pub async fn search(core: &Arc<Core>, params: Params) -> CoreResult {
       .and_then(Value::as_str)
       .filter(|p| !p.is_empty())
       .unwrap_or("youtube");
-    stream::spawn_prefetch(core, url.to_string(), id, plat.to_string());
+    let quality = stream::last_quality(core).to_string();
+    stream::spawn_prefetch(core, url.to_string(), id, plat.to_string(), quality);
   }
   json_response(
     200,
@@ -500,7 +501,8 @@ pub async fn ytm_search(core: &Arc<Core>, params: Params) -> CoreResult {
     && let Some(url) = track["url"].as_str()
   {
     let id = value_to_string(track.get("id"));
-    stream::spawn_prefetch(core, url.to_string(), id, "youtube".to_string());
+    let quality = stream::last_quality(core).to_string();
+    stream::spawn_prefetch(core, url.to_string(), id, "youtube".to_string(), quality);
   }
   json_response(200, &page)
 }

@@ -1330,7 +1330,7 @@ impl Default for UserData {
       normalize: true,
       autoplay: true,
       discovery: false,
-      audio_quality: "medium".to_string(),
+      audio_quality: "high".to_string(),
     }
   }
 }
@@ -1479,6 +1479,7 @@ impl UserData {
     };
     // Riff's data predates the shared YouTube identity.
     crate::migrate::user_data_v2(&mut data);
+    data.settle_quality();
     data
   }
 
@@ -1618,6 +1619,7 @@ impl UserData {
     }
     data.version = CURRENT_VERSION;
     data.retire_youtube_platform();
+    data.settle_quality();
     if let Some(mixes) = &mut data.song_mixes {
       mixes.trim();
     }
@@ -1632,6 +1634,13 @@ impl UserData {
     }
   }
 
+  /// Two qualities are left: `medium` played what `high` plays, so whatever is not `low` is the best.
+  fn settle_quality(&mut self) {
+    if self.audio_quality != "low" {
+      self.audio_quality = "high".to_string();
+    }
+  }
+
   /// A file of a backup, migrated like a loaded one. Invalid keys are dropped: the copy stays.
   pub(crate) fn from_backup(map: Map<String, Value>) -> Self {
     let file_version = map.get("version").and_then(Value::as_u64);
@@ -1642,6 +1651,7 @@ impl UserData {
     }
     data.version = CURRENT_VERSION;
     data.retire_youtube_platform();
+    data.settle_quality();
     if let Some(mixes) = &mut data.song_mixes {
       mixes.trim();
     }
@@ -2259,6 +2269,34 @@ mod tests {
         fs::metadata(&store).unwrap().modified().unwrap()
       )
     );
+  }
+
+  /// `medium` gave the same stream as `high`: it and any value that is not `low` become the best.
+  #[test]
+  fn an_old_quality_becomes_one_of_the_two() {
+    for (old, read) in [
+      (json!("low"), "low"),
+      (json!("medium"), "high"),
+      (json!("max"), "high"),
+      (json!("high"), "high"),
+      (json!(""), "high"),
+      (json!("ultra"), "high"),
+      (json!(3), "high"),
+      (Value::Null, "high"),
+    ] {
+      let map = json!({ "version": CURRENT_VERSION, "audioQuality": old });
+      let dir = temp_dir();
+      let path = dir.join(FILE_NAME);
+      fs::write(&path, map.to_string()).unwrap();
+      let loaded = UserData::load_or_import(&path, &LegacyStorage::default(), NOW);
+      let restored = UserData::from_backup(map.as_object().unwrap().clone());
+      let (_dir, storage) = storage_of(&json!({ "riff_audio_quality": old }));
+      let imported = UserData::imported_from(&storage, NOW);
+      for data in [loaded, restored, imported] {
+        assert_eq!(data.audio_quality, read, "{old}");
+        assert_eq!(data.to_legacy_entries()["riff_audio_quality"], json!(read));
+      }
+    }
   }
 
   #[test]

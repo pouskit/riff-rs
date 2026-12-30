@@ -371,7 +371,10 @@ impl App {
           });
         }
         next
-          .map(|video| prefetch_effect(&video_source(&video), &self.data.platform))
+          .map(|video| {
+            let quality = &self.data.audio_quality;
+            prefetch_effect(&video_source(&video), &self.data.platform, quality)
+          })
           .into_iter()
           .collect()
       }
