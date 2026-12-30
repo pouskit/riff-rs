@@ -202,18 +202,20 @@ fn transcoding_field<'a>(t: &'a Value, field: &str) -> &'a str {
     .unwrap_or("")
 }
 
-// Picks the playable transcoding: progressive, otherwise HLS AAC (160k first), otherwise the master playlist.
+// The playable transcodings, the best first: HLS AAC at 160k, the progressive MP3 (128k), then the other HLS,
+// AAC before the master playlist. `file_first` puts the MP3 ahead, for a caller that needs a file.
 // Encrypted streams and Opus/Ogg HLS (not decoded) are excluded, without falling back on the first one available.
-pub(crate) fn pick_transcoding<'a>(list: &[&'a Value]) -> Option<&'a Value> {
-  list
+pub(crate) fn ranked_transcodings<'a>(list: &[&'a Value], file_first: bool) -> Vec<&'a Value> {
+  let mut ranked: Vec<(u8, &Value)> = list
     .iter()
-    .filter_map(|t| transcoding_rank(t).map(|rank| (rank, *t)))
-    .min_by_key(|(rank, _)| *rank)
-    .map(|(_, t)| t)
+    .filter_map(|t| transcoding_rank(t, file_first).map(|rank| (rank, *t)))
+    .collect();
+  ranked.sort_by_key(|(rank, _)| *rank);
+  ranked.into_iter().map(|(_, t)| t).collect()
 }
 
 // Preference rank (0 = best); `None` for an unusable stream.
-fn transcoding_rank(t: &Value) -> Option<u8> {
+fn transcoding_rank(t: &Value, file_first: bool) -> Option<u8> {
   let protocol = transcoding_field(t, "protocol").to_lowercase();
   let mime = transcoding_field(t, "mime_type").to_lowercase();
   if protocol.contains("encrypted")
@@ -224,8 +226,10 @@ fn transcoding_rank(t: &Value) -> Option<u8> {
     return None;
   }
   match protocol.as_str() {
-    "progressive" => Some(0),
-    "hls" if t.get("preset").and_then(Value::as_str) == Some("aac_160k") => Some(1),
+    "progressive" => Some(u8::from(!file_first)),
+    "hls" if t.get("preset").and_then(Value::as_str) == Some("aac_160k") => {
+      Some(u8::from(file_first))
+    }
     "hls" if mime.contains("audio/mp4") => Some(2),
     "hls" if mime.contains("audio/mpegurl") => Some(3),
     "hls" => Some(4),
@@ -240,40 +244,58 @@ pub fn sc_stream_source<'a>(url: &'a str, id: &'a str) -> &'a str {
   if numeric || url.is_empty() { id } else { url }
 }
 
-async fn resolve_sc_transcoding(client: &Http, track: &Value, cid: &str) -> Option<String> {
+/// Transcodings of a track asked before giving up on it.
+const SC_TRANSCODING_TRIES: usize = 3;
+
+async fn resolve_sc_transcoding(
+  client: &Http,
+  track: &Value,
+  cid: &str,
+  file_first: bool,
+) -> Option<String> {
   let all = track.get("media")?.get("transcodings")?.as_array()?;
   let list: Vec<&Value> = all
     .iter()
     .filter(|t| !is_truthy(t.get("snipped")))
     .collect();
-  let chosen = pick_transcoding(&list)?;
-  let base = chosen
-    .get("url")
-    .and_then(Value::as_str)
-    .filter(|s| !s.is_empty())?;
-  let sep = if base.contains('?') { '&' } else { '?' };
   let auth = track
     .get("track_authorization")
     .and_then(Value::as_str)
     .filter(|s| !s.is_empty())
     .map(|a| format!("&track_authorization={}", encode_uri_component(a)))
     .unwrap_or_default();
-  let resp = client
-    .get(format!("{base}{sep}client_id={cid}{auth}"))
-    .header(header::USER_AGENT, "Mozilla/5.0")
-    .timeout(Duration::from_secs(8))
-    .send()
-    .await
-    .ok()?;
-  if !resp.status().is_success() {
-    return None;
+  for chosen in ranked_transcodings(&list, file_first)
+    .into_iter()
+    .take(SC_TRANSCODING_TRIES)
+  {
+    let Some(base) = chosen
+      .get("url")
+      .and_then(Value::as_str)
+      .filter(|s| !s.is_empty())
+    else {
+      continue;
+    };
+    let sep = if base.contains('?') { '&' } else { '?' };
+    // No answer at all: the other transcodings, on the same host, would not answer either.
+    let resp = client
+      .get(format!("{base}{sep}client_id={cid}{auth}"))
+      .header(header::USER_AGENT, "Mozilla/5.0")
+      .timeout(Duration::from_secs(8))
+      .send()
+      .await
+      .ok()?;
+    if !resp.status().is_success() {
+      continue;
+    }
+    let Ok(data) = resp.json::<Value>().await else {
+      continue;
+    };
+    let url = data.get("url").and_then(Value::as_str);
+    if let Some(url) = url.filter(|u| !u.is_empty() && !is_preview_url(u)) {
+      return Some(url.to_string());
+    }
   }
-  let data: Value = resp.json().await.ok()?;
-  let url = data
-    .get("url")
-    .and_then(Value::as_str)
-    .filter(|s| !s.is_empty())?;
-  (!is_preview_url(url)).then(|| url.to_string())
+  None
 }
 
 // The names a search result can be matched under: the uploader, and the artist a label declares.
@@ -346,12 +368,14 @@ fn pick_search_track<'a>(
 }
 
 // Direct SoundCloud stream: by track id if present in the URL, otherwise by search (`query_fallback`).
+// `file_first`: the progressive MP3 rather than the HLS AAC (see `ranked_transcodings`).
 pub async fn fetch_direct_sc_stream(
   core: &Core,
   url_or_id: &str,
   query_fallback: &str,
   wanted: Wanted<'_>,
   verdict: &Verdict,
+  file_first: bool,
 ) -> Option<String> {
   static RE_ID: OnceLock<Regex> = OnceLock::new();
   let re_id = RE_ID.get_or_init(|| Regex::new(r"(?i)(?:tracks/|^)(\d{6,})").expect("regex"));
@@ -381,7 +405,7 @@ pub async fn fetch_direct_sc_stream(
       }
       if r.status().is_success()
         && let Ok(track) = r.json::<Value>().await
-        && let Some(u) = resolve_sc_transcoding(client, &track, &cid).await
+        && let Some(u) = resolve_sc_transcoding(client, &track, &cid, file_first).await
       {
         return Some(u);
       }
@@ -403,7 +427,7 @@ pub async fn fetch_direct_sc_stream(
         && let Ok(data) = r.json::<Value>().await
         && let Some(col) = data.get("collection").and_then(Value::as_array)
         && let Some(t) = pick_search_track(col, wanted, verdict)
-        && let Some(u) = resolve_sc_transcoding(client, t, &cid).await
+        && let Some(u) = resolve_sc_transcoding(client, t, &cid, file_first).await
       {
         return Some(u);
       }
@@ -421,23 +445,32 @@ mod tests {
     json!({ "preset": preset, "format": { "protocol": protocol, "mime_type": mime } })
   }
 
-  fn pick(list: &[Value]) -> Option<String> {
+  fn order(list: &[Value], file_first: bool) -> Vec<String> {
     let refs: Vec<&Value> = list.iter().collect();
-    pick_transcoding(&refs)
-      .and_then(|t| t.get("preset"))
-      .and_then(Value::as_str)
-      .map(str::to_string)
+    ranked_transcodings(&refs, file_first)
+      .into_iter()
+      .filter_map(|t| t.get("preset")?.as_str().map(str::to_string))
+      .collect()
+  }
+
+  fn pick(list: &[Value]) -> Option<String> {
+    order(list, false).into_iter().next()
   }
 
   #[test]
-  fn progressive_wins_then_aac_160k_then_other_hls() {
+  fn aac_160k_wins_then_progressive_then_other_hls() {
     let abr = transcoding("abr_sq", "hls", "audio/mpegurl");
     let aac96 = transcoding("aac_96k", "hls", "audio/mp4; codecs=\"mp4a.40.2\"");
     let aac160 = transcoding("aac_160k", "hls", "audio/mp4; codecs=\"mp4a.40.2\"");
     let prog = transcoding("mp3_1_0", "progressive", "audio/mpeg");
+    let all = [abr.clone(), aac96.clone(), aac160.clone(), prog.clone()];
     assert_eq!(
-      pick(&[abr.clone(), aac96.clone(), aac160.clone(), prog.clone()]).as_deref(),
-      Some("mp3_1_0")
+      order(&all, false),
+      ["aac_160k", "mp3_1_0", "aac_96k", "abr_sq"]
+    );
+    assert_eq!(
+      order(&all, true),
+      ["mp3_1_0", "aac_160k", "aac_96k", "abr_sq"]
     );
     assert_eq!(
       pick(&[abr.clone(), aac96.clone(), aac160]).as_deref(),

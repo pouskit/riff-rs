@@ -1272,6 +1272,7 @@ pub fn local_path(track: &Track) -> Option<PathBuf> {
 pub struct ResolveOptions {
   pub platform: String,
   pub quality: String,
+  /// Last resort of a retry. A SoundCloud track then gives its MP3 rather than HLS.
   pub force_yt_dlp: bool,
   /// Ignores the cache and any ongoing resolution, without dropping the direct resolution (`fresh=1`).
   pub fresh: bool,
@@ -1380,7 +1381,7 @@ pub fn has_versions(track: &Track, platform: &str) -> bool {
       .is_some_and(|title| !title.is_empty())
 }
 
-fn is_soundcloud(track: &Track, platform: &str) -> bool {
+pub(crate) fn is_soundcloud(track: &Track, platform: &str) -> bool {
   track.platform.as_deref().unwrap_or(platform) == "soundcloud"
     || track
       .url
@@ -1667,10 +1668,14 @@ async fn resolve_online(
       return Err(error);
     }
     match source_of_body(backend, &body, options.fresh).await {
-      // The cached signed URL has expired: a single fresh resolution.
-      Err(Failure::Expired) if !options.fresh => options.fresh = true,
-      Err(Failure::Expired) => return Err("Could not load audio stream".into()),
-      Err(Failure::Message(message)) => return Err(message.into()),
+      Err(failure) => {
+        let hls = body["isHls"].as_bool() == Some(true);
+        options = match (next_try(&options, &failure, hls), failure) {
+          (Some(options), _) => options,
+          (None, Failure::Expired) => return Err("Could not load audio stream".into()),
+          (None, Failure::Message(message)) => return Err(message.into()),
+        };
+      }
       Ok(source) => {
         return Ok(Playable {
           source,
@@ -1678,6 +1683,23 @@ async fn resolve_online(
         });
       }
     }
+  }
+}
+
+/// How to ask once more for a stream that did not open, `None` when asking again cannot help.
+fn next_try(options: &ResolveOptions, failure: &Failure, hls: bool) -> Option<ResolveOptions> {
+  match failure {
+    // The cached signed URL has expired: a single fresh resolution.
+    Failure::Expired if !options.fresh => Some(ResolveOptions {
+      fresh: true,
+      ..options.clone()
+    }),
+    // `forceYtDlp` makes SoundCloud give its MP3 instead of HLS segments.
+    _ if hls && !options.force_yt_dlp => Some(ResolveOptions {
+      force_yt_dlp: true,
+      ..options.clone()
+    }),
+    _ => None,
   }
 }
 
@@ -1826,6 +1848,35 @@ mod tests {
     assert_eq!(found, None);
     assert_eq!(started.elapsed(), Duration::from_secs(8));
     assert!(RESOLVE_TIMEOUT - started.elapsed() >= Duration::from_secs(14));
+  }
+
+  #[test]
+  fn an_hls_stream_that_does_not_open_is_asked_once_more_as_a_file() {
+    let asked = ResolveOptions {
+      platform: "soundcloud".to_string(),
+      quality: "high".to_string(),
+      force_yt_dlp: false,
+      fresh: false,
+      offline: false,
+      saved: None,
+      short: false,
+    };
+    let broken = Failure::Message("Could not load audio stream".to_string());
+    let file = next_try(&asked, &broken, true).expect("the MP3");
+    assert!(file.force_yt_dlp);
+    assert_eq!(next_try(&file, &broken, true), None, "one fallback");
+    assert_eq!(
+      next_try(&asked, &broken, false),
+      None,
+      "nothing else behind a file"
+    );
+    // An expired address first: the same stream, resolved again.
+    let fresh = next_try(&asked, &Failure::Expired, true).expect("fresh");
+    assert!(fresh.fresh && !fresh.force_yt_dlp);
+    let file = next_try(&fresh, &Failure::Expired, true).expect("the MP3");
+    assert!(file.force_yt_dlp);
+    assert_eq!(next_try(&file, &Failure::Expired, true), None);
+    assert_eq!(next_try(&fresh, &Failure::Expired, false), None);
   }
 
   #[test]

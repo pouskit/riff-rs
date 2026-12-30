@@ -21,7 +21,7 @@ const BUNDLE: &str = "https://a-v2.sndcdn.com/assets/app-fake.js";
 
 async fn direct(core: &Core, url_or_id: &str, fallback: &str) -> Option<String> {
   let (wanted, verdict) = (Wanted::default(), Verdict::default());
-  fetch_direct_sc_stream(core, url_or_id, fallback, wanted, &verdict).await
+  fetch_direct_sc_stream(core, url_or_id, fallback, wanted, &verdict, false).await
 }
 
 fn no_misses() {
@@ -264,7 +264,7 @@ async fn search_fallback(tracks: serde_json::Value, title: &str) -> (Option<Stri
   let verdict = Verdict::default();
   // YouTube answered without the track: SoundCloud has the last word.
   verdict.answer();
-  let url = fetch_direct_sc_stream(&core, "", "lofi", wanted, &verdict).await;
+  let url = fetch_direct_sc_stream(&core, "", "lofi", wanted, &verdict, false).await;
   (url, verdict.not_found())
 }
 
@@ -445,6 +445,175 @@ async fn stream_info_of_a_soundcloud_track_keeps_its_hls_stream() {
   assert_eq!(status, 200, "{out}");
   assert_eq!(out["rawStreamUrl"], hls);
   assert_eq!(out["isHls"], true);
+}
+
+// ------------------------------------------------- AAC 160 first, the MP3 behind it
+
+const FILE_URL: &str = "https://cf-media.sndcdn.com/fake.mp3";
+const HLS_URL: &str = "https://cf-hls.sndcdn.com/fake/playlist.m3u8";
+
+/// Media address of the transcoding `name` of the fake track.
+fn media_of(name: &str) -> String {
+  format!("https://api-v2.soundcloud.com/media/soundcloud:tracks:123456789/fake/stream/{name}")
+}
+
+fn progressive(name: &str) -> serde_json::Value {
+  json!({ "preset": "mp3_1_0", "url": media_of(name), "format": { "protocol": "progressive", "mime_type": "audio/mpeg" } })
+}
+
+fn hls(preset: &str, name: &str) -> serde_json::Value {
+  json!({ "preset": preset, "url": media_of(name), "format": { "protocol": "hls", "mime_type": "audio/mp4; codecs=\"mp4a.40.2\"" } })
+}
+
+/// Track 123456789 with `transcodings`; each of `answers` is what the media address of that name returns.
+fn write_track(dir: &Path, transcodings: serde_json::Value, answers: &[(&str, u16, &str)]) {
+  write_scrape(dir);
+  write_fixture(
+    dir,
+    "GET",
+    &format!("https://api-v2.soundcloud.com/tracks/123456789?client_id={CID}"),
+    200,
+    &json!({ "id": 123_456_789, "media": { "transcodings": transcodings } }).to_string(),
+    "application/json",
+  );
+  for (name, status, body) in answers {
+    write_fixture(
+      dir,
+      "GET",
+      &format!("{}?client_id={CID}", media_of(name)),
+      *status,
+      body,
+      "application/json",
+    );
+  }
+}
+
+fn answer(url: &str) -> String {
+  json!({ "url": url }).to_string()
+}
+
+async fn sc_stream_info(core: &std::sync::Arc<Core>, extra: &[(&str, &str)]) -> serde_json::Value {
+  let mut params = vec![
+    ("id", "123456789"),
+    ("platform", "soundcloud"),
+    ("timeout", "5"),
+  ];
+  params.extend_from_slice(extra);
+  let (status, out) = json_of(stream_info(core, query(&params)).await);
+  assert_eq!(status, 200, "{out}");
+  out
+}
+
+#[tokio::test]
+async fn a_soundcloud_track_plays_its_aac_160k_stream_rather_than_the_mp3() {
+  let core = core_hand_written(|dir| {
+    write_track(
+      dir,
+      json!([progressive("mp3"), hls("aac_160k", "aac")]),
+      &[
+        ("mp3", 200, &answer(FILE_URL)),
+        ("aac", 200, &answer(HLS_URL)),
+      ],
+    );
+  });
+  let out = sc_stream_info(&core, &[]).await;
+  no_misses();
+  assert_eq!(out["rawStreamUrl"], HLS_URL);
+  assert_eq!(out["isHls"], true);
+}
+
+/// A retry after a failure (`forceYtDlp`) and a shared link take a file, not segments.
+#[tokio::test]
+async fn a_retry_and_a_share_of_a_soundcloud_track_take_the_mp3_first() {
+  let core = core_hand_written(|dir| {
+    write_track(
+      dir,
+      json!([progressive("mp3"), hls("aac_160k", "aac")]),
+      &[
+        ("mp3", 200, &answer(FILE_URL)),
+        ("aac", 200, &answer(HLS_URL)),
+      ],
+    );
+  });
+  let retry = sc_stream_info(&core, &[("forceYtDlp", "1")]).await;
+  assert_eq!(retry["rawStreamUrl"], FILE_URL);
+  assert_eq!(retry["isHls"], false);
+  let shared = sc_stream_info(&core, &[("forShare", "1")]).await;
+  assert_eq!(shared["streamUrl"], FILE_URL);
+}
+
+#[tokio::test]
+async fn a_failed_aac_transcoding_falls_back_on_the_next_one() {
+  let preview = answer("https://cf-preview-media.sndcdn.com/preview/x.m3u8");
+  for (status, body) in [(404, "{}"), (200, "{}"), (200, "not json"), (200, &preview)] {
+    let core = core_hand_written(|dir| {
+      write_track(
+        dir,
+        json!([hls("aac_160k", "aac"), progressive("mp3")]),
+        &[("aac", status, body), ("mp3", 200, &answer(FILE_URL))],
+      );
+    });
+    let url = direct(&core, "123456789", "").await;
+    no_misses();
+    assert_eq!(url.as_deref(), Some(FILE_URL), "{status} {body}");
+  }
+}
+
+#[tokio::test]
+async fn at_most_three_transcodings_of_a_track_are_asked() {
+  let core = core_hand_written(|dir| {
+    write_track(
+      dir,
+      json!([
+        hls("aac_160k", "one"),
+        progressive("two"),
+        hls("aac_96k", "three"),
+        hls("aac_96k", "four")
+      ]),
+      &[
+        ("one", 404, "{}"),
+        ("two", 404, "{}"),
+        ("three", 404, "{}"),
+        ("four", 200, &answer(HLS_URL)),
+      ],
+    );
+  });
+  assert_eq!(direct(&core, "123456789", "").await, None);
+  no_misses();
+}
+
+/// With AAC first, the search for a YouTube track would only bring back a stream it discards.
+#[tokio::test]
+async fn a_youtube_track_still_borrows_the_mp3_of_soundcloud() {
+  let core = core_hand_written(|dir| {
+    write_scrape(dir);
+    write_fixture(
+      dir,
+      "GET",
+      &format!("{FAKE_ARTIST_TITLE_URL}&client_id={CID}"),
+      200,
+      &json!({ "collection": [{
+        "id": 123_456_789, "title": "Fake Title", "user": { "username": "Fake Artist" }, "duration": 200_000,
+        "media": { "transcodings": [hls("aac_160k", "aac"), progressive("mp3")] }
+      }] })
+      .to_string(),
+      "application/json",
+    );
+    for (name, url) in [("aac", HLS_URL), ("mp3", FILE_URL)] {
+      write_fixture(
+        dir,
+        "GET",
+        &format!("{}?client_id={CID}", media_of(name)),
+        200,
+        &answer(url),
+        "application/json",
+      );
+    }
+  });
+  let (status, out) = json_of(stream_info(&core, youtube_params()).await);
+  assert_eq!(status, 200, "{out}");
+  assert_eq!(out["rawStreamUrl"], FILE_URL);
+  assert_eq!(out["isHls"], false);
 }
 
 const PERMALINK: &str = "https://soundcloud.com/fake/fake-track";

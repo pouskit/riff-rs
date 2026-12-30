@@ -8,8 +8,8 @@ use crate::images;
 use crate::library::FAVORITES_SCOPE;
 use crate::loudness;
 use crate::stream::{
-  RESOLVE_TIMEOUT, ResolveError, ResolveOptions, chosen_lookup, needs_youtube_lookup,
-  resolve_source,
+  RESOLVE_TIMEOUT, ResolveError, ResolveOptions, chosen_lookup, is_soundcloud,
+  needs_youtube_lookup, resolve_source,
 };
 use crate::theme::icons;
 use crate::ui::{ListId, ListRef};
@@ -1450,7 +1450,8 @@ impl App {
       options: ResolveOptions {
         platform: self.data.platform.clone(),
         quality: self.data.audio_quality.clone(),
-        force_yt_dlp: false,
+        // HLS segments are no file to keep: SoundCloud then gives its MP3.
+        force_yt_dlp: is_soundcloud(&track, &self.data.platform),
         // A second try does not take the address that just failed.
         fresh: offline.attempts.contains_key(&key),
         offline: self.ui.home.offline,

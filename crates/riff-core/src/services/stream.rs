@@ -14,7 +14,9 @@ pub type InflightValue = Option<Option<YtStream>>;
 
 const STREAM_CACHE_TTL_MS: u64 = 7_200_000;
 const STREAM_CACHE_MAX: usize = 35;
-const SC_AUDIO_FORMAT: &str = "http_mp3_128/bestaudio[ext=mp3][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a][protocol^=http]/bestaudio[acodec^=mp4a]/bestaudio[protocol=https]/bestaudio/18/best";
+// The same order as `soundcloud::ranked_transcodings`: AAC 160 in HLS, then the MP3.
+const SC_AUDIO_FORMAT: &str = "hls_aac_160k/http_mp3_128/bestaudio[ext=mp3][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a][protocol^=http]/bestaudio[acodec^=mp4a]/bestaudio[protocol=https]/bestaudio/18/best";
+const SC_FILE_FORMAT: &str = "http_mp3_128/bestaudio[ext=mp3][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a][protocol^=http]/bestaudio[acodec^=mp4a]/bestaudio[protocol=https]/bestaudio/18/best";
 // Deliberate deviation from Riff (server.js:3021, `bestaudio/best`): the engine does not decode Opus, yet `bestaudio` picks
 // format 251 (WebM, Opus) for YouTube. We prefer progressive m4a (AAC), without HLS or DASH, the rest last.
 const YT_DLP_AUDIO_FORMAT: &str = "bestaudio[ext=m4a][protocol^=http][protocol!=http_dash_segments]/bestaudio[ext=m4a]/18/bestaudio/best";
@@ -120,6 +122,15 @@ fn local_track_url(base: &str, id: &str) -> String {
   format!("{base}/api/local-track?id={}", encode_uri_component(id))
 }
 
+/// yt-dlp format of a SoundCloud track. `file_first`: a shared link or a retry takes a file, not HLS segments.
+fn sc_format(file_first: bool) -> &'static str {
+  if file_first {
+    SC_FILE_FORMAT
+  } else {
+    SC_AUDIO_FORMAT
+  }
+}
+
 // Deliberate deviation from Riff: for a track that is not SoundCloud (YouTube, Deezer, iTunes), a SoundCloud
 // `.m3u8` stream found by search is discarded so that resolution continues (yt-dlp, search). riff-rs can play
 // SoundCloud HLS AAC fMP4, but does not substitute SoundCloud for a YouTube track.
@@ -146,7 +157,7 @@ fn stream_data(base: &str, raw: &str, resolved_id: Option<&str>, loudness: Optio
     if let Some(id) = resolved_id {
       obj.insert("resolvedId".to_string(), json!(id));
     }
-    if let Some(lkfs) = loudness.filter(|_| !is_hls) {
+    if let Some(lkfs) = loudness {
       obj.insert("loudness".to_string(), json!(lkfs));
     }
   }
@@ -192,7 +203,8 @@ pub async fn prefetch_track(core: &Core, track_url: &str, track_id: &str, platfo
   let guard = register_inflight(core, &cache_key);
   let stream = if platform == "soundcloud" || track_url.contains("soundcloud.com") {
     let src = soundcloud::sc_stream_source(&track_url, &clean_id);
-    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &Verdict::default())
+    let verdict = Verdict::default();
+    soundcloud::fetch_direct_sc_stream(core, src, "", Wanted::default(), &verdict, false)
       .await
       .map(YtStream::from)
   } else if !clean_id.is_empty() && !youtube::extract_yt_id_from_any(&clean_id).is_empty() {
@@ -653,8 +665,10 @@ struct Resolver<'a> {
   /// YouTube no longer has the requested video.
   gone: AtomicBool,
   network: AtomicBool,
-  /// The one SoundCloud search by name.
-  sc_found: OnceCell<Option<String>>,
+  /// A shared link or a retry after a failure: SoundCloud gives its MP3 first.
+  file_first: bool,
+  /// The SoundCloud search by name, once for each order of the streams: AAC first, MP3 first.
+  sc_found: [OnceCell<Option<String>>; 2],
   failed_ids: Mutex<HashSet<String>>,
 }
 
@@ -667,13 +681,24 @@ impl Resolver<'_> {
     }
   }
 
-  /// `keep_hls`: the requested track is SoundCloud, whose stream is now only HLS; otherwise an HLS found
-  /// by search is discarded.
+  /// `keep_hls`: the requested track is SoundCloud, whose stream may be HLS; otherwise an HLS found by search
+  /// is discarded, so the MP3 is asked first.
   async fn sc_search_stream(&self, keep_hls: bool) -> Option<String> {
+    let file_first = !keep_hls || self.file_first;
     let search = || {
-      soundcloud::fetch_direct_sc_stream(self.core, "", self.sc_query(), self.wanted, &self.verdict)
+      soundcloud::fetch_direct_sc_stream(
+        self.core,
+        "",
+        self.sc_query(),
+        self.wanted,
+        &self.verdict,
+        file_first,
+      )
     };
-    let url = self.sc_found.get_or_init(search).await.clone();
+    let url = self.sc_found[usize::from(file_first)]
+      .get_or_init(search)
+      .await
+      .clone();
     if keep_hls { url } else { drop_hls(url) }
   }
 
@@ -784,8 +809,14 @@ impl Resolver<'_> {
     if !src.is_empty() {
       self.verdict.accept();
     }
-    let direct =
-      soundcloud::fetch_direct_sc_stream(self.core, src, "", Wanted::default(), &self.verdict);
+    let direct = soundcloud::fetch_direct_sc_stream(
+      self.core,
+      src,
+      "",
+      Wanted::default(),
+      &self.verdict,
+      self.file_first,
+    );
     if let Some(s) = direct.await {
       return Some(s);
     }
@@ -1105,8 +1136,9 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     || platform == "ytmusic"
     || track_url.contains("youtube.com")
     || track_url.contains("youtu.be");
+  let file_first = for_share || force_yt_dlp;
   let audio_format = if for_share || is_sc {
-    SC_AUDIO_FORMAT
+    sc_format(file_first)
   } else {
     match quality.as_str() {
       "low" => "wa[ext=m4a]/ba[ext=m4a]/18/b/best",
@@ -1153,7 +1185,8 @@ async fn resolve_stream_info(core: &Core, req: StreamReq) -> CoreResult {
     signed_in: AtomicBool::new(false),
     gone: AtomicBool::new(false),
     network: AtomicBool::new(false),
-    sc_found: OnceCell::new(),
+    file_first,
+    sc_found: Default::default(),
     failed_ids: Mutex::new(HashSet::new()),
   };
 
@@ -1399,6 +1432,23 @@ mod tests {
       Some("A - Two.OPUS")
     );
     assert_eq!(index.len(), 1);
+  }
+
+  #[test]
+  fn yt_dlp_asks_soundcloud_for_aac_160k_first_unless_a_file_is_needed() {
+    assert!(sc_format(false).starts_with("hls_aac_160k/http_mp3_128/"));
+    assert!(sc_format(true).starts_with("http_mp3_128/"));
+    assert_eq!(
+      sc_format(false),
+      format!("hls_aac_160k/{}", sc_format(true))
+    );
+  }
+
+  #[test]
+  fn a_known_loudness_stays_with_an_hls_stream() {
+    let data = stream_data("base", "https://cdn/x/playlist.m3u8", None, Some(-9.5));
+    assert_eq!(data["isHls"], true);
+    assert_eq!(data["loudness"], -9.5);
   }
 
   #[test]
