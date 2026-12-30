@@ -257,7 +257,7 @@ pub fn counts_label(i18n: &I18n, likes: u64, playlists: u64) -> String {
   };
   format!(
     "{}, {}",
-    counted(likes, "1 like", "{count} likes"),
+    counted(likes, "1 liked song", "{count} liked songs"),
     counted(playlists, "1 playlist", "{count} playlists")
   )
 }

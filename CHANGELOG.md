@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 ## [Unreleased]
 
 ### Added
+- **Sort playlists and liked songs** by title, artist, album or duration, on top of the manual order and the date added; a second click reverses the order. Dragging a song in a sorted list makes what is shown the manual order, with "Undo".
+- **Support Riff** (Settings, About): "Donate on Ko-fi" opens the page in your browser. Nothing is sent before the click.
 - **New version announced on the home:** Riff asks GitHub for the latest release once per launch and shows a closable notice when there is a newer one, with "Install" on Windows and the release page elsewhere. Nothing is downloaded or installed without a click.
 - **Right now:** the first row of the home shows 24 songs you know, in columns of four with the reason of each, chosen on your computer for the time of day. It changes when you come back to it after an hour, or at once with "Refresh"; it can be moved or hidden like the other home sections.
 - **Mixes drawn here:** the "Daily Mixes" row opens on three cards, the mix of the time of day ("Morning mix" and so on), "On repeat" and "Rediscover", then one mix per kind of music you listen to, six at most, named after its artists. None holds a song "Right now" shows. They are drawn on your computer, without any request, and also work without network.
@@ -52,6 +54,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Sidebar:** "History" and "My files" are under "Explore", in the same order with the bar open or collapsed; "+" next to "Playlists" makes a new one; "Settings" has its name at the bottom. The audio presets are in the playback bar only.
+- **Playlist page:** "Delete playlist" is the last line of the "…" menu, with "Undo" instead of a question.
+- **Search:** a search without results says it in large, offers the other platform and your recent searches; durations missing from a reply are filled from what Riff already has; the field is empty outside the results and filled again on the way back. Durations past an hour read `1:44:20` everywhere.
+- **Lyrics:** the line to come reads clearly (3:1 contrast at least) in the panel, the full-screen view and the compact window; the others keep their fade.
+- **History and My files** have a page title, and the covers of "Jump back in" are rounded like their card.
+- **Liking** has one word: "Like", "Unlike" and "Liked songs" everywhere, instead of "favorites" in places.
 - **Downloads** go to a `Riff` folder in the Music folder of the system instead of `D:\Downloads`. A folder you chose stays, and so does the former one when it already holds titles downloaded by Riff. When the Music folder cannot be written, the first download asks for a folder.
 - **Volume without effect:** a sound that no setting raises now leaves Riff as it is in the file. The output limiter ran all the time and added 1.14 dB: everything is a little quieter than before. It still comes in as soon as an effect, the equalizer, the rain or a positive gain would saturate.
 - **SoundCloud:** the AAC stream at 160 kbit/s is preferred over the MP3 at 128 kbit/s; the MP3 stays the fallback, and what a shared link uses.

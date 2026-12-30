@@ -112,6 +112,16 @@ pub fn title_line<'a>(title: String, subtitle: String) -> Element<'a, Message> {
     .into()
 }
 
+/// Height of [`title_line`], at the default line height of iced, with the gap under it.
+pub const TITLE_BLOCK: f32 = (26.0 + 13.0) * 1.3 + 2.0 + 12.0;
+
+/// [`title_line`] on top of a virtual list: its height is a constant of the list's offset.
+pub fn page_title<'a>(title: String, subtitle: String) -> Element<'a, Message> {
+  container(title_line(title, subtitle))
+    .height(TITLE_BLOCK)
+    .into()
+}
+
 /// Centered message of an empty list.
 pub fn empty_hint<'a>(app: &App, key: &str) -> Element<'a, Message> {
   container(text(app.i18n.t(key)).size(14))
@@ -862,10 +872,7 @@ pub fn selection_bar(app: &App) -> Option<Element<'_, Message>> {
       app.i18n.t("Add to playlist"),
       ui(UiMessage::SelectionToPlaylist)
     ),
-    crate::widgets::button::text_button(
-      app.i18n.t("Add to favorites"),
-      ui(UiMessage::SelectionToFavorites)
-    ),
+    crate::widgets::button::text_button(app.i18n.t("Like"), ui(UiMessage::SelectionToFavorites)),
   ]
   .spacing(8)
   .align_y(iced::alignment::Vertical::Center);

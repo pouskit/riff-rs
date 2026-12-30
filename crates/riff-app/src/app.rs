@@ -112,6 +112,8 @@ const UPDATE_LAUNCH_DELAY: Duration = Duration::from_secs(10);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const NETWORK_POLL: Duration = Duration::from_secs(30);
+/// Where the donation button of About leads.
+const SUPPORT_URL: &str = "https://ko-fi.com/pouskit";
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 const DROP_DELAY: Duration = Duration::from_millis(150);
 const AUTOPLAY_RADIO_TIMEOUT: Duration = Duration::from_secs(25);
@@ -246,6 +248,8 @@ pub enum Message {
   UpdateInstallEvent(update_install::InstallEvent),
   /// Opens the proposed release page in the browser.
   OpenReleasePage,
+  /// The donation page, in the browser.
+  OpenSupportPage,
   /// Switches the main window to the compact layout, or restores it.
   ToggleMiniMode,
   /// `#btn-mini-lyrics` button of the compact mode: shows or hides the lyrics in the window.
@@ -1469,6 +1473,7 @@ impl App {
         }
         _ => Vec::new(),
       },
+      Message::OpenSupportPage => vec![Effect::OpenUrl(SUPPORT_URL.to_string())],
       Message::ProbeFrame
       | Message::BenchFrame(_)
       | Message::AnimationFrame(_)
@@ -1935,6 +1940,12 @@ impl App {
       self.ui.playlists_size = None;
     }
     self.ui.search.history_open = false;
+    // The field holds the search of the results page only: emptied on the way out, filled again on the way back.
+    if screen == Screen::Search {
+      self.ui.search.input.clone_from(&self.ui.search.query);
+    } else {
+      self.ui.search.input.clear();
+    }
     // Six megabytes that only the page of an artist shows.
     if screen != Screen::Artist {
       self.images.release_size(images::SIZE_BANNER, &[]);

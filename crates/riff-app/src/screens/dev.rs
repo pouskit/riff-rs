@@ -1,6 +1,7 @@
 //! Development screen (`--dev`): proves the pipe to the core and the audio engine.
 
 use crate::app::{App, Effect, Message};
+use crate::library::format_duration;
 use crate::settings::ThemeMode;
 use crate::theme::ThemeSource;
 use crate::theme::file::{ThemeEntry, ThemeStatus};
@@ -228,8 +229,7 @@ fn section<'a>(title: &'a str, content: impl Into<Element<'a, Message>>) -> Elem
 }
 
 fn clock(duration: Duration) -> String {
-  let seconds = duration.as_secs();
-  format!("{}:{:02}", seconds / 60, seconds % 60)
+  format_duration(duration.as_secs_f64())
 }
 
 fn playback_section<'a>(app: &'a App, dev: &'a DevState) -> Element<'a, Message> {

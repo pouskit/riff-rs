@@ -2,11 +2,11 @@
 //! round back button, header (160 px cover, eyebrow, title and
 //! description editable in place, track count, sort menu, buttons), search field, track list. The page
 //! scrolls as one block and the `.hero-fx` glow of the cover goes behind the whole window (`screens::backdrop::hero_glow`).
-//! Voir [`tokens::playlist_detail`].
+//! Voir [`crate::theme::tokens::playlist_detail`].
 //!
 //! Deliberate deviation from Riff (requested by Hugo): the "Liked songs" page (`screens::liked`) reuses this page, with its name,
-//! its description and its editable poster. [`Kind`] says which of the two is shown. Not applicable to favorites, the
-//! delete button is hidden.
+//! its description and its editable poster. [`Kind`] says which of the two is shown. A playlist is deleted from its "..." menu
+//! (`list_menu`), which the liked tracks do not have.
 
 use super::chrome::{tip, tips};
 use super::common::{
@@ -18,7 +18,6 @@ use super::library::{hint, search_box};
 use super::offline;
 use super::right_panel::text_width;
 use super::sidebar::liked_background;
-use super::window_frame::overlay;
 use crate::app::{App, Message};
 use crate::blind_test::BlindMessage;
 use crate::i18n::I18n;
@@ -29,7 +28,8 @@ use crate::rules::Rules;
 use crate::theme::tokens::home as page;
 use crate::theme::tokens::playlist_detail as metrics;
 use crate::theme::tokens::track_row::PITCH;
-use crate::theme::{fonts, icons, tokens};
+use crate::theme::{fonts, icons};
+use crate::track_sort::SortKey;
 use crate::ui::{ListId, ListRef, UiMessage};
 use crate::ui_ids::named;
 use crate::user_data::SortMode;
@@ -66,10 +66,6 @@ pub fn list_top() -> f32 {
 
 fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
-}
-
-fn rgb(red: u8, green: u8, blue: u8) -> Color {
-  Color::from_rgb8(red, green, blue)
 }
 
 /// Displayed page: the detail of a playlist or the liked tracks.
@@ -132,12 +128,26 @@ fn indent(element: Element<'_, Message>) -> Element<'_, Message> {
     .into()
 }
 
-/// Sort label.
-const fn sort_label(mode: SortMode) -> &'static str {
-  match mode {
-    SortMode::Manual => "Manual order",
-    SortMode::AddedDesc => "Date added (newest)",
-    SortMode::AddedAsc => "Date added (oldest)",
+/// Name of a sort criterion.
+const fn sort_label(key: SortKey) -> &'static str {
+  match key {
+    SortKey::Manual => "Manual order",
+    SortKey::Added => "Date added",
+    SortKey::Title => "Title",
+    SortKey::Artist => "Artist",
+    SortKey::Album => "Album",
+    SortKey::Duration => "Duration",
+  }
+}
+
+/// A criterion as the menu and its closed button show it: with its direction when it is the chosen one.
+fn sort_text(i18n: &I18n, mode: SortMode, key: SortKey) -> String {
+  let label = i18n.t(sort_label(key));
+  match key {
+    SortKey::Manual => label,
+    _ if mode.key() != key => label,
+    _ if mode.descending() => format!("{label} \u{2193}"),
+    _ => format!("{label} \u{2191}"),
   }
 }
 
@@ -319,61 +329,6 @@ fn cover<'a>(app: &App, roles: Roles, subject: &Subject) -> Element<'a, Message>
   .into()
 }
 
-/// `#btn-delete-playlist` : rond de 44 px, `error` sur `surface-container-high` ; survol `error-container`, calque de 8 %
-/// and radius at 40 %.
-fn delete_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let scheme = &app.theme.scheme;
-  let (error, container_fill, on_container) = (
-    rgb(scheme.error.red, scheme.error.green, scheme.error.blue),
-    rgb(
-      scheme.error_container.red,
-      scheme.error_container.green,
-      scheme.error_container.blue,
-    ),
-    rgb(
-      scheme.on_error_container.red,
-      scheme.on_error_container.green,
-      scheme.on_error_container.blue,
-    ),
-  );
-  let side = metrics::DELETE_SIZE;
-  let message = ui(UiMessage::PlaylistDelete);
-  let widget =
-    button(container(icons::glyph_px(icons::PL_DELETE, metrics::DELETE_ICON)).center(Fill))
-      .padding(0)
-      .width(side)
-      .height(side)
-      .style(move |theme, status| {
-        let (fill, label, radius) = match status {
-          button::Status::Hovered => (
-            overlay(container_fill, roles.on_surface, 0.08),
-            on_container,
-            side * 0.4,
-          ),
-          button::Status::Pressed => (
-            overlay(container_fill, roles.on_surface, 0.12),
-            on_container,
-            tokens::css(12.0),
-          ),
-          _ => (roles.high, error, side / 2.0),
-        };
-        button::Style {
-          background: Some(Background::Color(fill)),
-          text_color: label,
-          border: outline(theme, status, radius),
-          ..button::Style::default()
-        }
-      })
-      .on_press(message.clone());
-  tip(
-    focusable(widget)
-      .on_activate(Some(message))
-      .radius(side / 2.0)
-      .into(),
-    app.i18n.t(tips::DELETE_PLAYLIST),
-  )
-}
-
 /// `#playlist-sort-trigger`: `surface-container-highest`, label in weight 500 and arrow; open, the bottom corners go to 6 px.
 fn sort_trigger<'a>(
   app: &App,
@@ -398,7 +353,7 @@ fn sort_trigger<'a>(
     },
   };
   let content = row![
-    text(app.i18n.t(sort_label(mode)))
+    text(sort_text(&app.i18n, mode, mode.key()))
       .size(metrics::SORT_TEXT)
       .font(fonts::MEDIUM)
       .wrapping(Wrapping::None)
@@ -473,63 +428,60 @@ fn rules_button<'a>(app: &App, roles: Roles, id: &str, width: f32) -> Element<'a
   )
 }
 
-/// `#playlist-sort-menu`: three options, the current one in `primary`, hover `primary` at 18 %.
+/// `#playlist-sort-menu`: one option per criterion, the current one in `primary`, hover `primary` at 18 %. A press on
+/// the current one turns it around.
 fn sort_menu<'a>(app: &App, roles: Roles, kind: Kind) -> Element<'a, Message> {
   let current = kind.sort_mode(app);
-  let options = [SortMode::Manual, SortMode::AddedDesc, SortMode::AddedAsc]
-    .into_iter()
-    .map(|mode| {
-      let selected = mode == current;
-      let message = ui(match kind {
-        Kind::Playlist => UiMessage::SetPlaylistSort(mode),
-        Kind::Liked => UiMessage::SetFavoritesSort(mode),
-      });
-      let label = text(app.i18n.t(sort_label(mode)))
-        .size(metrics::SORT_TEXT)
-        .font(if selected { fonts::MEDIUM } else { fonts::UI })
-        .wrapping(Wrapping::None);
-      let widget = button(container(label).height(Fill).align_y(Vertical::Center))
-        .padding(
-          Padding::ZERO
-            .left(metrics::OPTION_PADDING_X)
-            .right(metrics::OPTION_PADDING_X),
-        )
-        .width(Fill)
-        .height(metrics::OPTION_HEIGHT)
-        .style(move |_, status| {
-          let fill = if selected {
-            Some(roles.primary)
-          } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            Some(Color {
-              a: metrics::OPTION_HOVER_SHARE,
-              ..roles.primary
-            })
-          } else {
-            None
-          };
-          button::Style {
-            background: fill.map(Background::Color),
-            text_color: if selected {
-              roles.on_primary
-            } else {
-              roles.on_surface
-            },
-            border: border::rounded(metrics::OPTION_RADIUS),
-            ..button::Style::default()
-          }
-        })
-        .on_press(message);
-      Element::from(widget)
+  let options = SortKey::ALL.into_iter().map(|key| {
+    let selected = key == current.key();
+    let mode = current.pressed(key);
+    let message = ui(match kind {
+      Kind::Playlist => UiMessage::SetPlaylistSort(mode),
+      Kind::Liked => UiMessage::SetFavoritesSort(mode),
     });
+    let label = text(sort_text(&app.i18n, current, key))
+      .size(metrics::SORT_TEXT)
+      .font(if selected { fonts::MEDIUM } else { fonts::UI })
+      .wrapping(Wrapping::None);
+    let widget = button(container(label).height(Fill).align_y(Vertical::Center))
+      .padding(
+        Padding::ZERO
+          .left(metrics::OPTION_PADDING_X)
+          .right(metrics::OPTION_PADDING_X),
+      )
+      .width(Fill)
+      .height(metrics::OPTION_HEIGHT)
+      .style(move |_, status| {
+        let fill = if selected {
+          Some(roles.primary)
+        } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+          Some(Color {
+            a: metrics::OPTION_HOVER_SHARE,
+            ..roles.primary
+          })
+        } else {
+          None
+        };
+        button::Style {
+          background: fill.map(Background::Color),
+          text_color: if selected {
+            roles.on_primary
+          } else {
+            roles.on_surface
+          },
+          border: border::rounded(metrics::OPTION_RADIUS),
+          ..button::Style::default()
+        }
+      })
+      .on_press(message);
+    Element::from(widget)
+  });
   container(Column::with_children(options))
     .padding(metrics::MENU_PADDING)
     .width(metrics::SORT_WIDTH)
     .style(move |_| {
       container::Style::default()
-        .background(Color {
-          a: metrics::MENU_SHARE,
-          ..roles.high
-        })
+        .background(roles.high)
         .border(border::rounded(metrics::MENU_RADIUS))
     })
     .into()
@@ -668,21 +620,16 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       .size(metrics::COUNT_TEXT)
       .color(roles.variant)
       .wrapping(Wrapping::None);
-    let delete = match kind {
-      Kind::Playlist => metrics::DELETE_SIZE + metrics::ACTIONS_GAP,
-      Kind::Liked => 0.0,
-    };
     // "Radio", then "Shuffle" leave a narrow header; then the sort trigger narrows.
     let room = text_max - metrics::EDIT_PADDING_X;
     let gap = metrics::ACTIONS_GAP;
     // "Blind test" leaves after "Shuffle" and "Radio": the "..." menu has it then.
     let blind_width = action_width(app, "Blind test", false) + gap;
-    let blind_fits =
-      room - delete - kept_actions_width(app, gap) - metrics::SORT_MIN_WIDTH >= blind_width;
+    let blind_fits = room - kept_actions_width(app, gap) - metrics::SORT_MIN_WIDTH >= blind_width;
     let blind_width = if blind_fits { blind_width } else { 0.0 };
-    let others = metrics::SORT_WIDTH + delete + blind_width;
+    let others = metrics::SORT_WIDTH + blind_width;
     let shown_actions = list_actions_fit(app, room, gap, others);
-    let sort_width = (room - kept_actions_width(app, gap) - delete - blind_width)
+    let sort_width = (room - kept_actions_width(app, gap) - blind_width)
       .clamp(metrics::SORT_MIN_WIDTH, metrics::SORT_WIDTH);
     let sort = if subject.smart.is_some() {
       rules_button(app, roles, &subject.id, sort_width)
@@ -719,13 +666,9 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       shown_actions,
     )
     .spacing(metrics::ACTIONS_GAP);
-    let actions = match kind {
-      Kind::Playlist => row![sort, buttons, delete_button(app, roles)],
-      // No delete button: liked tracks are not deleted.
-      Kind::Liked => row![sort, buttons],
-    }
-    .spacing(metrics::ACTIONS_GAP)
-    .align_y(Vertical::Center);
+    let actions = row![sort, buttons]
+      .spacing(metrics::ACTIONS_GAP)
+      .align_y(Vertical::Center);
     let offline = offline::header_button(
       app,
       roles,
@@ -787,7 +730,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
     )];
     let (search_label, search_id) = match kind {
       Kind::Playlist => ("Search in playlist...", SEARCH_ID),
-      Kind::Liked => ("Search favorites...", LIKED_SEARCH_ID),
+      Kind::Liked => ("Search liked songs...", LIKED_SEARCH_ID),
     };
     let mut body = Column::new()
       .width(Fill)
@@ -814,7 +757,7 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
         Kind::Liked => hint(
           app,
           roles,
-          "No favourites yet. Use the heart on a track to save it",
+          "No liked songs yet. Use the heart on a track to like it",
         ),
         Kind::Playlist => hint(
           app,
@@ -837,16 +780,22 @@ fn page(app: &App, subject: Subject) -> Element<'_, Message> {
       )
       .into()
     });
-    let mut layers = stack![body].width(Fill);
+    // The menu opens under the trigger: `top: calc(100% + 2px)`, on its width.
+    let menu_x = metrics::HEADER_PADDING_X + metrics::COVER + metrics::HEADER_GAP;
+    let menu_y = metrics::BACK_SIZE
+      + metrics::BACK_MARGIN
+      + metrics::HEADER_PADDING_TOP
+      + metrics::CONTENT_HEIGHT
+      - (metrics::ACTIONS_HEIGHT - metrics::SORT_HEIGHT) / 2.0
+      + metrics::MENU_GAP;
+    // The stack is as high as its first layer, and cuts a menu longer than a short or filtered list.
+    let menu_bottom = if app.ui.playlist_sort_open {
+      menu_y + SortKey::ALL.len() as f32 * metrics::OPTION_HEIGHT + 2.0 * metrics::MENU_PADDING
+    } else {
+      0.0
+    };
+    let mut layers = stack![row![space().height(menu_bottom), body]].width(Fill);
     if app.ui.playlist_sort_open {
-      // The menu opens under the trigger: `top: calc(100% + 2px)`, on its width.
-      let menu_x = metrics::HEADER_PADDING_X + metrics::COVER + metrics::HEADER_GAP;
-      let menu_y = metrics::BACK_SIZE
-        + metrics::BACK_MARGIN
-        + metrics::HEADER_PADDING_TOP
-        + metrics::CONTENT_HEIGHT
-        - (metrics::ACTIONS_HEIGHT - metrics::SORT_HEIGHT) / 2.0
-        + metrics::MENU_GAP;
       layers = layers
         .push(
           mouse_area(space().width(Fill).height(Fill))
@@ -897,9 +846,14 @@ mod tests {
   }
 
   #[test]
-  fn every_sort_mode_has_a_label_of_riff() {
-    assert_eq!(sort_label(SortMode::Manual), "Manual order");
-    assert_eq!(sort_label(SortMode::AddedDesc), "Date added (newest)");
-    assert_eq!(sort_label(SortMode::AddedAsc), "Date added (oldest)");
+  fn the_chosen_criterion_alone_shows_its_direction() {
+    let shown = |mode, key| sort_text(&english(), mode, key);
+    assert_eq!(shown(SortMode::Manual, SortKey::Manual), "Manual order");
+    assert_eq!(
+      shown(SortMode::AddedDesc, SortKey::Added),
+      "Date added \u{2193}"
+    );
+    assert_eq!(shown(SortMode::TitleAsc, SortKey::Title), "Title \u{2191}");
+    assert_eq!(shown(SortMode::TitleAsc, SortKey::Artist), "Artist");
   }
 }

@@ -58,7 +58,7 @@ use riff_app::ui::{
   HomeRow, ListId, Modal, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{
-  DailyMix, DailyMixes, Playlist, SOURCE_TASTE, SavedAlbum, SongMixes, Track, UserData,
+  DailyMix, DailyMixes, Playlist, SOURCE_TASTE, SavedAlbum, SongMixes, SortMode, Track, UserData,
 };
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
@@ -475,7 +475,7 @@ fn bar_buttons() {
   assert_eq!(blocked, 1, "the dislike blocks the track");
 }
 
-/// The window of the sound settings opens from the bar and from the sidebar, and closes; it takes the place of the right
+/// The window of the sound settings opens from the bar and closes; it takes the place of the right
 /// column in one click, and gives it back.
 #[test]
 #[ignore]
@@ -485,32 +485,28 @@ fn sound_window() {
     let whole = Rectangle::with_size(size);
     d.resize(size);
     d.advance(SETTLE);
-    for button in ["bar-sound", "sidebar-audio-presets"] {
-      d.click_id("bar-lyrics");
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "side-panel"));
-      d.click_id(button);
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "sound-window"), "{button}");
-      assert!(!both_shown(&mut d), "{button} closes the column");
-      if button == "bar-sound" {
-        d.leave();
-        d.snap_crop(&format!("open-{}", size.height), whole);
-      }
-      d.click_id(button);
-      d.advance(SETTLE);
-      assert_eq!(d.app.side_shown(), SidePanel::Lyrics, "back as it was");
-      assert!(!both_shown(&mut d) && named_on_screen(&mut d, "side-panel"));
-      d.click_id(button);
-      d.advance(SETTLE);
-      // One click opens another view in its place.
-      d.click_id("bar-queue");
-      d.advance(SETTLE);
-      assert!(named_on_screen(&mut d, "side-panel"));
-      assert!(!both_shown(&mut d), "the queue closes the window");
-      d.click_id("bar-queue");
-      d.advance(SETTLE);
-    }
+    d.click_id("bar-lyrics");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "side-panel"));
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "sound-window"));
+    assert!(!both_shown(&mut d), "the window closes the column");
+    d.leave();
+    d.snap_crop(&format!("open-{}", size.height), whole);
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    assert_eq!(d.app.side_shown(), SidePanel::Lyrics, "back as it was");
+    assert!(!both_shown(&mut d) && named_on_screen(&mut d, "side-panel"));
+    d.click_id("bar-sound");
+    d.advance(SETTLE);
+    // One click opens another view in its place.
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
+    assert!(named_on_screen(&mut d, "side-panel"));
+    assert!(!both_shown(&mut d), "the queue closes the window");
+    d.click_id("bar-queue");
+    d.advance(SETTLE);
     // Its button, its cross, Escape and a click on the page close it.
     let page = Point::new(size.width / 2.0, size.height / 3.0);
     for close in ["bar-sound", "sound-close", "escape", "page"] {
@@ -2709,8 +2705,14 @@ fn backups() {
 
   d.send(Message::Manage(ManageMessage::BackupsListed(copies)));
   d.snap("storage-page");
-  assert!(shows(&mut d, "568 likes, 12 playlists · Before an import"));
-  assert!(shows(&mut d, "1 like, 12 playlists · Before an update"));
+  assert!(shows(
+    &mut d,
+    "568 liked songs, 12 playlists · Before an import"
+  ));
+  assert!(shows(
+    &mut d,
+    "1 liked song, 12 playlists · Before an update"
+  ));
   assert!(shows(&mut d, "2026-03-01, 08:05"));
   d.take_effects();
   d.click_text_nth("Restore", 1);
@@ -4463,7 +4465,7 @@ fn assert_sliders_in_window(d: &mut Driver) {
 #[ignore]
 fn equalizer() {
   let mut d = Driver::new("equalizer", drive_app());
-  d.click_id("sidebar-audio-presets");
+  d.click_id("bar-sound");
   d.click_text("Equalizer");
   d.click_id("eq-curve-night");
   assert_eq!(d.app.active_curve(), Some(EqCurve::Night));
@@ -7590,4 +7592,408 @@ fn update_notice() {
     !shown(&mut d, "Version available:"),
     "until the next launch"
   );
+}
+
+/// The liked tracks page in French: the menu of a title uses the same word as the list, and so does the
+/// search field (a placeholder, read in the images).
+#[test]
+#[ignore]
+fn liked_wording() {
+  let mut d = Driver::new("liked_wording", drive_app());
+  d.app.i18n = I18n::load("fr", Path::new("absent")).into();
+  d.send(Message::Navigate(Screen::Liked));
+  let title = d.app.data.favorites[1].title_text().to_string();
+  let mut seen = Vec::new();
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.right_click_text(&title);
+    d.advance(SETTLE);
+    d.snap(&format!("menu-fr-{}", size.height));
+    seen.push(menu_labels(&d));
+    d.escape();
+  }
+  for menu in seen {
+    assert!(menu.contains(&"Ne plus aimer".to_string()), "{menu:?}");
+  }
+}
+
+/// A playlist page: every criterion of its sort menu, a second press turning it around, then "Delete playlist" at the
+/// end of its "..." menu, with "Undo".
+#[test]
+#[ignore]
+fn playlist_sort() {
+  let mut app = drive_app();
+  app.data.playlists[0].tracks[0].album = None;
+  app.data.playlists[0].tracks[0].duration = None;
+  let mut d = Driver::new("playlist_sort", app);
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  let stored = night_road(&d);
+  let shown = |d: &Driver| -> Vec<String> {
+    let list = &d.app.data.playlists[0].tracks;
+    let order = &d.app.ui.playlist_order;
+    order.iter().filter_map(|&at| list[at].id.clone()).collect()
+  };
+  for (lang, size) in [("fr", SIZE), ("en", Size::new(1280.0, 720.0))] {
+    d.resize(size);
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    let t = |d: &Driver, key: &str| d.app.i18n.t(key);
+    let (title, duration, manual) = (t(&d, "Title"), t(&d, "Duration"), t(&d, "Manual order"));
+    d.advance(SETTLE);
+    d.click_text(&manual);
+    d.click_text(&title);
+    assert_eq!(d.app.data.playlist_sort, SortMode::TitleAsc);
+    d.advance(SETTLE);
+    d.click_text(&format!("{title} \u{2191}"));
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    d.snap(&format!("sort-menu-{lang}-{}", size.height));
+    // The row of the chosen criterion, under the button that shows the same words.
+    d.click_text_nth(&format!("{title} \u{2191}"), 1);
+    assert_eq!(d.app.data.playlist_sort, SortMode::TitleDesc);
+    d.advance(SETTLE);
+    d.click_text(&format!("{title} \u{2193}"));
+    // The last row is whole, and takes its press: the track without a duration is last.
+    d.click_text(&duration);
+    assert_eq!(d.app.data.playlist_sort, SortMode::DurationAsc);
+    assert_eq!(shown(&d).last().map(String::as_str), Some("track-0"));
+    d.advance(SETTLE);
+    d.click_text(&format!("{duration} \u{2191}"));
+    d.click_text(&manual);
+    assert_eq!(shown(&d), stored);
+    assert_eq!(night_road(&d), stored);
+    d.advance(SETTLE);
+    d.click_id("list-more");
+    d.advance(SETTLE);
+    d.snap(&format!("more-menu-{lang}-{}", size.height));
+    let delete = t(&d, "Delete playlist");
+    assert_eq!(menu_labels(&d).last(), Some(&delete));
+    d.click_text(&delete);
+    assert!(d.app.data.playlist("pl-1").is_none() && d.app.dialog.is_none());
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    d.snap(&format!("deleted-{lang}-{}", size.height));
+    d.click_id("toast-undo");
+    assert_eq!(night_road(&d), stored);
+    toast_gone(&mut d);
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  }
+
+  // One title only: the menu is longer than the page, and its last row still takes its press.
+  d.app.data.playlists[0].tracks.truncate(1);
+  d.app.i18n = I18n::load("en", Path::new("absent")).into();
+  d.send(Message::Ui(UiMessage::PlaylistQuery("zzz".to_string())));
+  d.advance(SETTLE);
+  d.click_text("Manual order");
+  d.advance(SETTLE);
+  d.snap("sort-menu-nothing-found");
+  d.click_text("Duration");
+  assert_eq!(d.app.data.playlist_sort, SortMode::DurationAsc);
+}
+
+/// A reply of the search, `seconds` 0 when the answer has no duration for the title.
+fn found_songs(songs: &[(&str, u32)]) -> serde_json::Value {
+  let items: Vec<serde_json::Value> = songs
+    .iter()
+    .map(|(id, seconds)| {
+      serde_json::json!({
+        "kind": "song", "id": id, "title": format!("Song {id}"), "artist": "Daft Punk",
+        "duration": seconds, "url": format!("https://exemple.invalid/{id}"), "platform": "ytmusic",
+      })
+    })
+    .collect();
+  serde_json::json!({ "success": true, "items": items })
+}
+
+fn search_answered(d: &mut Driver, query: &str, found: serde_json::Value) {
+  d.send(Message::Ui(UiMessage::SearchInput(query.to_string())));
+  d.send(Message::Ui(UiMessage::SearchSubmit));
+  let tag = ReplyTag::Search {
+    token: d.app.ui.search.token,
+    filter: SearchFilter::All,
+  };
+  d.send(Message::Ui(UiMessage::Reply(tag, Ok(found))));
+  d.advance(SETTLE);
+}
+
+/// The results page: durations over an hour and completed ones, then no result at all, with what it offers; the field
+/// empties on the way out and fills again on the way back.
+#[test]
+#[ignore]
+fn search_page() {
+  let mut d = Driver::new("search_page", drive_app());
+  let long = "the extended anniversary remix of a song whose name never seems to end, live at the \
+    very last night of the summer festival, remastered from the original tapes";
+  let count = |d: &mut Driver, wanted: &str| {
+    let texts = d.visible_texts();
+    texts.iter().filter(|(text, _)| text == wanted).count()
+  };
+  for (lang, size) in [("fr", SIZE), ("en", Size::new(1280.0, 720.0))] {
+    d.resize(size);
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    d.app.data.platform = "ytmusic".to_string();
+    let songs = [("aaaaaaaaaaa", 6260), ("track-3", 0), ("ccccccccccc", 0)];
+    search_answered(&mut d, "daft punk", found_songs(&songs));
+    d.app.playback.duration = Some(Duration::from_secs(6260));
+    d.app.playback.position = Duration::from_secs(3725);
+    d.leave();
+    d.snap(&format!("all-{lang}-{}", size.height));
+    // The row and the end of the playback bar, on one line each; the library knew "track-3".
+    assert_eq!(count(&mut d, "1:44:20"), 2);
+    assert_eq!(count(&mut d, "1:02:05"), 1);
+    assert_eq!(count(&mut d, "3:21"), 1);
+    assert_eq!(count(&mut d, "0:00"), 0);
+
+    let query = if size == SIZE { "zzzz" } else { long };
+    search_answered(&mut d, query, found_songs(&[]));
+    d.leave();
+    d.snap(&format!("nothing-{lang}-{}", size.height));
+
+    d.send(Message::Navigate(Screen::History));
+    assert_eq!(d.app.ui.search.input, "");
+    d.send(Message::Back);
+    assert_eq!(d.app.ui.search.input, query);
+    d.advance(SETTLE);
+
+    let elsewhere = d.app.i18n.t("Search on SoundCloud");
+    d.click_text(&elsewhere);
+    assert_eq!(d.app.data.platform, "soundcloud");
+    assert_eq!(d.app.ui.search.query, query);
+    let tag = ReplyTag::Search {
+      token: d.app.ui.search.token,
+      filter: SearchFilter::All,
+    };
+    let none = serde_json::json!({ "success": true, "tracks": [] });
+    d.send(Message::Ui(UiMessage::Reply(tag, Ok(none))));
+    d.advance(SETTLE);
+    let back = d.app.i18n.t("Search on YouTube Music");
+    assert_eq!(count(&mut d, &back), 1, "the way back is offered");
+    d.click_text("daft punk");
+    assert_eq!(d.app.ui.search.input, "daft punk");
+    assert_eq!(d.app.ui.search.query, "daft punk");
+  }
+}
+
+/// The settings page "About": the donation row under the version, and where its button leads.
+#[test]
+#[ignore]
+fn about_support() {
+  let mut d = Driver::new("about_support", drive_app());
+  open_settings(&mut d);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.send(Message::Settings(SettingsMessage::OpenCategory(
+        Category::About,
+      )));
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("about-{lang}-{}", size.height));
+    }
+  }
+  d.take_effects();
+  let button = d.app.i18n.t("Donate on Ko-fi");
+  d.click_text(&button);
+  assert_eq!(
+    d.take_effects(),
+    [Effect::OpenUrl("https://ko-fi.com/pouskit".to_string())]
+  );
+}
+
+/// Ticks the lyrics, which the bench leaves to the program, then draws them. A first draw reports the sizes, which
+/// lays the lines out again.
+fn sing(d: &mut Driver) {
+  d.leave();
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+  d.snap("laid-out");
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+}
+
+/// The lyrics in the column, in full screen and in the compact window: the line to come stands out from the others.
+#[test]
+#[ignore]
+fn lyrics_next_line() {
+  for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
+    let mut app = drive_app();
+    app.settings.side_panel = SidePanel::Lyrics;
+    let mut d = Driver::new(&format!("lyrics_next_line_{theme}"), app);
+    d.send(Message::SetThemeMode(mode));
+    // The first line: the bench does not scroll the lyrics.
+    d.send(Message::Audio(AudioEvent::Position(Duration::from_secs(
+      91,
+    ))));
+    sing(&mut d);
+    let active = d.app.lyrics.active.expect("a line is sung");
+    let [next, after] = [1, 2].map(|ahead| d.app.panel_look(active + ahead).opacity);
+    assert!(next > after, "{next} {after}");
+    d.snap("column");
+    d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+    sing(&mut d);
+    d.snap("full-screen");
+    d.escape();
+    d.advance(SETTLE);
+    d.send(Message::ToggleMiniMode);
+    d.send(Message::ToggleMiniLyrics);
+    let mini = Size::new(420.0, 400.0);
+    d.resize(mini);
+    sing(&mut d);
+    d.snap_crop("compact", Rectangle::with_size(mini));
+  }
+}
+
+/// "History" and "My files": their title, and their buttons.
+#[test]
+#[ignore]
+fn page_titles() {
+  let mut app = drive_app();
+  app.data.local_files = app.data.history.clone();
+  let mut d = Driver::new("page_titles", app);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      for (name, screen) in [("history", Screen::History), ("files", Screen::Library)] {
+        d.send(Message::Navigate(screen));
+        d.advance(SETTLE);
+        d.leave();
+        d.snap(&format!("{name}-{lang}-{}", size.height));
+        let title = d.app.i18n.t(screen.title_key());
+        assert!(shows(&mut d, &title), "{name} {lang}");
+      }
+    }
+  }
+  d.app.data.local_files.clear();
+  d.send(Message::Navigate(Screen::Home));
+  d.send(Message::Navigate(Screen::Library));
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("files-empty");
+}
+
+/// The covers of "Jump back in" follow the rounded left corners of their card.
+#[test]
+#[ignore]
+fn jump_back_in() {
+  let mut d = Driver::new("jump_back_in", drive_app());
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    let whole = Rectangle::with_size(size);
+    let path = d.snap_crop(&format!("home-{}", size.height), whole);
+    let shot = image::open(path).expect("reading the PNG").into_rgba8();
+    let texts = d.visible_texts();
+    // The tile of a recent song of the fixture, under the heading of its row: its title, its artist under it, its
+    // cover on the left.
+    let section = d.app.i18n.t("Jump back in");
+    let below = texts
+      .iter()
+      .find(|(text, _)| *text == section)
+      .expect("row")
+      .1
+      .y;
+    let at = texts
+      .iter()
+      .position(|(text, bounds)| text == "Midnight City 2" && bounds.y > below)
+      .expect("its tile");
+    let (title, artist) = (texts[at].1, texts[at + 1].1);
+    let side = riff_app::theme::tokens::home::TILE_HEIGHT;
+    let left = title.x - riff_app::theme::tokens::home::TILE_GAP - side;
+    let top = (title.y + artist.y + artist.height - side) / 2.0;
+    let pixel = |x: f32, y: f32| shot.get_pixel(x.round() as u32, y.round() as u32).0;
+    let page = pixel(left - 4.0, top + 1.0);
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 8);
+    for y in [top + 1.0, top + side - 2.0] {
+      assert!(near(pixel(left + 1.0, y), page), "rounded at {y}");
+      // On the side of the text, the cover stays square.
+      assert!(!near(pixel(left + side - 2.0, y), page), "square at {y}");
+      assert!(!near(
+        pixel(left + side - 2.0, y),
+        pixel(left + side + 3.0, y)
+      ));
+    }
+  }
+}
+
+/// Bounds of the first visible text equal to `wanted` in the sidebar, `width` wide.
+fn in_sidebar(d: &mut Driver, width: f32, wanted: &str) -> Option<Rectangle> {
+  d.visible_texts()
+    .into_iter()
+    .find(|(text, bounds)| text == wanted && bounds.x < width)
+    .map(|(_, bounds)| bounds)
+}
+
+/// The two columns of the sidebar list the same pages in the same order; the "+" of the playlists is beside their
+/// title, "Settings" is a line of its own, and a 720 px window keeps four playlists in sight.
+#[test]
+#[ignore]
+fn sidebar_columns() {
+  let mut app = drive_app();
+  let one = app.data.playlists[0].clone();
+  for (n, name) in ["Focus", "Road trip", "Sunday", "Workout", "Old favorites"]
+    .into_iter()
+    .enumerate()
+  {
+    let mut playlist = one.clone();
+    playlist.id = Some(format!("more-{n}"));
+    playlist.name = Some(name.to_string());
+    app.data.playlists.push(playlist);
+  }
+  let expanded = app.data.sidebar_width;
+  let width = riff_app::theme::tokens::css(expanded as f32);
+  let mut d = Driver::new("sidebar_columns", app);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.app.data.sidebar_width = expanded;
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("open-{lang}-{}", size.height));
+      let lines = ["nav-home", "nav-explore", "nav-history", "nav-files"].map(|id| d.bounds(id));
+      assert!(
+        lines.windows(2).all(|pair| pair[0].y < pair[1].y),
+        "{lines:?}"
+      );
+      let settings = d.bounds("sidebar-settings");
+      assert!(settings.y > lines[3].y && settings.width == lines[0].width);
+      let title = d.app.i18n.t("Playlists").to_uppercase();
+      let title = in_sidebar(&mut d, width, &title).expect("the title of the playlists");
+      let plus = d.bounds("sidebar-new-playlist");
+      assert!(plus.x >= title.x + title.width, "{plus:?} {title:?}");
+      assert!((plus.center_y() - title.center_y()).abs() < 8.0);
+      for name in ["Night road", "Concentration", "Focus", "Road trip"] {
+        let found = in_sidebar(&mut d, width, name).expect(name);
+        // The title of a row, then its line of detail under it.
+        assert!(found.y + 2.0 * found.height + 8.0 <= settings.y, "{name}");
+      }
+
+      d.app.data.sidebar_width = 84;
+      d.advance(SETTLE);
+      d.leave();
+      d.snap(&format!("rail-{lang}-{}", size.height));
+      let rail = [
+        "rail-home",
+        "rail-explore",
+        "rail-history",
+        "rail-library",
+        "rail-liked",
+        "rail-albums",
+        "rail-playlists",
+        "rail-settings",
+        "rail-new-playlist",
+      ];
+      let tops = rail.map(|id| d.visible_names().into_iter().find(|(name, _)| name == id));
+      let tops = tops.map(|found| found.expect("on screen").1.y);
+      assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    }
+  }
+  d.app.data.sidebar_width = expanded;
+  d.advance(SETTLE);
+  d.click_id("sidebar-new-playlist");
+  assert!(matches!(d.app.ui.modal, Some(Modal::CreatePlaylist { .. })));
 }

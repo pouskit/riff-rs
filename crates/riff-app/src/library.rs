@@ -245,14 +245,19 @@ pub fn snap_sidebar_width(width: f32) -> u32 {
   }
 }
 
-/// `formatDuration`.
+/// `formatDuration`, with hours from one hour on: `4:05`, `1:44:20`.
 #[must_use]
 pub fn format_duration(seconds: f64) -> String {
   if !seconds.is_finite() || seconds <= 0.0 {
     return "0:00".to_string();
   }
   let total = seconds as u64;
-  format!("{}:{:02}", total / 60, total % 60)
+  let (hours, minutes, secs) = (total / 3600, total % 3600 / 60, total % 60);
+  if hours > 0 {
+    format!("{hours}:{minutes:02}:{secs:02}")
+  } else {
+    format!("{minutes}:{secs:02}")
+  }
 }
 
 /// Total duration of a list, readable: `28 hr 7 min`, `4 min 5 sec`, `59 sec`. Trailing zero units are omitted.
@@ -1050,6 +1055,27 @@ impl UserData {
       folder,
       shuffled,
     })
+  }
+
+  /// The manual order and the sort a drop replaced, given back. A playlist gone since is left alone.
+  pub fn restore_order(
+    &mut self,
+    playlist: Option<&str>,
+    ids: &[Option<String>],
+    sort: crate::user_data::SortMode,
+  ) {
+    match playlist {
+      None => {
+        crate::track_sort::restore(&mut self.favorites, ids);
+        self.favorites_sort = sort;
+      }
+      Some(id) => {
+        if let Some(playlist) = self.playlist_mut(id) {
+          crate::track_sort::restore(&mut playlist.tracks, ids);
+          self.playlist_sort = sort;
+        }
+      }
+    }
   }
 
   /// Puts a deleted playlist back at its rank, with its shuffle, unless its id is taken again.
@@ -2743,7 +2769,9 @@ mod tests {
     assert_eq!(format_duration(0.0), "0:00");
     assert_eq!(format_duration(f64::NAN), "0:00");
     assert_eq!(format_duration(65.9), "1:05");
-    assert_eq!(format_duration(3700.0), "61:40");
+    assert_eq!(format_duration(3599.0), "59:59");
+    assert_eq!(format_duration(3600.0), "1:00:00");
+    assert_eq!(format_duration(6260.0), "1:44:20");
   }
 
   #[test]

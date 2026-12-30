@@ -179,6 +179,8 @@ pub mod playbar {
 
   /// `.time-label` : `width: 36px; font-size: calc(11px * var(--font-scale))`.
   pub const TIME_WIDTH: f32 = css(36.0);
+  /// Room for `1:44:20`.
+  pub const TIME_WIDTH_HOURS: f32 = css(52.0);
   pub const TIME_TEXT: f32 = css(11.0 * FONT_SCALE);
   /// `layout.json`: 12 px between the time and the bar (`.scrubber-bar-wrapper`).
   pub const TIME_GAP: f32 = css(12.0);
@@ -689,6 +691,12 @@ pub mod search_results {
   /// `.empty-hint`: `13px x --font-scale`, `outline` color, centered, `padding: 32px 0`.
   pub const HINT_TEXT: f32 = css(13.0 * FONT_SCALE);
   pub const HINT_PADDING_Y: f32 = css(32.0);
+  /// "No results for ...": said large, on a width that fits the narrowest window.
+  pub const NOTHING_TEXT: f32 = 22.0;
+  pub const NOTHING_WIDTH: f32 = 440.0;
+  pub const NOTHING_GAP: f32 = 16.0;
+  /// A past search offered there.
+  pub const NOTHING_CHIP_WIDTH: f32 = 200.0;
 }
 
 /// "Albums" view `#view-albums`, measured in
@@ -756,13 +764,17 @@ pub mod local {
 pub mod sidebar {
   use super::{css, playbar::FONT_SCALE};
 
-  /// Window height under which "Home" and "Explore" share one line.
-  pub const BANNER_SHORT_WINDOW: f32 = 620.0;
+  /// Window height under which the lines of the navigation are lower: at 720 px, four playlists stay in sight.
+  pub const NAV_SHORT_WINDOW: f32 = 800.0;
+  pub const NAV_HEIGHT_SHORT: f32 = 27.0;
+  pub const NAV_SPACING_SHORT: f32 = 1.0;
+  pub const NAV_ICON: f32 = 20.0;
+  /// "+" beside the title of the playlists.
+  pub const ADD_BUTTON: f32 = 24.0;
+  pub const ADD_ICON: f32 = 18.0;
   /// Navigation lines: height, text, inner and outer spacing, corners.
   pub const NAV_HEIGHT: f32 = css(38.0);
   pub const NAV_TEXT: f32 = css(14.0 * FONT_SCALE);
-  pub const NAV_TEXT_SHARED: f32 = css(12.0 * FONT_SCALE);
-  pub const NAV_GAP_SHARED: f32 = css(6.0);
   /// Sides of the expanded bar.
   pub const PADDING_X: f32 = css(12.0);
   pub const NAV_GAP: f32 = css(10.0);
@@ -827,8 +839,6 @@ pub mod sidebar {
   pub const COVER_ICON_LARGE: f32 = 22.0;
   /// `.sb-lib-cover.liked-grad`: 135deg gradient from `primary` to `primary` at 52 % + white.
   pub const LIKED_END_SHARE: f32 = 0.52;
-  /// `.sb-lib-cover.local-grad`: `primary` at 22 % in `surface-container-highest`.
-  pub const LOCAL_SHARE: f32 = 0.22;
   /// `.sb-lib-info` : `gap: 4px`.
   pub const INFO_GAP: f32 = css(4.0);
   /// `.sb-lib-title` : `15px x --font-scale`, graisse 600, `line-height: 1.25`.
@@ -921,9 +931,6 @@ pub mod playlist_detail {
   pub const ACTIONS_HEIGHT: f32 = css(44.0);
   /// Gap measured on 07: the button row is 2 px lower than the computed layout.
   pub const ACTIONS_EXTRA: f32 = css(1.9);
-  /// `.playlist-actions #btn-delete-playlist` : 44 px, rond.
-  pub const DELETE_SIZE: f32 = css(44.0);
-  pub const DELETE_ICON: f32 = 18.0;
 
   /// `#playlist-sort-dropdown` : 210 px ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
   /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px.
@@ -938,11 +945,11 @@ pub mod playlist_detail {
   pub const SORT_OPEN_RADIUS: f32 = css(6.0);
   pub const SORT_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const SORT_ARROW: f32 = 18.0;
-  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high` background at 76 %.
+  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high`
+  /// background, opaque: it covers the list.
   pub const MENU_GAP: f32 = css(2.0);
   pub const MENU_PADDING: f32 = css(6.0);
   pub const MENU_RADIUS: f32 = css(12.0);
-  pub const MENU_SHARE: f32 = 0.76;
   /// `.m3-dropdown-option`: `min-height: 40px; padding: 9px 12px; border-radius: 12px`; hover `primary` at 18 %.
   pub const OPTION_HEIGHT: f32 = css(40.0);
   pub const OPTION_PADDING_X: f32 = css(12.0);
@@ -1573,8 +1580,9 @@ pub mod compact {
   pub const LINE_OPACITY: f32 = 0.38;
   /// `.mini-lyric-line.active`: 15 px, weight 700, color `primary`.
   pub const LINE_SIZE_ACTIVE: f32 = css(15.0);
-  /// `.mini-lyric-line.active .lyric-word`: opacity 0.45 for the upcoming words.
-  pub const WORD_OPACITY: f32 = 0.45;
+  /// `.mini-lyric-line.active .lyric-word`: the upcoming words, in `primary`, which needs more than the text color
+  /// to keep 3:1 (0.45 in Riff).
+  pub const WORD_OPACITY: f32 = 0.72;
   /// `.mini-lyric-line .lyric-paren`: `font-size: 0.68em`, opacity 0.55.
   pub const PAREN_SCALE: f32 = 0.68;
   /// `.mini-lyrics-empty`: 13 px, `outline` at 0.6.
@@ -2336,6 +2344,14 @@ pub mod fade_up {
 pub mod lyrics {
   /// `.lyric-line { opacity: 0.48 }`: opacity of an inactive line.
   pub const LINE_OPACITY: f32 = 0.48;
+  /// The line to sing next, and the letters of the active line not sung yet: 3:1 at least on their background.
+  pub const NEXT_OPACITY: f32 = 0.65;
+  /// `.lyric-word`, `.lyric-paren` of an inactive line and of the active one, letters not sung yet: factors of the
+  /// line opacity.
+  pub const WORD_ALPHA: f32 = 0.85;
+  pub const PAREN_ALPHA: f32 = 0.6;
+  pub const PAREN_ACTIVE_ALPHA: f32 = 0.82;
+  pub const UNSUNG_ALPHA: f32 = 0.38;
   /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves;
   /// it drives the `transition: opacity, transform` of `.lyric-line`.
   pub const DURATION_INOUT_MS: f32 = 480.0;

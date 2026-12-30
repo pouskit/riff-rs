@@ -99,7 +99,6 @@ pub const UI_KEYS: &[&str] = &[
   "Folders",
   "Stop following “{folder}”",
   "Reading your files…",
-  "Add to favorites",
   "Add to playlist",
   "Added to queue",
   "Playing next",
@@ -129,7 +128,6 @@ pub const UI_KEYS: &[&str] = &[
   "Exported 1 playlist",
   "Expressive",
   "Favorite artists",
-  "Favorites",
   "For you",
   "Daily Mixes",
   "Morning mix",
@@ -175,14 +173,14 @@ pub const UI_KEYS: &[&str] = &[
   "Heard these last days",
   "Loved, left aside lately",
   "Time to hear them again",
-  "From your likes",
+  "From your liked songs",
   "Light",
   "Like",
   "Data saver",
   "Native themes",
   "Neutral",
   "Nickname",
-  "No favourites yet. Use the heart on a track to save it",
+  "No liked songs yet. Use the heart on a track to like it",
   "No local tracks in library yet.",
   "No native theme found.",
   "No playlists yet",
@@ -198,6 +196,7 @@ pub const UI_KEYS: &[&str] = &[
   "Playing For you",
   "Playlist",
   "Playlist deleted",
+  "Manual order replaced",
   "Playlist name",
   "Playlist title",
   "Plugins",
@@ -226,8 +225,12 @@ pub const UI_KEYS: &[&str] = &[
   "Listen to a few songs first: For you learns from them.",
   "Never played from your library",
   "More to discover",
-  "Search favorites...",
+  "Search liked songs...",
   "Search history",
+  "Check the spelling",
+  "Search on SoundCloud",
+  "Search on YouTube Music",
+  "Recent searches",
   "Search in playlist...",
   "Search my files...",
   "Search settings…",
@@ -345,6 +348,8 @@ pub const UI_KEYS: &[&str] = &[
   "No public release found.",
   "Version available:",
   "Open release page",
+  "Support Riff",
+  "Donate on Ko-fi",
   "Download and install",
   "Downloading…",
   "Verifying…",
@@ -391,7 +396,7 @@ pub const UI_KEYS: &[&str] = &[
   "Version",
   "Profile avatar",
   "Click your avatar above to pick a custom photo or reset to default",
-  "Save your profile, playlists, favorites, history, and settings to a file",
+  "Save your profile, playlists, liked songs, history, and settings to a file",
   "Restore your entire Riff account from a .rfacc backup file",
   "Connected services",
   "Manage your accounts, import playlists and stream from linked platforms",
@@ -436,7 +441,6 @@ pub const UI_KEYS: &[&str] = &[
   "Download track",
   "Copy share link",
   "download & options",
-  "Audio presets",
   "Compact mini player",
   "Lyrics",
   "Downloading...",
@@ -483,7 +487,7 @@ pub const UI_KEYS: &[&str] = &[
   "Scrobble what I listen to",
   "Signed in",
   "Spotify",
-  "Send your ratings to YouTube Music, read your likes, Song mixes and history. Off by default.",
+  "Send your ratings to YouTube Music, read your liked songs, Song mixes and history. Off by default.",
   "Sign in to YouTube",
   "Not connected",
   "Sync now",
@@ -630,7 +634,7 @@ pub const UI_KEYS: &[&str] = &[
   "This plugin has just changed. Check its permissions, then enable it again.",
   "JavaScript plugin from Riff, incompatible. See docs/plugins/PORTING.md to port it to Rhai.",
   "queue: read and add to the play queue",
-  "library: read favorites and history",
+  "library: read liked songs and history",
   "search: search and get recommendations through Riff",
   "shuffle: choose the next track in shuffle",
   "notify: show notifications",
@@ -648,7 +652,7 @@ pub const UI_KEYS: &[&str] = &[
   "Turn off repeat",
   "Mute",
   "Unmute",
-  "Remove from Favorites",
+  "Unlike",
   "Remove dislike",
   "Previous",
   "Next",
@@ -787,8 +791,8 @@ pub const UI_KEYS: &[&str] = &[
   "No backup yet",
   "Today, {time}",
   "Yesterday, {time}",
-  "1 like",
-  "{count} likes",
+  "1 liked song",
+  "{count} liked songs",
   "1 playlist",
   "{count} playlists",
   "Before an import",
@@ -943,9 +947,7 @@ pub const UI_KEYS: &[&str] = &[
   "View page",
   "Show less",
   "Manual order",
-  "Date added (newest)",
-  "Date added (oldest)",
-  "Favorite",
+  "Date added",
   "Remove from playlist",
   "Remove from Riff",
   "Block track",
@@ -1022,8 +1024,8 @@ pub const UI_KEYS: &[&str] = &[
   "Unfollowed {name}",
   "Blocked artist \"{name}\"",
   "Unblocked artist \"{name}\"",
-  "Added 1 track to favorites",
-  "Added {count} tracks to favorites",
+  "Added 1 track to liked songs",
+  "Added {count} tracks to liked songs",
   "Added 1 track",
   "Added {count} tracks",
   "Removed 1 track",
@@ -1033,7 +1035,6 @@ pub const UI_KEYS: &[&str] = &[
   "No other songs found, the queue stays as it is",
   "Added to \"{name}\"",
   "Added {count} tracks to \"{name}\"",
-  "Delete playlist \"{name}\"?",
   "No audio output device",
   "Blocked track",
   "Unblocked track",
@@ -1927,7 +1928,7 @@ mod tests {
       "Heard these last days",
       "Loved, left aside lately",
       "Time to hear them again",
-      "From your likes",
+      "From your liked songs",
       "Last.fm stopped answering. Click again to go on from where it stopped.",
       "What you play in the morning",
       "What you play in the afternoon",
@@ -1985,12 +1986,12 @@ mod tests {
       "On repeat",
       "Rediscover",
       "no lyrics",
-      "Send your ratings to YouTube Music, read your likes, Song mixes and history. Off by default.",
+      "Send your ratings to YouTube Music, read your liked songs, Song mixes and history. Off by default.",
       "Read my account once a day",
       "A few minutes after the home page, Riff reads the home page and the history of your account. It stops at the first sign of Google.",
       "From YouTube Music",
       "YouTube stopped Riff twice: your account is no longer read by itself. You can switch it back on in Settings, Integrations, YouTube Account.",
-      "Riff reads your likes on Sync now, Song mixes and your history when you refresh the home page.",
+      "Riff reads your liked songs on Sync now, Song mixes and your history when you refresh the home page.",
       "YouTube's terms forbid automated access. Google could suspend your whole Google account, not only YouTube Music. Use a secondary account if you can.\n\nRiff opens YouTube Music out of sight when you like or dislike a song, sync, or refresh the home page, then closes it. It also opens it by itself once a day at most, a few minutes after the home page, to read the home page and the history of the account; you can switch that off in Settings. Your likes and dislikes made in Riff are sent to this account.",
       "It goes with the other songs of this mix, which you listen to together.",
       "YouTube Music proposes it to your account.",
@@ -2258,6 +2259,24 @@ mod tests {
       .filter(|key| !fr.builtin.contains_key(*key))
       .collect();
     assert!(missing.is_empty(), "missing from fr.json: {missing:#?}");
+  }
+
+  #[test]
+  fn liking_has_one_word_in_french() {
+    let fr = I18n::load("fr", &empty_cache());
+    let strays: Vec<(&String, &String)> = fr
+      .builtin
+      .iter()
+      // Favorite artists are something else than liked songs.
+      .filter(|(key, _)| *key != "Favorite artists")
+      .filter(|(_, value)| {
+        let value = value.to_lowercase().replace('\u{2019}', "'");
+        ["favori", "favourite", "j'aime"]
+          .iter()
+          .any(|word| value.contains(word))
+      })
+      .collect();
+    assert!(strays.is_empty(), "another word than aimer: {strays:#?}");
   }
 
   fn placeholders(text: &str) -> Vec<&str> {

@@ -3,7 +3,9 @@
 //! subtitle hidden), search field, album row, then the list of tracks or
 //! the empty message. The page scrolls as one block. See [`tokens::local`].
 
-use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};
+use super::common::{
+  TITLE_BLOCK, action_width, list_actions_fit, list_actions_shown, main_page, page_title, track_row,
+};
 use super::home::{Roles, primary_pill_style};
 use super::search::{AlbumCard, album_card, albums_strip};
 use super::window_frame::overlay;
@@ -60,11 +62,12 @@ pub fn local_albums(files: &[Track]) -> Vec<LocalAlbum> {
   albums
 }
 
-/// Offset of the track list in the scrolling page: padding, header, search field and,
+/// Offset of the track list in the scrolling page: padding, title, header, search field and,
 /// if any, album row.
 #[must_use]
 pub fn list_top(has_albums: bool) -> f32 {
   let mut top = page::MAIN_TOP
+    + TITLE_BLOCK
     + metrics::BUTTON_HEIGHT
     + metrics::HEADER_MARGIN
     + metrics::SEARCH_HEIGHT
@@ -145,12 +148,13 @@ fn pill<'a>(
   widget
 }
 
+/// A plain button: "Play", beside it, is the filled one of the page.
 fn add_files<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   pill(
     roles,
     app.i18n.t("Add files"),
     icons::ADD,
-    true,
+    false,
     ui(UiMessage::PickFiles),
   )
 }
@@ -387,7 +391,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
       app,
       size.width - page::MAIN_LEFT - page::MAIN_RIGHT - page::SCROLLBAR,
       metrics::LIST_BUTTONS_GAP,
-      action_width(app, "Add files", true)
+      action_width(app, "Add files", false)
         + action_width(app, "Add folder", false)
         + folders_width
         + 3.0 * metrics::HEADER_GAP,
@@ -400,7 +404,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
       Vec::new(),
       shown_actions,
     );
-    let mut page = Column::new().width(Fill).push(
+    let title = page_title(
+      app.i18n.t("My files"),
+      app.i18n.count(total, "1 file", "{count} files"),
+    );
+    let mut page = Column::new().width(Fill).push(title).push(
       row![
         actions.spacing(metrics::LIST_BUTTONS_GAP),
         space().width(Fill),
@@ -530,11 +538,11 @@ mod tests {
     assert!(!local_albums(&[Track::default(), track("X", "A", None)]).is_empty());
   }
 
-  /// 04e, 1920 x 1080: the search field ends at 205 px, the page starts at 97 px.
+  /// 04e, 1920 x 1080: under the title, the search field ends at 205 px, the page starts at 97 px.
   #[test]
   fn the_list_starts_under_the_search_box_and_the_album_row() {
     let bare = list_top(false);
-    assert!((bare + 97.0 - 220.0).abs() < 2.0, "{bare}");
+    assert!((bare - TITLE_BLOCK + 97.0 - 220.0).abs() < 2.0, "{bare}");
     let with = list_top(true);
     assert!((with - bare - (metrics::ALBUMS_HEIGHT + metrics::ALBUMS_MARGIN)).abs() < 0.01);
   }

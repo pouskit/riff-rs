@@ -172,6 +172,8 @@ pub enum Panel {
   BackgroundMedia,
   Plugins,
   Version,
+  /// The donation button.
+  Support,
   AudioWindow,
   Tools,
   /// `Import`, unfolding to the services.
@@ -234,8 +236,7 @@ const fn entry(
 }
 
 /// YouTube playback connection.
-pub const YOUTUBE_HINT: &str =
-  "Send your ratings to YouTube Music, read your likes, Song mixes and history. Off by default.";
+pub const YOUTUBE_HINT: &str = "Send your ratings to YouTube Music, read your liked songs, Song mixes and history. Off by default.";
 
 /// Under `Import`: what the row unfolds to.
 pub const IMPORT_HINT: &str =
@@ -605,6 +606,12 @@ pub const ENTRIES: &[Entry] = &[
   entry(Category::About, "Riff", "", Control::Panel(Panel::Version)),
   entry(
     Category::About,
+    "Support Riff",
+    "",
+    Control::Panel(Panel::Support),
+  ),
+  entry(
+    Category::About,
     "Diagnostics",
     "",
     Control::Panel(Panel::Diagnostics),
@@ -636,7 +643,7 @@ pub const ENTRIES: &[Entry] = &[
   entry(
     Category::Account,
     "Export Riff account (.rfacc)",
-    "Save your profile, playlists, favorites, history, and settings to a file",
+    "Save your profile, playlists, liked songs, history, and settings to a file",
     Control::Panel(Panel::AccountBackup),
   ),
   entry(
@@ -666,6 +673,10 @@ pub fn subtitle(entry: &Entry) -> Option<&'static str> {
 
 /// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
 const KEYWORDS: &[(&str, &str)] = &[
+  (
+    "Support Riff",
+    "donate donation ko-fi kofi · soutenir faire un don",
+  ),
   (
     "UI scale",
     "text size zoom bigger smaller · texte taille zoom agrandir rapetisser",
@@ -1701,6 +1712,13 @@ mod tests {
     assert_eq!(app.settings.ui_scale, 150);
   }
 
+  #[test]
+  fn the_search_finds_the_donation_row() {
+    for query in ["support", "donate", "ko-fi", "soutenir", "faire un don"] {
+      assert!(found(query).contains(&"Support Riff"), "{query}");
+    }
+  }
+
   /// The first entry whose words contain `query`, in English.
   fn found(query: &str) -> Vec<&'static str> {
     matching(query, |label| label.to_string())
@@ -1833,7 +1851,7 @@ mod tests {
       assert_eq!(Category::parse(former), page, "{former}");
     }
     assert_eq!(Category::ALL.len(), 11);
-    assert_eq!(ENTRIES.len(), 61);
+    assert_eq!(ENTRIES.len(), 62);
   }
 
   #[test]
@@ -2351,7 +2369,7 @@ mod tests {
     send(&mut app, SettingsMessage::OrderEnter(OrderList::Sidebar, 2));
     assert_eq!(
       app.data.sidebar_order[..3],
-      ["favorites", "albums", "discover"]
+      ["history", "local", "discover"]
     );
     send(&mut app, SettingsMessage::OrderRelease);
     let before = app.data.sidebar_order.clone();
@@ -2374,7 +2392,7 @@ mod tests {
       &mut app,
       SettingsMessage::OrderMove(OrderList::Sidebar, 0, 1),
     );
-    assert_eq!(app.sidebar_order()[..2], ["favorites", "discover"]);
+    assert_eq!(app.sidebar_order()[..2], ["history", "discover"]);
     send(&mut app, SettingsMessage::OrderMove(OrderList::Home, 3, 2));
     assert_ne!(app.settings.home_order, DEFAULT_HOME_ORDER);
     send(&mut app, SettingsMessage::OrderResetAll);

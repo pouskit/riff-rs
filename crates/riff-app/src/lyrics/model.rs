@@ -312,6 +312,18 @@ impl Lyrics {
     }
   }
 
+  /// The line to sing next: the first timed one with words after `active`, or of all before the first one.
+  #[must_use]
+  pub fn next_line(&self, active: Option<usize>) -> Option<usize> {
+    let from = active.map_or(0, |index| index.saturating_add(1));
+    let found = self
+      .lines
+      .iter()
+      .skip(from)
+      .position(|line| !line.is_gap && line.time >= 0.0)?;
+    Some(from + found)
+  }
+
   /// Active line. Riff walks the timed lines in order and takes the first one that contains the position.
   #[must_use]
   pub fn active_line(&self, position: f64) -> Option<usize> {

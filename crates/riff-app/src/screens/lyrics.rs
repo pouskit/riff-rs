@@ -48,12 +48,8 @@ const CARD_WIDTH: f32 = 560.0;
 const CARD_HEIGHT: f32 = 520.0;
 const TRANSLATION_SIZE: f32 = 14.0;
 const SOURCE_SIZE: f32 = 12.0;
-/// Opacities of `.lyric-line`, `.lyric-word`, `.lyric-paren`.
+/// Opacity of an inactive line in the mini window.
 const LINE_ALPHA: f32 = tokens::lyrics::LINE_OPACITY;
-const WORD_ALPHA: f32 = 0.85;
-const PAREN_ALPHA: f32 = 0.6;
-const PAREN_ACTIVE_ALPHA: f32 = 0.82;
-const UNSUNG_ALPHA: f32 = 0.38;
 const MINI_FONT: f32 = 18.0;
 const MINI_NEIGHBOURS: usize = 2;
 
@@ -73,6 +69,9 @@ struct LineStyle {
   spacing: f32,
   /// Opacity of the whole line (`opacity` of `.lyric-line`).
   opacity: f32,
+  /// [`LineLook::lift`] and [`LineLook::unsung`] of the line.
+  lift: f32,
+  unsung: f32,
   /// Group opacity of the full-screen view during `tvk-in` and `tvk-out` (1 at rest), multiplied by that of the line.
   fade: f32,
   /// Full-screen view: the look of the lines follows the chosen animation.
@@ -85,6 +84,8 @@ struct LineStyle {
 fn rest_look(active: bool) -> LineLook {
   LineLook {
     opacity: if active { 1.0 } else { LINE_ALPHA },
+    lift: 0.0,
+    unsung: tokens::lyrics::UNSUNG_ALPHA,
     offset: 0.0,
     scale: 1.0,
   }
@@ -127,13 +128,14 @@ fn word_color(
   state: Option<WordState>,
   active_line: bool,
   paren: bool,
-  opacity: f32,
+  (opacity, lift): (f32, f32),
 ) -> Color {
   let (text_color, primary) = colors;
   if !active_line {
-    let line = alpha(text_color, opacity * WORD_ALPHA);
+    let factor = |base: f32| base + (1.0 - base) * lift;
+    let line = alpha(text_color, opacity * factor(tokens::lyrics::WORD_ALPHA));
     return if paren {
-      alpha(line, PAREN_ALPHA)
+      alpha(line, factor(tokens::lyrics::PAREN_ALPHA))
     } else {
       line
     };
@@ -143,7 +145,7 @@ fn word_color(
     Some(WordState::Active | WordState::Past) => alpha(text_color, 0.88),
     _ => {
       if paren {
-        alpha(text_color, PAREN_ACTIVE_ALPHA)
+        alpha(text_color, tokens::lyrics::PAREN_ACTIVE_ALPHA)
       } else {
         text_color
       }
@@ -175,7 +177,7 @@ fn word_rows<'a>(
         states.get(index).copied(),
         active_line,
         word.paren,
-        style.opacity,
+        (style.opacity, style.lift),
       );
       tiles.push(
         text(word.text.as_str())
@@ -199,6 +201,14 @@ fn word_rows<'a>(
   Column::from_vec(rows).width(Fill).into()
 }
 
+/// Letter of a "gradient" line, `sung` from 0 to 1.
+fn gradient_color(color: Color, sung: f32, style: LineStyle) -> Color {
+  alpha(
+    color,
+    (style.unsung + (1.0 - style.unsung) * sung) * style.opacity,
+  )
+}
+
 /// "Gradient" mode: one color per character at the front level. The parentheses go to the end, smaller.
 fn gradient_line<'a>(
   text_value: &'a str,
@@ -207,14 +217,8 @@ fn gradient_line<'a>(
   color: Color,
   style: LineStyle,
 ) -> Element<'a, Message> {
-  let opacity = style.opacity;
   let split = split_parens(text_value);
-  let shade = move |sung: f32| {
-    alpha(
-      color,
-      (UNSUNG_ALPHA + (1.0 - UNSUNG_ALPHA) * sung) * opacity,
-    )
-  };
+  let shade = move |sung: f32| gradient_color(color, sung, style);
   let mut spans: Vec<Span<'a, (), Font>> = gradient_runs(&split.main, fill)
     .into_iter()
     .map(|(run, sung)| Span::new(run).color(shade(sung)))
@@ -230,7 +234,7 @@ fn gradient_line<'a>(
         .map(|(run, sung)| {
           Span::new(run)
             .size(size)
-            .color(alpha(shade(sung), PAREN_ACTIVE_ALPHA))
+            .color(alpha(shade(sung), tokens::lyrics::PAREN_ACTIVE_ALPHA))
         }),
     );
   }
@@ -280,6 +284,23 @@ fn gap_line<'a>(app: &App, active: bool, color: Color, style: LineStyle) -> Elem
   place(content, style.align, false)
 }
 
+/// Text and sung word colors of the lines. `--md-sys-color-on-surface` is the lyrics color in Riff: the full-screen view
+/// takes it from the scheme, the panel keeps `palette.text`. The full-screen view is dark with every theme: a light
+/// one gives it its inverse colors.
+fn line_colors(app: &App, tvk: bool) -> (Color, Color) {
+  let palette = app.theme.theme.palette();
+  if !tvk {
+    return (palette.text, palette.primary);
+  }
+  let scheme = &app.theme.scheme;
+  // A dark theme has a text lighter than its surface.
+  if scheme.surface.green < scheme.on_surface.green {
+    (rgb(scheme.on_surface), palette.primary)
+  } else {
+    (rgb(scheme.inverse_on_surface), rgb(scheme.inverse_primary))
+  }
+}
+
 fn line_view<'a>(
   app: &'a App,
   index: usize,
@@ -300,16 +321,13 @@ fn line_view<'a>(
   let style = LineStyle {
     size: style.size * look.scale,
     opacity: look.opacity * style.fade,
+    lift: look.lift,
+    unsung: look.unsung,
     ..style
   };
   let palette = app.theme.theme.palette();
-  // `--md-sys-color-on-surface`: the lyrics color in Riff. The full-screen view takes it from the scheme, the panel keeps `palette.text`.
-  let text_color = if style.tvk {
-    rgb(app.theme.scheme.on_surface)
-  } else {
-    palette.text
-  };
-  let colors = (text_color, palette.primary);
+  let colors = line_colors(app, style.tvk);
+  let text_color = colors.0;
   let layout = &state.layout.lines[index];
   let body: Element<'a, Message> = if line.is_gap {
     gap_line(app, active, text_color, style)
@@ -367,11 +385,7 @@ fn line_view<'a>(
 }
 
 fn source_line<'a>(app: &'a App, source: &str, style: LineStyle) -> Element<'a, Message> {
-  let color = if style.tvk {
-    rgb(app.theme.scheme.on_surface)
-  } else {
-    app.theme.theme.palette().text
-  };
+  let color = line_colors(app, style.tvk).0;
   container(
     text(app.i18n.t("Lyrics: {name}").replace("{name}", source))
       .size(SOURCE_SIZE * style.scale)
@@ -472,6 +486,8 @@ pub(super) fn panel_lyrics(app: &App) -> Element<'_, Message> {
     gap_max: 22.0 * zoom,
     spacing: tokens::css(state::LINE_SPACING),
     opacity: LINE_ALPHA,
+    lift: 0.0,
+    unsung: tokens::lyrics::UNSUNG_ALPHA,
     fade: 1.0,
     tvk: false,
     scale: zoom,
@@ -1050,6 +1066,8 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     gap_max: tokens::css(46.0),
     spacing: tvk::line_spacing(&visual.tvk),
     opacity: 1.0,
+    lift: 0.0,
+    unsung: tokens::lyrics::UNSUNG_ALPHA,
     fade,
     tvk: true,
     scale: tokens::ZOOM,
@@ -1630,6 +1648,8 @@ pub fn mini(app: &App) -> Element<'_, Message> {
     gap_max: 18.0,
     spacing: 6.0,
     opacity: 1.0,
+    lift: 0.0,
+    unsung: tokens::lyrics::UNSUNG_ALPHA,
     fade: 1.0,
     tvk: false,
     scale: 1.0,
@@ -1718,4 +1738,118 @@ pub fn mini(app: &App) -> Element<'_, Message> {
         .color(palette.text)
     })
     .into()
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+  use super::*;
+  use crate::lyrics::model::Lyrics;
+  use crate::settings::ThemeMode;
+  use crate::theme::contrast::ratio;
+  use crate::window::PersistedWindowState;
+
+  /// An app under `mode` with invented lyrics, its first line active.
+  pub(in crate::screens) fn themed(mode: ThemeMode) -> App {
+    let mut app = App::new(
+      PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    app.update(Message::SetThemeMode(mode));
+    app.lyrics.lyrics = Some(Lyrics::parse(
+      "[00:01.00]Seven teaspoons\n[00:03.00]inside the drawer\n[00:05.00]two snails",
+      false,
+    ));
+    app.relayout();
+    app.lyrics.active = Some(0);
+    app
+  }
+
+  /// Source over an opaque `background`, on sRGB values as the renderer blends.
+  pub(in crate::screens) fn over(color: Color, background: Color) -> Color {
+    let mix = |top: f32, below: f32| top * color.a + below * (1.0 - color.a);
+    Color::from_rgb(
+      mix(color.r, background.r),
+      mix(color.g, background.g),
+      mix(color.b, background.b),
+    )
+  }
+
+  /// WCAG contrast of `color` drawn on `background`.
+  pub(in crate::screens) fn contrast(color: Color, background: Color) -> f64 {
+    let bytes = |color: Color| {
+      let [red, green, blue, _] = color.into_rgba8();
+      material_colors::color::Rgb::new(red, green, blue)
+    };
+    ratio(bytes(over(color, background)), bytes(background))
+  }
+
+  /// The brightest backdrop of the immersive mode: a white cover, dimmed as set.
+  pub(in crate::screens) fn white_cover(app: &App) -> Color {
+    let level = f32::from(app.settings.immersive.brightness) / 100.0;
+    Color::from_rgb(level, level, level)
+  }
+
+  #[test]
+  fn the_next_line_reads_at_3_to_1_in_the_column_and_in_full_screen() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Immersive] {
+      let app = themed(mode);
+      let fill = super::super::right_panel::background(&app);
+      let column = if app.immersive_active() {
+        let veil = alpha(fill, app.immersive_panel_alpha());
+        over(veil, white_cover(&app))
+      } else {
+        fill
+      };
+      // Full screen: the orb of a mid gray cover, the brightest part of its background.
+      let full_screen = Color::from_rgb8(96, 96, 96);
+      for (tvk, background) in [(false, column), (true, full_screen)] {
+        let colors = line_colors(&app, tvk);
+        let look = |index| {
+          if tvk {
+            app.tvk_look(index)
+          } else {
+            app.panel_look(index)
+          }
+        };
+        let next = look(1);
+        for paren in [false, true] {
+          let word = word_color(colors, None, false, paren, (next.opacity, next.lift));
+          let ratio = contrast(word, background);
+          assert!(ratio >= 3.0, "{mode:?} {tvk} paren {paren}: {ratio}");
+        }
+        for (name, look) in [("next", next), ("still to sing", look(0))] {
+          let style = LineStyle {
+            opacity: look.opacity,
+            unsung: look.unsung,
+            ..plain_style()
+          };
+          let ratio = contrast(gradient_color(colors.0, 0.0, style), background);
+          assert!(ratio >= 3.0, "{mode:?} {tvk} {name}: {ratio}");
+        }
+        // The line after keeps the fade it had.
+        let other = look(2);
+        assert_eq!(other.lift, 0.0);
+        assert_eq!(other.unsung, tokens::lyrics::UNSUNG_ALPHA);
+        assert!(other.opacity < next.opacity);
+      }
+    }
+  }
+
+  fn plain_style() -> LineStyle {
+    LineStyle {
+      size: 14.0,
+      font: lyric_font(false),
+      align: Horizontal::Left,
+      gap_min: 0.0,
+      gap_max: 0.0,
+      spacing: 0.0,
+      opacity: 1.0,
+      lift: 0.0,
+      unsung: tokens::lyrics::UNSUNG_ALPHA,
+      fade: 1.0,
+      tvk: false,
+      scale: 1.0,
+    }
+  }
 }

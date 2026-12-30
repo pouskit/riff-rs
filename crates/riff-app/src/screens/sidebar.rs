@@ -1,12 +1,11 @@
-//! Expanded sidebar of Riff 44.1.1: "Home" and "Explore", tabs, library and bottom icon bar.
+//! Expanded sidebar of Riff 44.1.1: "Home", "Explore", "History" and "My files", tabs, library and "Settings".
 //! Riff's dimensions are in CSS pixels:
 //! toutes passent par [`tokens::css`].
 //!
-//! In this layout Riff hides the `nav-item` entries (Liked songs, Albums, My files,
-//! History, Settings). Leurs destinations restent atteignables : voir [`screen_link`].
+//! "Liked songs" and "Albums" are reached from the tabs: see [`screen_link`].
 
 use super::Screen;
-use super::chrome::tip;
+use super::chrome::{rail_glyph, tip};
 use super::common::{list_context, playlist_cover_url};
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, DEFAULT_WINDOW, Message};
@@ -97,44 +96,34 @@ fn css_angle(degrees: f32) -> Radians {
   Radians(degrees.to_radians())
 }
 
-/// What a navigation line is made of, smaller when two share the width.
-#[derive(Clone, Copy)]
-struct NavSize {
-  icon: f32,
-  text: f32,
-  gap: f32,
-  padding: f32,
+/// Pages of both columns, in the order chosen in the settings: "Explore" follows the home, wherever it is.
+pub(super) fn column_screens(app: &App) -> Vec<(String, Screen)> {
+  let mut screens = app.sidebar_screens();
+  if let Some(home) = screens
+    .iter()
+    .position(|(_, screen)| *screen == Screen::Home)
+  {
+    screens.insert(home + 1, ("explore".to_string(), Screen::Explore));
+  }
+  screens
 }
 
-impl NavSize {
-  fn of(side_by_side: bool) -> Self {
-    if side_by_side {
-      Self {
-        icon: 16.0,
-        text: sb::NAV_TEXT_SHARED,
-        gap: sb::NAV_GAP_SHARED,
-        padding: sb::NAV_GAP_SHARED,
-      }
-    } else {
-      Self {
-        icon: 20.0,
-        text: sb::NAV_TEXT,
-        gap: sb::NAV_GAP,
-        padding: sb::NAV_PADDING_X,
-      }
-    }
-  }
+/// Those of the lines on top of the expanded column: the tabs below lead to the others.
+fn nav_screens(app: &App) -> impl Iterator<Item = Screen> {
+  column_screens(app)
+    .into_iter()
+    .map(|(_, screen)| screen)
+    .filter(|screen| {
+      matches!(
+        screen,
+        Screen::Home | Screen::Explore | Screen::History | Screen::Library
+      )
+    })
+}
 
-  /// Room left to the name in a bar `width` wide.
-  fn room(self, width: f32, side_by_side: bool) -> f32 {
-    let inner = width - 2.0 * sb::PADDING_X;
-    let line = if side_by_side {
-      (inner - sb::NAV_SPACING) / 2.0
-    } else {
-      inner
-    };
-    line - 2.0 * self.padding - self.icon - self.gap
-  }
+/// Room left to the name of a line in a bar `width` wide.
+fn nav_room(width: f32) -> f32 {
+  width - 2.0 * sb::PADDING_X - 2.0 * sb::NAV_PADDING_X - sb::NAV_ICON - sb::NAV_GAP
 }
 
 /// A line of the navigation: icon and name, the screen shown standing out.
@@ -142,36 +131,37 @@ fn nav_line<'a>(
   app: &App,
   c: Roles,
   screen: Screen,
-  (width, side_by_side): (f32, bool),
+  (width, height): (f32, f32),
 ) -> Element<'a, Message> {
   // The page of a mood belongs to "Explore".
   let current = app.screen == screen || (screen == Screen::Explore && app.screen == Screen::Mood);
-  let (glyph, id) = if screen == Screen::Home {
-    (icons::HOME, "nav-home")
-  } else {
-    (icons::EXPLORE, "nav-explore")
+  let id = match screen {
+    Screen::Home => "nav-home",
+    Screen::Explore => "nav-explore",
+    Screen::History => "nav-history",
+    Screen::Library => "nav-files",
+    _ => "sidebar-settings",
   };
-  let size = NavSize::of(side_by_side);
   let label = ellipsize(
     &app.i18n.t(screen.title_key()),
-    size.text,
+    sb::NAV_TEXT,
     fonts::SEMIBOLD,
-    size.room(width, side_by_side),
+    nav_room(width),
   );
   let content = row![
-    icons::glyph_px(glyph, size.icon),
+    icons::glyph_px(rail_glyph(screen), sb::NAV_ICON),
     text(label)
-      .size(size.text)
+      .size(sb::NAV_TEXT)
       .font(fonts::SEMIBOLD)
       .wrapping(Wrapping::None),
   ]
-  .spacing(size.gap)
+  .spacing(sb::NAV_GAP)
   .align_y(Vertical::Center);
   let message = Message::Navigate(screen);
   let widget = button(container(content).center_y(Fill).clip(true))
-    .padding([0.0, size.padding])
+    .padding([0.0, sb::NAV_PADDING_X])
     .width(Fill)
-    .height(sb::NAV_HEIGHT)
+    .height(height)
     .style(move |_, status| {
       let background = if current {
         Some(c.secondary_container)
@@ -196,17 +186,16 @@ fn nav_line<'a>(
   )
 }
 
-/// "Home" and "Explore", side by side in a low window.
-fn navigation(app: &App, c: Roles, width: f32) -> Element<'_, Message> {
-  let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW);
-  let short = window.height < sb::BANNER_SHORT_WINDOW;
-  let lines =
-    [Screen::Home, Screen::Explore].map(|screen| nav_line(app, c, screen, (width, short)));
-  if short {
-    Row::from_iter(lines).spacing(sb::NAV_SPACING).into()
+/// Lines on top of the bar, lower and closer in a low window so that the playlists keep their room.
+fn navigation(app: &App, c: Roles, width: f32, short: bool) -> Element<'_, Message> {
+  let (height, spacing) = if short {
+    (sb::NAV_HEIGHT_SHORT, sb::NAV_SPACING_SHORT)
   } else {
-    Column::from_iter(lines).spacing(sb::NAV_SPACING).into()
-  }
+    (sb::NAV_HEIGHT, sb::NAV_SPACING)
+  };
+  Column::with_children(nav_screens(app).map(|screen| nav_line(app, c, screen, (width, height))))
+    .spacing(spacing)
+    .into()
 }
 
 /// Identifier of the scrolling feed: switching tab scrolls it back to the top.
@@ -411,15 +400,6 @@ fn liked_art<'a>(app: &App, c: Roles) -> Element<'a, Message> {
     icons::glyph_px(icons::LIKED_HEART, sb::COVER_ICON_LARGE),
     c.on_primary,
     liked_background(c.primary),
-  )
-}
-
-fn local_art<'a>(c: Roles) -> Element<'a, Message> {
-  tile(
-    Dim::NORMAL,
-    icons::glyph_px(icons::SB_FOLDER, sb::COVER_ICON_LARGE),
-    c.primary,
-    Background::Color(mix(c.primary, c.highest, sb::LOCAL_SHARE)),
   )
 }
 
@@ -706,8 +686,19 @@ fn playlists_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message
       SideRow::Liked => liked_row(app, c, place),
       SideRow::Link(screen) => {
         links += 1;
+        let title = container(screen_link(app, c, screen))
+          .width(Fill)
+          .clip(true);
+        let title: Element<'a, Message> = if screen == Screen::Playlists {
+          row![title, new_playlist_button(app, c)]
+            .padding(Padding::ZERO.right(sb::LABEL_PADDING_X))
+            .align_y(Vertical::Center)
+            .into()
+        } else {
+          title.into()
+        };
         // A row like another for a drop.
-        mouse_area(container(screen_link(app, c, screen)).width(Fill))
+        mouse_area(title)
           .on_enter(ui(UiMessage::SidebarRowEntered(place.0)))
           .on_exit(ui(UiMessage::SidebarRowLeft(place.0)))
           .into()
@@ -878,31 +869,6 @@ fn playlist_row<'a>(
 }
 
 fn albums_feed<'a>(app: &'a App, c: Roles, rows: &mut Vec<Element<'a, Message>>) {
-  rows.push(lib_row(
-    app,
-    c,
-    Dim::NORMAL,
-    rows.len(),
-    rows.len(),
-    Entry {
-      cover: local_art(c),
-      title: app.i18n.t("My files"),
-      detail: sub(
-        c,
-        Dim::NORMAL,
-        app
-          .i18n
-          .count(app.data.local_files.len(), "1 file", "{count} files"),
-        false,
-      ),
-      active: app.screen == Screen::Library,
-      playing: false,
-      open: Message::Navigate(Screen::Library),
-      action: None,
-      context: None,
-      filing: Filing::default(),
-    },
-  ));
   if app.data.saved_albums.is_empty() {
     rows.push(empty_hint(c, app.i18n.t("No saved albums yet")));
   }
@@ -1012,90 +978,43 @@ fn feed(app: &App, c: Roles) -> Element<'_, Message> {
   layers.height(Fill).into()
 }
 
-/// `.sb-bottom-icon-btn`: 40 px, radius 12; the active screen turns into a `primary` pill.
-fn bottom_button<'a>(
-  app: &App,
-  c: Roles,
-  glyph: &'static str,
-  id: &'static str,
-  label: &str,
-  message: Message,
-  active: bool,
-) -> Element<'a, Message> {
-  let entry = button(container(icons::glyph_px(glyph, 22.0)).center(Fill))
+/// "+" of the playlists title.
+fn new_playlist_button<'a>(app: &App, c: Roles) -> Element<'a, Message> {
+  let message = ui(UiMessage::NewPlaylist);
+  let entry = button(container(icons::glyph_px(icons::ADD, sb::ADD_ICON)).center(Fill))
     .padding(0)
-    .width(Fill)
-    .height(z(40.0))
+    .width(sb::ADD_BUTTON)
+    .height(sb::ADD_BUTTON)
     .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      let style = if active {
-        button::Style {
-          background: Some(Background::Color(c.primary)),
-          text_color: c.on_primary,
-          border: border::rounded(9999.0),
-          ..button::Style::default()
-        }
-      } else {
-        button::Style {
-          background: hovered.then(|| Background::Color(faded(c.on_surface, 0.10))),
-          text_color: if hovered { c.on_surface } else { c.variant },
-          border: border::rounded(z(12.0)),
-          ..button::Style::default()
-        }
+      let style = button::Style {
+        background: hovered.then(|| Background::Color(faded(c.on_surface, 0.10))),
+        text_color: if hovered { c.on_surface } else { c.variant },
+        border: border::rounded(sb::ADD_BUTTON / 2.0),
+        ..button::Style::default()
       };
       outlined(theme, status, style)
     })
     .on_press(message.clone());
   tip(
     named(
-      id,
-      focusable(entry).on_activate(Some(message)).radius(z(12.0)),
+      "sidebar-new-playlist",
+      focusable(entry)
+        .on_activate(Some(message))
+        .radius(sb::ADD_BUTTON / 2.0),
     ),
-    app.i18n.t(label),
+    app.i18n.t("Create playlist"),
   )
 }
 
-/// `.sb-bottom-icon-bar`: settings, audio settings, new playlist, under a thin line.
-fn bottom_bar(app: &App, c: Roles) -> Element<'_, Message> {
-  let buttons = row![
-    bottom_button(
-      app,
-      c,
-      icons::SETTINGS,
-      "sidebar-settings",
-      "Settings",
-      Message::Navigate(Screen::Settings),
-      app.screen == Screen::Settings,
-    ),
-    bottom_button(
-      app,
-      c,
-      icons::DISCOVER_TUNE,
-      "sidebar-audio-presets",
-      "Audio presets",
-      super::chrome::presets_message(),
-      false,
-    ),
-    bottom_button(
-      app,
-      c,
-      icons::PLAYLIST_ADD,
-      "sidebar-new-playlist",
-      "Create playlist",
-      ui(UiMessage::NewPlaylist),
-      false,
-    ),
+/// "Settings" alone under a thin line, a line like those of the navigation.
+fn bottom_bar(app: &App, c: Roles, width: f32, height: f32) -> Element<'_, Message> {
+  column![
+    rule(faded(c.outline_variant, 0.35)),
+    nav_line(app, c, Screen::Settings, (width, height))
   ]
-  .spacing(z(6.0))
-  .align_y(Vertical::Center)
-  .padding(Padding {
-    top: z(4.0),
-    right: z(6.0),
-    bottom: z(4.0),
-    left: z(6.0),
-  })
-  .height(z(44.0) - 1.0);
-  column![rule(faded(c.outline_variant, 0.35)), buttons].into()
+  .spacing(sb::NAV_SPACING)
+  .into()
 }
 
 /// Expanded sidebar, `width` in screen pixels.
@@ -1118,29 +1037,36 @@ pub fn expanded(app: &App, width: f32) -> Element<'_, Message> {
     }),
     rule(faded(c.outline_variant, sb::TABS_RULE_SHARE))
   ];
-  let library = column![tabs, feed(app, c), bottom_bar(app, c)]
+  let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW);
+  let short = window.height < sb::NAV_SHORT_WINDOW;
+  // A low window also gives up most of the margins around the blocks.
+  let (top, between, bottom) = if short {
+    (z(6.0), z(2.0), z(6.0))
+  } else {
+    (z(12.0), z(8.0), z(10.0))
+  };
+  let line = if short {
+    sb::NAV_HEIGHT_SHORT
+  } else {
+    sb::NAV_HEIGHT
+  };
+  let library = column![tabs, feed(app, c), bottom_bar(app, c, width, line)]
     .spacing(z(8.0))
     .height(Fill);
   let immersive = app.immersive_active();
   let panel_alpha = app.immersive_panel_alpha();
   container(
     column![
-      container(navigation(app, c, width)).padding(Padding {
-        bottom: z(4.0),
-        ..Padding::ZERO
-      }),
-      container(library).height(Fill).padding(Padding {
-        top: z(2.0),
-        ..Padding::ZERO
-      })
+      navigation(app, c, width, short),
+      container(library).height(Fill)
     ]
-    .spacing(z(8.0))
+    .spacing(between)
     .height(Fill),
   )
   .padding(Padding {
-    top: z(12.0),
+    top,
     right: sb::PADDING_X,
-    bottom: z(10.0),
+    bottom,
     left: sb::PADDING_X,
   })
   .width(width)
@@ -1177,18 +1103,81 @@ mod tests {
   use crate::window::PersistedWindowState;
 
   #[test]
-  fn home_and_explore_fit_the_narrowest_bar_in_french_and_german() {
+  fn the_lines_fit_the_narrowest_bar_in_french_and_german() {
     let width = z(crate::library::SIDEBAR_MIN_WIDTH);
-    for names in [["Accueil", "Explorer"], ["Startseite", "Entdecken"]] {
-      for side_by_side in [false, true] {
-        let size = NavSize::of(side_by_side);
-        for name in names {
-          let taken = text_width(name, size.text, fonts::SEMIBOLD);
-          let room = size.room(width, side_by_side);
-          assert!(taken <= room, "{name} {side_by_side}: {taken} > {room}");
-        }
+    for names in [
+      [
+        "Accueil",
+        "Explorer",
+        "Historique",
+        "Mes fichiers",
+        "Paramètres",
+      ],
+      [
+        "Startseite",
+        "Entdecken",
+        "Verlauf",
+        "Meine Dateien",
+        "Einstellungen",
+      ],
+    ] {
+      for name in names {
+        let taken = text_width(name, sb::NAV_TEXT, fonts::SEMIBOLD);
+        let room = nav_room(width);
+        assert!(taken <= room, "{name}: {taken} > {room}");
       }
     }
+  }
+
+  /// The lines of the expanded column are those of the collapsed one, in its order.
+  #[test]
+  fn both_columns_follow_the_chosen_order() {
+    let mut app = App::new(
+      PersistedWindowState::default(),
+      NativeSettings::default(),
+      I18n::default(),
+    );
+    let rail = |app: &App| -> Vec<Screen> {
+      column_screens(app)
+        .into_iter()
+        .map(|(_, screen)| screen)
+        .collect()
+    };
+    let open = |app: &App| nav_screens(app).collect::<Vec<_>>();
+    let default = [
+      Screen::Home,
+      Screen::Explore,
+      Screen::History,
+      Screen::Library,
+    ];
+    assert_eq!(open(&app), default);
+    assert_eq!(rail(&app)[..4], default);
+    assert_eq!(rail(&app)[4..], [Screen::Liked, Screen::Albums]);
+
+    // An order chosen before, the former default among them, is kept.
+    app.data.sidebar_order = ["local", "favorites", "discover", "history", "albums"]
+      .map(String::from)
+      .to_vec();
+    assert_eq!(
+      open(&app),
+      [
+        Screen::Library,
+        Screen::Home,
+        Screen::Explore,
+        Screen::History
+      ]
+    );
+    assert_eq!(
+      rail(&app),
+      [
+        Screen::Library,
+        Screen::Liked,
+        Screen::Home,
+        Screen::Explore,
+        Screen::History,
+        Screen::Albums
+      ]
+    );
   }
 
   /// Width taken by the three tabs, and the width the bar of width `width` leaves them.

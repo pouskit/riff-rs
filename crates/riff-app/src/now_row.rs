@@ -92,7 +92,7 @@ impl Reason {
       Self::Recent => "Heard these last days",
       Self::LeftAside => "Loved, left aside lately",
       Self::Due => "Time to hear them again",
-      Self::Liked => "From your likes",
+      Self::Liked => "From your liked songs",
       Self::Good => return None,
     })
   }

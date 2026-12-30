@@ -4,6 +4,7 @@ use crate::explore::{ExploreMessage, ExploreState, ExploreStrip, MoodState};
 use crate::library_search::LibraryHit;
 use crate::search_bar::Card;
 use crate::stream::{Playable, Prepared, ResolveError};
+use crate::track_sort::SortCache;
 use crate::user_data::{AlbumKind, SavedAlbum, SongMixes, SortMode, Track};
 use crate::widgets::list::VirtualList;
 use crate::widgets::list_focus::{RowKey, Shown};
@@ -895,6 +896,10 @@ pub enum UiMessage {
   /// The end of the results page came near the screen.
   SearchEnd,
   SearchRetry,
+  /// The search on screen, on another platform.
+  SearchOn(String),
+  /// A past search run again.
+  SearchAgain(String),
   /// Pointer entered (`true`) or left (`false`) a result card.
   SearchCardHover(SearchFilter, usize, bool),
   /// Scrolled card row of the All tab.
@@ -1053,7 +1058,6 @@ pub enum UiMessage {
   FavoritesDescription(String),
   FavoritesPickCover,
   FavoritesCoverPicked(Option<std::path::PathBuf>),
-  PlaylistDelete,
   PlaylistDeleted(String),
   PlaylistPickCover,
   PlaylistCoverPicked(String, Option<std::path::PathBuf>),
@@ -1174,6 +1178,8 @@ pub struct Ui {
   pub local_order: Vec<usize>,
   pub local_albums: Vec<crate::screens::library::LocalAlbum>,
   pub playlist_order: Vec<usize>,
+  pub favorites_sorted: SortCache,
+  pub playlist_sorted: SortCache,
   pub lists: HashMap<ListId, VirtualList>,
   /// Track row under the pointer (`.track-row:hover`).
   pub row_hover: Option<(ListId, usize)>,

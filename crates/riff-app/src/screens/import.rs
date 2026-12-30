@@ -114,7 +114,7 @@ fn surface_style(theme: &Theme) -> container::Style {
 pub fn offer_lines(i18n: &I18n, pending: &PendingImport) -> Vec<String> {
   let offer = pending.offer;
   [
-    ("Favorites", offer.favorites),
+    ("Liked songs", offer.favorites),
     ("Playlists", offer.playlists),
     ("Local files", offer.local_files),
     ("Settings", offer.settings),
@@ -259,7 +259,7 @@ mod tests {
       "Start fresh",
       "Import from Riff",
       "Importing...",
-      "Favorites",
+      "Liked songs",
       "Playlists",
       "Local files",
       "Settings",
@@ -313,7 +313,7 @@ mod tests {
     assert_eq!(
       offer_lines(&I18n::default(), &pending),
       [
-        "Favorites: 12",
+        "Liked songs: 12",
         "Playlists: 3",
         "Local files: 4",
         "Settings: 40"
