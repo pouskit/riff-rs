@@ -1569,8 +1569,9 @@ pub mod compact {
   pub const LINE_OPACITY: f32 = 0.38;
   /// `.mini-lyric-line.active`: 15 px, weight 700, color `primary`.
   pub const LINE_SIZE_ACTIVE: f32 = css(15.0);
-  /// `.mini-lyric-line.active .lyric-word`: opacity 0.45 for the upcoming words.
-  pub const WORD_OPACITY: f32 = 0.45;
+  /// `.mini-lyric-line.active .lyric-word`: the upcoming words, in `primary`, which needs more than the text color
+  /// to keep 3:1 (0.45 in Riff).
+  pub const WORD_OPACITY: f32 = 0.72;
   /// `.mini-lyric-line .lyric-paren`: `font-size: 0.68em`, opacity 0.55.
   pub const PAREN_SCALE: f32 = 0.68;
   /// `.mini-lyrics-empty`: 13 px, `outline` at 0.6.
@@ -2332,6 +2333,14 @@ pub mod fade_up {
 pub mod lyrics {
   /// `.lyric-line { opacity: 0.48 }`: opacity of an inactive line.
   pub const LINE_OPACITY: f32 = 0.48;
+  /// The line to sing next, and the letters of the active line not sung yet: 3:1 at least on their background.
+  pub const NEXT_OPACITY: f32 = 0.65;
+  /// `.lyric-word`, `.lyric-paren` of an inactive line and of the active one, letters not sung yet: factors of the
+  /// line opacity.
+  pub const WORD_ALPHA: f32 = 0.85;
+  pub const PAREN_ALPHA: f32 = 0.6;
+  pub const PAREN_ACTIVE_ALPHA: f32 = 0.82;
+  pub const UNSUNG_ALPHA: f32 = 0.38;
   /// `applyLyricsEase`: `--lyric-duration` is `0.48 s` for `inout`, `0.45 s` for the other curves;
   /// it drives the `transition: opacity, transform` of `.lyric-line`.
   pub const DURATION_INOUT_MS: f32 = 480.0;

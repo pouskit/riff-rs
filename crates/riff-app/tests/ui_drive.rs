@@ -7497,3 +7497,121 @@ fn about_support() {
     [Effect::OpenUrl("https://ko-fi.com/pouskit".to_string())]
   );
 }
+
+/// Ticks the lyrics, which the bench leaves to the program, then draws them. A first draw reports the sizes, which
+/// lays the lines out again.
+fn sing(d: &mut Driver) {
+  d.leave();
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+  d.snap("laid-out");
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+  d.advance(SETTLE);
+  d.app.animation_tick(d.app.now, &[0; FREQ_BINS]);
+}
+
+/// The lyrics in the column, in full screen and in the compact window: the line to come stands out from the others.
+#[test]
+#[ignore]
+fn lyrics_next_line() {
+  for (theme, mode) in [("dark", ThemeMode::Dark), ("light", ThemeMode::Light)] {
+    let mut app = drive_app();
+    app.settings.side_panel = SidePanel::Lyrics;
+    let mut d = Driver::new(&format!("lyrics_next_line_{theme}"), app);
+    d.send(Message::SetThemeMode(mode));
+    // The first line: the bench does not scroll the lyrics.
+    d.send(Message::Audio(AudioEvent::Position(Duration::from_secs(
+      91,
+    ))));
+    sing(&mut d);
+    let active = d.app.lyrics.active.expect("a line is sung");
+    let [next, after] = [1, 2].map(|ahead| d.app.panel_look(active + ahead).opacity);
+    assert!(next > after, "{next} {after}");
+    d.snap("column");
+    d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+    sing(&mut d);
+    d.snap("full-screen");
+    d.escape();
+    d.advance(SETTLE);
+    d.send(Message::ToggleMiniMode);
+    d.send(Message::ToggleMiniLyrics);
+    let mini = Size::new(420.0, 400.0);
+    d.resize(mini);
+    sing(&mut d);
+    d.snap_crop("compact", Rectangle::with_size(mini));
+  }
+}
+
+/// "History" and "My files": their title, and their buttons.
+#[test]
+#[ignore]
+fn page_titles() {
+  let mut app = drive_app();
+  app.data.local_files = app.data.history.clone();
+  let mut d = Driver::new("page_titles", app);
+  for lang in ["en", "fr"] {
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      for (name, screen) in [("history", Screen::History), ("files", Screen::Library)] {
+        d.send(Message::Navigate(screen));
+        d.advance(SETTLE);
+        d.leave();
+        d.snap(&format!("{name}-{lang}-{}", size.height));
+        let title = d.app.i18n.t(screen.title_key());
+        assert!(shows(&mut d, &title), "{name} {lang}");
+      }
+    }
+  }
+  d.app.data.local_files.clear();
+  d.send(Message::Navigate(Screen::Home));
+  d.send(Message::Navigate(Screen::Library));
+  d.advance(SETTLE);
+  d.leave();
+  d.snap("files-empty");
+}
+
+/// The covers of "Jump back in" follow the rounded left corners of their card.
+#[test]
+#[ignore]
+fn jump_back_in() {
+  let mut d = Driver::new("jump_back_in", drive_app());
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    let whole = Rectangle::with_size(size);
+    let path = d.snap_crop(&format!("home-{}", size.height), whole);
+    let shot = image::open(path).expect("reading the PNG").into_rgba8();
+    let texts = d.visible_texts();
+    // The tile of a recent song of the fixture, under the heading of its row: its title, its artist under it, its
+    // cover on the left.
+    let section = d.app.i18n.t("Jump back in");
+    let below = texts
+      .iter()
+      .find(|(text, _)| *text == section)
+      .expect("row")
+      .1
+      .y;
+    let at = texts
+      .iter()
+      .position(|(text, bounds)| text == "Midnight City 2" && bounds.y > below)
+      .expect("its tile");
+    let (title, artist) = (texts[at].1, texts[at + 1].1);
+    let side = riff_app::theme::tokens::home::TILE_HEIGHT;
+    let left = title.x - riff_app::theme::tokens::home::TILE_GAP - side;
+    let top = (title.y + artist.y + artist.height - side) / 2.0;
+    let pixel = |x: f32, y: f32| shot.get_pixel(x.round() as u32, y.round() as u32).0;
+    let page = pixel(left - 4.0, top + 1.0);
+    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 8);
+    for y in [top + 1.0, top + side - 2.0] {
+      assert!(near(pixel(left + 1.0, y), page), "rounded at {y}");
+      // On the side of the text, the cover stays square.
+      assert!(!near(pixel(left + side - 2.0, y), page), "square at {y}");
+      assert!(!near(
+        pixel(left + side - 2.0, y),
+        pixel(left + side + 3.0, y)
+      ));
+    }
+  }
+}

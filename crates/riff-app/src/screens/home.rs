@@ -1208,6 +1208,14 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
     bottom_right: 0.0,
     bottom_left: metrics::TILE_RADIUS,
   };
+  // iced_wgpu 0.14 turns the corners of an image half a turn (`select` order in `shader/image.wgsl`): the left ones
+  // of the card are asked for on the right.
+  let picture = border::Radius {
+    top_left: 0.0,
+    top_right: metrics::TILE_RADIUS,
+    bottom_right: metrics::TILE_RADIUS,
+    bottom_left: 0.0,
+  };
   let cover: Element<'a, Message> = match &spec.cover {
     TileCover::Heart => flat(
       side,
@@ -1223,7 +1231,7 @@ fn tile<'a>(app: &App, roles: Roles, spec: Tile) -> Element<'a, Message> {
         .into(),
       ),
     ),
-    TileCover::Url(Some(url)) => loaded(app, url, side, side, left)
+    TileCover::Url(Some(url)) => loaded(app, url, side, side, picture)
       .unwrap_or_else(|| flat(side, side, roles.highest, left, None)),
     TileCover::Url(None) => flat(
       side,

@@ -12,6 +12,7 @@ use super::window_frame::overlay;
 use crate::app::{App, Message, slot};
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::lyrics::model::WordState;
+use crate::lyrics::tvk::LineLook;
 use crate::theme::tokens::compact;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::PlayerMessage;
@@ -644,6 +645,32 @@ fn lyrics<'a>(app: &'a App, roles: Roles, area: f32) -> Element<'a, Message> {
     .into()
 }
 
+/// Color of a word: opacity of its line, then of the word within the active line.
+fn word_color(
+  roles: Roles,
+  state: Option<WordState>,
+  active: bool,
+  paren: bool,
+  look: LineLook,
+) -> Color {
+  let (color, opacity) = match state {
+    Some(WordState::Past) => (roles.on_surface, 1.0),
+    Some(WordState::Active) => (roles.primary, 1.0),
+    // As the line lights up, its words go from their opacity as the next line to that one.
+    Some(WordState::Future) => (roles.primary, look.unsung.max(compact::WORD_OPACITY)),
+    None if active => (roles.primary, 1.0),
+    None => (roles.on_surface, 1.0),
+  };
+  // `.mini-lyric-line .lyric-paren`: opacity 0.55, except the active word. The next line keeps its own readable.
+  let paren_opacity = if paren && !matches!(state, Some(WordState::Active)) {
+    let lift = if active { 0.0 } else { look.lift };
+    0.55 + 0.45 * lift
+  } else {
+    1.0
+  };
+  alpha(color, look.opacity * opacity * paren_opacity)
+}
+
 /// Une ligne de paroles : `.mini-lyric-line`, ses mots en `span` (`renderMiniLyrics`).
 fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'a, Message> {
   let state = &app.lyrics;
@@ -662,7 +689,8 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
     ..fonts::UI
   };
   // Opacity of the whole line, then that of each word of the active line.
-  let base = if active { 1.0 } else { compact::LINE_OPACITY };
+  let look = app.flat_look(index, compact::LINE_OPACITY);
+  let base = look.opacity;
   let states = if active && state.word_mode {
     state.word_states(index)
   } else {
@@ -670,20 +698,9 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
   };
   let mut spans: Vec<Span<'a, (), Font>> = Vec::with_capacity(layout.words.len() * 2);
   for (position, word) in layout.words.iter().enumerate() {
-    let (color, opacity) = match states.get(position) {
-      Some(WordState::Past) => (roles.on_surface, 1.0),
-      Some(WordState::Active) => (roles.primary, 1.0),
-      Some(WordState::Future) => (roles.primary, compact::WORD_OPACITY),
-      None if active => (roles.primary, 1.0),
-      None => (roles.on_surface, 1.0),
-    };
-    // `.mini-lyric-line .lyric-paren`: 0.68 em and opacity 0.55, except the active word.
+    let word_state = states.get(position).copied();
+    // `.mini-lyric-line .lyric-paren`: 0.68 em.
     let paren = word.paren;
-    let paren_opacity = if paren && !matches!(states.get(position), Some(WordState::Active)) {
-      0.55
-    } else {
-      1.0
-    };
     if position > 0 {
       spans.push(Span::new(" ").color(alpha(
         if active {
@@ -702,7 +719,7 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
     spans.push(
       Span::new(word.text.as_str())
         .size(word_size)
-        .color(alpha(color, base * opacity * paren_opacity)),
+        .color(word_color(roles, word_state, active, paren, look)),
     );
   }
   rich_text(spans)
@@ -717,6 +734,41 @@ fn line<'a>(app: &'a App, roles: Roles, index: usize, active: bool) -> Element<'
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::screens::lyrics::tests::{contrast, over, themed, white_cover};
+  use crate::settings::ThemeMode;
+
+  #[test]
+  fn the_next_line_reads_at_3_to_1_in_the_compact_window() {
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Immersive] {
+      let app = themed(mode);
+      let roles = Roles::of(&app);
+      let background = if app.immersive_active() {
+        let veil = (app.immersive_panel_alpha() * 0.75).min(0.85);
+        over(alpha(roles.panel, veil), white_cover(&app))
+      } else {
+        roles.panel
+      };
+      let next = app.flat_look(1, compact::LINE_OPACITY);
+      for paren in [false, true] {
+        let ratio = contrast(word_color(roles, None, false, paren, next), background);
+        assert!(ratio >= 3.0, "{mode:?} paren {paren}: {ratio}");
+      }
+      // The words of the active line still to sing, in `primary`: over a white cover, even the sung ones are close
+      // to 3:1.
+      if !app.immersive_active() {
+        let active = app.flat_look(0, compact::LINE_OPACITY);
+        let coming = word_color(roles, Some(WordState::Future), true, false, active);
+        let ratio = contrast(coming, background);
+        assert!(ratio >= 3.0, "{mode:?} still to sing: {ratio}");
+      }
+      let other = app.flat_look(2, compact::LINE_OPACITY);
+      assert_eq!(
+        other.opacity,
+        compact::LINE_OPACITY,
+        "the fade of the others"
+      );
+    }
+  }
 
   #[test]
   fn the_active_line_stays_in_the_middle_of_the_visible_lines() {

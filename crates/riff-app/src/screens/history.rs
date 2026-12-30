@@ -1,10 +1,10 @@
-//! "History" view `#view-history` of Riff 44.1.1:
-//! the title and subtitle are hidden,
-//! the header only keeps the right-aligned buttons ("Your listening", "Clear history"), then the list of listened
-//! tracks. The page scrolls as one block. See [`tokens::history_view`].
+//! "History" view `#view-history` of Riff 44.1.1: the title of the page, a header with the list actions and the
+//! right-aligned buttons ("Your listening", "Clear history"), then the list of listened tracks. The page scrolls as one block. See [`tokens::history_view`].
 
 use super::Screen;
-use super::common::{action_width, list_actions_fit, list_actions_shown, main_page, track_row};
+use super::common::{
+  TITLE_BLOCK, action_width, list_actions_fit, list_actions_shown, main_page, page_title, track_row,
+};
 use super::home::Roles;
 use super::library::{hint, outline_style};
 use crate::app::{App, Message};
@@ -21,10 +21,10 @@ use iced::{Element, Fill, Padding};
 
 const PAGE_ID: &str = "list-history";
 
-/// Offset of the list in the scrolling page: padding, header and margin under the header.
+/// Offset of the list in the scrolling page: padding, title, header and margin under the header.
 #[must_use]
 pub fn list_top() -> f32 {
-  page::MAIN_TOP + metrics::HEADER_HEIGHT + metrics::HEADER_MARGIN
+  page::MAIN_TOP + TITLE_BLOCK + metrics::HEADER_HEIGHT + metrics::HEADER_MARGIN
 }
 
 /// `.btn-outline-pill` without icon, as tall as the header (`#btn-clear-history`).
@@ -100,6 +100,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .align_y(Vertical::Center);
     let mut page = Column::new()
       .width(Fill)
+      .push(page_title(
+        app.i18n.t("History"),
+        app.i18n.count(shown, "1 track", "{count} tracks"),
+      ))
       .push(header)
       .push(space().height(metrics::HEADER_MARGIN));
     // `renderTracks`: the `history` context has no message of its own.
@@ -135,9 +139,35 @@ pub fn view(app: &App) -> Element<'_, Message> {
 mod tests {
   use super::*;
 
-  /// 10, 1920 x 1080: the button covers 119 to 156 px, the first row (center at 202 px) starts around 171 px, the page at 97 px.
+  /// The title is above the buttons, and the first row is drawn where the virtual list says it is.
   #[test]
-  fn the_list_starts_under_the_clear_button() {
-    assert!((list_top() + 97.0 - 171.0).abs() < 2.0, "{}", list_top());
+  fn the_title_is_on_top_and_the_list_starts_where_it_says() {
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    app.data.history = vec![crate::user_data::Track {
+      id: Some("a".into()),
+      title: Some("Blue drawer".into()),
+      artist: Some("Teaspoons".into()),
+      ..crate::user_data::Track::default()
+    }];
+    let settings = iced::Settings {
+      default_font: fonts::UI,
+      fonts: fonts::bytes(),
+      ..iced::Settings::default()
+    };
+    let size = iced::Size::new(1200.0, 800.0);
+    let mut sim = iced_test::Simulator::with_size(settings, size, view(&app));
+    let [title, play, song, artist] =
+      ["History", "Play", "Blue drawer", "Teaspoons"].map(|label| {
+        let text = sim.find(label).expect(label);
+        iced_test::selector::Bounded::bounds(&text)
+      });
+    assert!(title.y + title.height <= play.y, "{title:?} {play:?}");
+    let center = (song.y + artist.y + artist.height) / 2.0;
+    let expected = list_top() + PITCH / 2.0;
+    assert!((center - expected).abs() < 4.0, "{center} {expected}");
   }
 }
