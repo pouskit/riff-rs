@@ -3165,6 +3165,26 @@ fn a_sort_never_rewrites_the_manual_order() {
   assert_eq!(app.ui.playlist_order, (0..stored.len()).collect::<Vec<_>>());
 }
 
+/// What a drop in a sorted list shows becomes the manual order: the toast gives the former one back, and the sort.
+#[test]
+fn a_drop_in_a_sorted_playlist_can_be_undone() {
+  let mut app = app();
+  let id = with_playlist(&mut app);
+  let stored = app.data.playlist(&id).expect("playlist").tracks.clone();
+  ui(&mut app, UiMessage::SetPlaylistSort(SortMode::TitleDesc));
+  app.reorder(ListId::Playlist, 0, 2);
+  assert_eq!(app.data.playlist_sort, SortMode::Manual);
+  assert_ne!(app.data.playlist(&id).expect("playlist").tracks, stored);
+  app.update(Message::UndoLast);
+  assert_eq!(app.data.playlist(&id).expect("playlist").tracks, stored);
+  assert_eq!(app.data.playlist_sort, SortMode::TitleDesc);
+
+  // In the manual order, the drop is what was asked: nothing to give back.
+  ui(&mut app, UiMessage::SetPlaylistSort(SortMode::Manual));
+  app.reorder(ListId::Playlist, 0, 2);
+  assert!(app.update(Message::UndoLast).is_empty());
+}
+
 /// A button of the open playlist page.
 fn playlist_button(app: &mut App, command: ListCommand) -> Vec<Effect> {
   let list = ListRef::Playlist(app.ui.playlist_id.clone().unwrap());

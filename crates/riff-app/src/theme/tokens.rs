@@ -939,11 +939,11 @@ pub mod playlist_detail {
   pub const SORT_OPEN_RADIUS: f32 = css(6.0);
   pub const SORT_TEXT: f32 = css(14.0 * FONT_SCALE);
   pub const SORT_ARROW: f32 = 18.0;
-  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high` background at 76 %.
+  /// `.m3-dropdown-menu`: `top: calc(100% + 2px)`, `padding: 6px`, 12 px radius, `surface-container-high`
+  /// background, opaque: it covers the list.
   pub const MENU_GAP: f32 = css(2.0);
   pub const MENU_PADDING: f32 = css(6.0);
   pub const MENU_RADIUS: f32 = css(12.0);
-  pub const MENU_SHARE: f32 = 0.76;
   /// `.m3-dropdown-option`: `min-height: 40px; padding: 9px 12px; border-radius: 12px`; hover `primary` at 18 %.
   pub const OPTION_HEIGHT: f32 = css(40.0);
   pub const OPTION_PADDING_X: f32 = css(12.0);

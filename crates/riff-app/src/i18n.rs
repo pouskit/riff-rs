@@ -197,6 +197,7 @@ pub const UI_KEYS: &[&str] = &[
   "Playing For you",
   "Playlist",
   "Playlist deleted",
+  "Manual order replaced",
   "Playlist name",
   "Playlist title",
   "Plugins",

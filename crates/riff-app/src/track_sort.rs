@@ -3,6 +3,7 @@
 use crate::library_search::fold;
 use crate::user_data::{SortMode, Track};
 use std::cmp::{Ordering, Reverse};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// What a list is sorted by: one row of the sort menu.
@@ -192,6 +193,23 @@ pub fn backfill_added_at(tracks: &mut [Track], newest_first: bool, now_ms: i64) 
     }
   }
   changed
+}
+
+/// The order of `tracks`, to give it back with [`restore`].
+pub fn ids(tracks: &[Track]) -> Vec<Option<String>> {
+  tracks.iter().map(|track| track.id.clone()).collect()
+}
+
+/// Puts `tracks` back in the order of `ids`. A track added since goes last.
+pub fn restore(tracks: &mut [Track], ids: &[Option<String>]) {
+  let mut places: HashMap<Option<&str>, usize> = HashMap::new();
+  for (place, id) in ids.iter().enumerate() {
+    places.entry(id.as_deref()).or_insert(place);
+  }
+  tracks.sort_by_key(|track| {
+    let place = places.get(&track.id.as_deref());
+    place.copied().unwrap_or(usize::MAX)
+  });
 }
 
 /// Moves an item, like the drag and drop of `enableTrackSort`.

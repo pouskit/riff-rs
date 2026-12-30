@@ -481,10 +481,7 @@ fn sort_menu<'a>(app: &App, roles: Roles, kind: Kind) -> Element<'a, Message> {
     .width(metrics::SORT_WIDTH)
     .style(move |_| {
       container::Style::default()
-        .background(Color {
-          a: metrics::MENU_SHARE,
-          ..roles.high
-        })
+        .background(roles.high)
         .border(border::rounded(metrics::MENU_RADIUS))
     })
     .into()

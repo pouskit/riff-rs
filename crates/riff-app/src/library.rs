@@ -1057,6 +1057,27 @@ impl UserData {
     })
   }
 
+  /// The manual order and the sort a drop replaced, given back. A playlist gone since is left alone.
+  pub fn restore_order(
+    &mut self,
+    playlist: Option<&str>,
+    ids: &[Option<String>],
+    sort: crate::user_data::SortMode,
+  ) {
+    match playlist {
+      None => {
+        crate::track_sort::restore(&mut self.favorites, ids);
+        self.favorites_sort = sort;
+      }
+      Some(id) => {
+        if let Some(playlist) = self.playlist_mut(id) {
+          crate::track_sort::restore(&mut playlist.tracks, ids);
+          self.playlist_sort = sort;
+        }
+      }
+    }
+  }
+
   /// Puts a deleted playlist back at its rank, with its shuffle, unless its id is taken again.
   pub fn restore_playlist(&mut self, deleted: DeletedPlaylist) {
     if self.playlist(&deleted.id).is_some() {

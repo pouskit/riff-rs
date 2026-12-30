@@ -3518,9 +3518,10 @@ impl App {
       }
       ListId::Favorites if self.ui.favorites_query.trim().is_empty() => {
         let order = self.ui.favorites_order.clone();
-        self.data.favorites_sort = SortMode::Manual;
+        let sort = std::mem::take(&mut self.data.favorites_sort);
+        let ids = track_sort::ids(&self.data.favorites);
         apply(&mut self.data.favorites, order, from, to);
-        vec![self.data_changed()]
+        self.order_replaced(None, ids, sort)
       }
       ListId::Playlist
         if self.ui.playlist_query.trim().is_empty() && !self.open_list_is_smart(list) =>
@@ -3529,14 +3530,36 @@ impl App {
         let Some(id) = self.ui.playlist_id.clone() else {
           return Vec::new();
         };
-        self.data.playlist_sort = SortMode::Manual;
+        let sort = std::mem::take(&mut self.data.playlist_sort);
+        let mut ids = Vec::new();
         if let Some(playlist) = self.data.playlist_mut(&id) {
+          ids = track_sort::ids(&playlist.tracks);
           apply(&mut playlist.tracks, order, from, to);
         }
-        vec![self.data_changed()]
+        self.order_replaced(Some(id), ids, sort)
       }
       _ => Vec::new(),
     }
+  }
+
+  /// After a drop: in a sorted list, what was shown became the manual order, so the toast gives the former one back.
+  fn order_replaced(
+    &mut self,
+    playlist: Option<String>,
+    ids: Vec<Option<String>>,
+    sort: SortMode,
+  ) -> Vec<Effect> {
+    let mut effects = vec![self.data_changed()];
+    if sort != SortMode::Manual {
+      let undo = Undo::Order {
+        playlist,
+        ids,
+        sort,
+      };
+      let message = self.i18n.t("Manual order replaced");
+      effects.extend(self.offer_undo(undo, &message));
+    }
+    effects
   }
 
   /// Sidebar menu entry: move.
