@@ -608,7 +608,6 @@ pub const UI_KEYS: &[&str] = &[
   "Custom CSS is not supported natively (deliberate difference)",
   "Shaped covers in Now Playing and Karaoke are not ported",
   "The native home shows every section, without panes",
-  "Updates are checked on click only, nothing to ignore",
   "No CSS effects to clip natively",
   "CSS page decoration has no native equivalent",
   "CSS ambient light has no native equivalent",

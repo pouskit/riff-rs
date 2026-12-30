@@ -1,6 +1,6 @@
-//! Update check, on request only. A GET request without body or token to
-//! the releases API, through the core's `Service` client. No user or installation data is
-//! sent: no version in the agent, no identifier. Download and installation are in `update_install`.
+//! Update check: once per launch, shortly after a real startup (never during a measurement), and on request. A GET
+//! request without body or token to the releases API, through the core's `Service` client. No user or installation
+//! data is sent: no version in the agent, no identifier. Download and installation are in `update_install`, on click.
 
 use crate::i18n::I18n;
 use riff_core::net::Http;

@@ -48,6 +48,8 @@ use riff_app::rules::{Condition, Kind, RuleSort, Rules};
 use riff_app::screens::Screen;
 use riff_app::settings::{DiscordStatus, ThemeMode};
 use riff_app::song_mixes::FROM_LIBRARY;
+use riff_app::system::update_install::{self, InstallError, InstallEvent};
+use riff_app::system::updates::{Outcome, Release};
 use riff_app::taste::Order;
 use riff_app::theme::cover::source_from_image;
 use riff_app::theme::fonts::UiFont;
@@ -7469,4 +7471,100 @@ fn whole_with_accounts() {
 #[ignore]
 fn whole_newcomer() {
   whole::newcomer();
+}
+
+/// The notice of a newer version on the home: offered, downloading, failed, closed. The page under it never moves.
+#[test]
+#[ignore]
+fn update_notice() {
+  let mut app = drive_app();
+  app.playback.is_playing = false;
+  let mut d = Driver::new("update_notice", app);
+  let small = Size::new(1280.0, 720.0);
+  let french = || I18n::load("fr", Path::new("absent")).into();
+  d.leave();
+  d.snap_crop("home-en-1080", Rectangle::with_size(SIZE));
+  d.app.i18n = french();
+  d.resize(small);
+  d.snap_crop("home-fr-720", Rectangle::with_size(small));
+  d.app.i18n = I18n::default().into();
+  d.resize(SIZE);
+  let rows = |d: &mut Driver| -> Vec<Rectangle> {
+    let texts = d.visible_texts();
+    let titles = texts
+      .iter()
+      .filter(|(text, _)| text == "For you" || text == "Trending now");
+    titles.map(|(_, bounds)| *bounds).collect()
+  };
+  let before = rows(&mut d);
+  assert!(!before.is_empty());
+
+  let release = Release {
+    version: "9.9.9".to_string(),
+    notes: String::new(),
+    url: "https://github.com/pouskit/riff-rs/releases/tag/v9.9.9".to_string(),
+  };
+  d.send(Message::UpdateChecked(Ok(Outcome::Available(release))));
+  d.leave();
+  d.snap_crop("offered-en-1080", Rectangle::with_size(SIZE));
+  assert_eq!(rows(&mut d), before, "the notice pushes nothing");
+  let shown = |d: &mut Driver, wanted: &str| {
+    d.visible_texts()
+      .iter()
+      .any(|(text, _)| text.starts_with(wanted))
+  };
+  assert!(shown(&mut d, "Version available: 9.9.9"));
+  // It hides no button of the first section.
+  for size in [SIZE, small] {
+    d.resize(size);
+    let card = d.bounds("update-notice");
+    for name in ["home-refresh", "home-discovery", "home-radio"] {
+      let button = d.bounds(name);
+      assert!(!card.intersects(&button), "{name} {button:?} {card:?}");
+    }
+  }
+  d.app.i18n = french();
+  d.snap_crop("offered-fr-720", Rectangle::with_size(small));
+  d.app.i18n = I18n::default().into();
+  d.resize(SIZE);
+
+  d.take_effects();
+  if update_install::can_install() {
+    d.click_text("Install");
+    let asked = d.take_effects();
+    assert!(
+      matches!(asked.as_slice(), [Effect::InstallUpdate(release)] if release.version == "9.9.9"),
+      "{asked:?}"
+    );
+    d.send(Message::UpdateInstallEvent(InstallEvent::Progress(42)));
+    d.leave();
+    d.snap_crop("downloading-en-1080", Rectangle::with_size(SIZE));
+    assert!(shown(&mut d, "Downloading… 42 %"));
+    assert!(!shown(&mut d, "Install"));
+    let error = InstallError::Network("connection reset by peer".to_string());
+    d.send(Message::UpdateInstallEvent(InstallEvent::Failed(error)));
+    d.app.i18n = french();
+    d.resize(small);
+    d.leave();
+    d.snap_crop("failed-fr-720", Rectangle::with_size(small));
+    assert!(shown(&mut d, "Échec de la mise à jour :") && shown(&mut d, "Installer"));
+    d.app.i18n = I18n::default().into();
+    d.resize(SIZE);
+  } else {
+    d.click_text("Open release page");
+    assert!(matches!(d.take_effects().as_slice(), [Effect::OpenUrl(_)]));
+  }
+
+  d.click_id("update-close");
+  d.leave();
+  d.snap_crop("closed-en-1080", Rectangle::with_size(SIZE));
+  assert!(!shown(&mut d, "Version available:"));
+  assert_eq!(rows(&mut d), before);
+  d.send(Message::Navigate(Screen::Liked));
+  d.send(Message::Navigate(Screen::Home));
+  d.advance(SETTLE);
+  assert!(
+    !shown(&mut d, "Version available:"),
+    "until the next launch"
+  );
 }

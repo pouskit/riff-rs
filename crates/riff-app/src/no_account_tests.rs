@@ -293,6 +293,7 @@ impl Listener {
 #[test]
 fn a_whole_day_without_an_account_tells_nothing_of_the_taste() {
   let mut one = Listener::launched("no-account-day");
+  one.send("update check", Message::UpdateLaunchCheck);
   let now = one.app.ui.home.now.list.tracks.clone();
   assert!(now.len() >= 8, "{} songs", now.len());
   assert!(one.app.data.daily_mixes.is_some() && !one.app.song_tracks().is_empty());
@@ -375,6 +376,9 @@ fn a_whole_day_without_an_account_tells_nothing_of_the_taste() {
     "the same for everyone"
   );
   assert_eq!(asked(&one.playing), ["/api/lyrics", "/api/prefetch"]);
+  // The one request to a server of no music: the update check of the launch, to `api.github.com`.
+  assert!(one.others.contains("CheckUpdate"), "{:?}", one.others);
+  assert!(crate::system::updates::releases_url().starts_with("https://api.github.com/"));
   assert!(one.playing.contains("AskNeighbours"), "{:?}", one.playing);
   assert!(one.playing.contains("ResolveTrack"), "{:?}", one.playing);
 }

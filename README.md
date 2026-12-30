@@ -46,7 +46,7 @@ From 1.1.0, `gh attestation verify <file> -R pouskit/riff-rs` ([GitHub CLI](http
 
 Windows will then display "Windows protected your PC": click "More info", then "Run anyway". On macOS, allow opening in System Settings, Privacy & Security.
 
-**Updates.** Riff only contacts GitHub when you click ("About", can be disabled). On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
+**Updates.** Riff asks GitHub for the latest release once per launch, without your version or any identifier, and on "Check for updates" ("About"). A newer version is announced on the home page: nothing is downloaded before your click. On Windows, installing an update verifies its minisign signature and SHA-256 before launching it; an unsigned file is rejected.
 
 ## Building from source
 Prerequisites: Rust 1.97 or newer.

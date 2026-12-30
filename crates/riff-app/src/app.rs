@@ -107,6 +107,8 @@ const STRIP_WANTED_WIDTH: f32 = 3840.0;
 const FOLDER_READ_DELAY: Duration = Duration::from_secs(1);
 /// Release check: delay after launch, then period.
 const RELEASE_LAUNCH_DELAY: Duration = Duration::from_secs(30);
+/// From the launch to the update check: the home is shown and has asked for what it needs.
+const UPDATE_LAUNCH_DELAY: Duration = Duration::from_secs(10);
 const RELEASE_POLL: Duration = Duration::from_secs(6 * 3600);
 /// YouTube Music likes sync: delay after launch, then period.
 const NETWORK_POLL: Duration = Duration::from_secs(30);
@@ -230,10 +232,14 @@ pub enum Message {
   HiddenRead(u64, scroll_memory::Offsets),
   /// Cover of the current track, loaded for the media session.
   SystemCover(String, Option<Arc<images::Decoded>>),
-  /// "Check for updates": one request, on click only.
   /// Release check of followed artists (launch and 6 h timer): runs only if one is due.
   ReleaseCheck,
+  /// "Check for updates": one request.
   UpdateCheck,
+  /// The check of each launch, sent once by the real startup.
+  UpdateLaunchCheck,
+  /// The notice of the home is closed until the next launch.
+  UpdateNoticeClose,
   UpdateChecked(Result<updates::Outcome, updates::CheckError>),
   /// "Download and install": explicit consent, on click only.
   UpdateInstall,
@@ -768,6 +774,7 @@ pub struct App {
   /// Update check ("about").
   pub update: updates::UpdateState,
   pub install: update_install::InstallState,
+  update_notice_closed: bool,
   /// A release check is in flight.
   pub releases_checking: bool,
   /// The sync in flight, or the next one, ends with a toast about the songs it added.
@@ -870,6 +877,7 @@ impl App {
       history_added: None,
       blind: None,
       install: update_install::InstallState::default(),
+      update_notice_closed: false,
       plugins: crate::plugins::PluginsState::default(),
       import: ImportState::default(),
       jam: None,
@@ -1385,6 +1393,17 @@ impl App {
         vec![Effect::CheckUpdate]
       }
       Message::UpdateCheck => Vec::new(),
+      // Nothing goes out before the choice of a first import; a check asked by hand stands for this one.
+      Message::UpdateLaunchCheck
+        if self.update == updates::UpdateState::Idle && !self.import_waiting() =>
+      {
+        self.update(Message::UpdateCheck)
+      }
+      Message::UpdateLaunchCheck => Vec::new(),
+      Message::UpdateNoticeClose => {
+        self.update_notice_closed = true;
+        Vec::new()
+      }
       Message::UpdateChecked(result) => {
         self.update = match result {
           Ok(outcome) => updates::UpdateState::Done(outcome),
@@ -1617,6 +1636,18 @@ impl App {
     if self.bars_motion.enabled {
       let running = self.playback.is_playing && !self.is_minimized();
       self.bars_motion.restart(self.now, running);
+    }
+  }
+
+  /// The newer version the home tells about.
+  pub(crate) fn update_notice(&self) -> Option<&updates::Release> {
+    match &self.update {
+      updates::UpdateState::Done(updates::Outcome::Available(release))
+        if !self.update_notice_closed =>
+      {
+        Some(release)
+      }
+      _ => None,
     }
   }
 
@@ -2702,6 +2733,14 @@ impl StartArgs {
     parsed.scene = (!scene.name.is_empty()).then_some(scene);
     parsed
   }
+
+  /// A launch by the listener: no scene and no measurement.
+  fn real_start(&self) -> bool {
+    self.scene.is_none()
+      && self.bench_scroll.is_none()
+      && self.startup_probe.is_none()
+      && self.latency_log.is_none()
+  }
 }
 
 struct StartupProbe {
@@ -3033,6 +3072,12 @@ impl Program {
       tasks.push(Task::future(async {
         tokio::time::sleep(RELEASE_LAUNCH_DELAY).await;
         Message::ReleaseCheck
+      }));
+    }
+    if args.real_start() {
+      tasks.push(Task::future(async {
+        tokio::time::sleep(UPDATE_LAUNCH_DELAY).await;
+        Message::UpdateLaunchCheck
       }));
     }
     // Session left by a sign-out that could not finish (exit, files held by another program).
@@ -7072,15 +7117,91 @@ mod tests {
   }
 
   #[test]
-  fn the_update_check_runs_once_per_click_and_never_by_itself() {
+  fn the_update_check_runs_once_per_launch_and_again_on_click() {
     let mut app = app();
     assert_eq!(app.update, updates::UpdateState::Idle);
-    assert_eq!(app.update(Message::UpdateCheck), vec![Effect::CheckUpdate]);
+    assert_eq!(
+      app.update(Message::UpdateLaunchCheck),
+      vec![Effect::CheckUpdate]
+    );
     assert_eq!(app.update, updates::UpdateState::Checking);
     assert!(
       app.update(Message::UpdateCheck).is_empty(),
       "no second request during the first"
     );
+    let up_to_date = Ok(updates::Outcome::UpToDate);
+    app.update(Message::UpdateChecked(up_to_date));
+    assert!(app.update(Message::UpdateLaunchCheck).is_empty());
+    assert_eq!(app.update(Message::UpdateCheck), vec![Effect::CheckUpdate]);
+    assert!(app.update(Message::UpdateLaunchCheck).is_empty());
+  }
+
+  #[test]
+  fn a_check_asked_by_hand_first_stands_for_the_one_of_the_launch() {
+    let mut app = app();
+    assert_eq!(app.update(Message::UpdateCheck), vec![Effect::CheckUpdate]);
+    app.update(Message::UpdateChecked(Ok(updates::Outcome::UpToDate)));
+    assert!(app.update(Message::UpdateLaunchCheck).is_empty());
+  }
+
+  #[test]
+  fn only_a_launch_by_the_listener_looks_for_an_update() {
+    let args = |line: &str| StartArgs::parse(line.split_whitespace().map(str::to_string));
+    for line in ["", "--tray", "--dev song.mp3"] {
+      assert!(args(line).real_start(), "{line}");
+    }
+    for line in [
+      "--scene a",
+      "--bench-scroll frames.csv",
+      "--t0 1 --startup-log startup.log",
+      "--latency-log latency.csv",
+    ] {
+      assert!(!args(line).real_start(), "{line}");
+    }
+  }
+
+  #[test]
+  fn an_update_check_that_finds_nothing_says_nothing_on_the_home() {
+    let failures = [
+      Ok(updates::Outcome::UpToDate),
+      Ok(updates::Outcome::NoRelease),
+      Err(updates::CheckError::Network("offline".to_string())),
+      Err(updates::CheckError::RateLimited),
+      Err(updates::CheckError::Status(500)),
+      Err(updates::CheckError::Malformed),
+    ];
+    for result in failures {
+      let mut app = app();
+      app.update(Message::UpdateLaunchCheck);
+      assert!(
+        app
+          .update(Message::UpdateChecked(result.clone()))
+          .is_empty(),
+        "{result:?}"
+      );
+      assert!(app.update_notice().is_none(), "{result:?}");
+      assert!(crate::screens::home::update_notice(&app).is_none());
+      assert!(app.toast_layer().is_none(), "{result:?}");
+    }
+  }
+
+  #[test]
+  fn the_notice_of_a_newer_version_stays_closed_until_the_next_launch() {
+    let mut app = app();
+    app.update(Message::UpdateLaunchCheck);
+    assert!(app.update_notice().is_none());
+    app.update(Message::UpdateChecked(Ok(available())));
+    assert_eq!(
+      app.update_notice().map(|release| release.version.as_str()),
+      Some("9.9.9")
+    );
+    assert!(crate::screens::home::update_notice(&app).is_some());
+    assert!(app.update(Message::UpdateNoticeClose).is_empty());
+    assert!(app.update_notice().is_none());
+    app.update(Message::UpdateCheck);
+    app.update(Message::UpdateChecked(Ok(available())));
+    assert!(app.update_notice().is_none());
+    assert!(crate::screens::home::update_notice(&app).is_none());
   }
 
   #[test]
