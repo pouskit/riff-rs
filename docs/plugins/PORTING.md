@@ -25,7 +25,7 @@ JavaScript plugins from Riff do not work in this version: Riff no longer embeds 
 | `Riff.library.favorites()` | `favorites()` | `library` permission |
 | `Riff.library.history()` | `history()` | `library` permission |
 | `await Riff.api.search(q, { limit, platform, signal })` | `search(q, #{ limit, platform })` | `search` permission; blocking call (at most 10 s), no `signal` |
-| `await Riff.api.vibe(body)` | `vibe(body)` | `search` permission |
+| `await Riff.api.vibe(body)` | `vibe(body)` | `search` permission; answered on this computer from the tracks of the body (with `library`, from their neighbours) |
 | `Riff.storage.get(key, default)` / `set(key, value)` | `this.key` | state saved automatically; `_…` keys not saved |
 | `Math.random()` | `random()` | |
 | `console.log(...)` | `log(message)` | |
@@ -37,7 +37,7 @@ JavaScript plugins from Riff do not work in this version: Riff no longer embeds 
 
 ## Writing differences
 - **No registered callbacks**: Rhai closures do not share state the way JavaScript closures do. Riff calls functions by name.
-- **No async**: `search` and `vibe` block until their response arrives. The plugin's time budget does not count this wait. Fire-and-forget network work in JavaScript is done in a subsequent event (see Better Shuffle).
+- **No async**: `search` and `vibe` block until their response arrives. The plugin's time budget does not count this wait. Unlike in the original Riff, `vibe` makes no request: give it the tracks to start from in `seeds` (see the README). Fire-and-forget network work in JavaScript is done in a subsequent event (see Better Shuffle).
 - **No mutable globals**: state lives in `this`. A helper function that needs to mutate it is called as `this.helper(...)`.
 - **Values**: `null`/`undefined` become `()`. An array or map passed to a function is copied; to mutate it in place, call the function as a method (`array.swap(i, j)`, where `this` refers to the array).
 - **Syntax**: `let`, `fn`, `if`/`else` without required parentheses, maps `#{ key: value }`, interpolated strings in backticks `` `track: ${t.title}` ``, `for x in array`, `for i in 0..n`.
