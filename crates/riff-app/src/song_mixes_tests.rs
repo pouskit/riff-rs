@@ -770,3 +770,29 @@ fn the_home_shown_again_asks_for_an_empty_row_and_sends_nothing() {
   app.on_show(Screen::Home);
   assert!(!app.ui.home.songs_busy);
 }
+
+#[test]
+fn clearing_the_listens_takes_the_row_drawn_from_them_and_leaves_that_of_the_picked_artists() {
+  let dir = TempDir::new("for-you-forgotten");
+  let (data, log, reserve) = profile();
+  let (mut app, _) = launched(data, log, reserve, &dir);
+  let row = app.data.song_mixes.clone().expect("a row");
+  assert!(!row.because.is_empty(), "named after what was listened to");
+  app.data.ytm_sync.home.next_row = Some(row);
+  send(&mut app, Message::Ui(UiMessage::ClearListening), &dir);
+  send(&mut app, Message::ListenLogReplaced, &dir);
+  let kept = serde_json::to_string(&app.data).expect("data");
+  assert!(!kept.contains("Stranger"), "{kept}");
+  send(&mut app, Message::Navigate(Screen::Home), &dir);
+  assert!(app.data.song_mixes.is_none(), "nothing to draw it from");
+
+  let mut app = unread(beginner(1));
+  let picked = SongMixes {
+    source: Some(SOURCE_LOCAL.to_string()),
+    tracks: tracks("row", 8),
+    ..SongMixes::default()
+  };
+  app.data.song_mixes = Some(picked.clone());
+  app.update(Message::Ui(UiMessage::ClearListening));
+  assert_eq!(app.data.song_mixes, Some(picked));
+}

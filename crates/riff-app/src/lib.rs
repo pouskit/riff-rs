@@ -84,5 +84,7 @@ pub mod ytm_daily;
 pub mod ytm_sync;
 
 #[cfg(test)]
+mod no_account_tests;
+#[cfg(test)]
 #[path = "../tests/support/temp.rs"]
 mod test_temp;
