@@ -284,6 +284,26 @@ impl Driver {
     self.press_point(bounds.center(), mouse::Button::Right, &what);
   }
 
+  /// Right click at `point`, whatever is there.
+  pub fn right_click(&mut self, point: Point) {
+    self.press_point(point, mouse::Button::Right, "right");
+  }
+
+  /// Clicks the arrow `name` of a row of cards.
+  pub fn turn_row(&mut self, name: &str) {
+    self.click(id(name.to_string()));
+    self.rest_row();
+  }
+
+  /// Lets a row of cards finish its page: the widget moves it on the real clock.
+  pub fn rest_row(&mut self) {
+    let end = Instant::now() + Duration::from_millis(600);
+    while Instant::now() < end {
+      self.settle();
+      std::thread::sleep(Duration::from_millis(16));
+    }
+  }
+
   fn click_point(&mut self, point: Point, what: &str) {
     self.press_point(point, mouse::Button::Left, what);
   }
@@ -319,6 +339,15 @@ impl Driver {
         delta: mouse::ScrollDelta::Lines { x: 0.0, y: lines },
       }),
     ]);
+  }
+
+  /// The modifier keys held from now on, as the widgets and the app learn it.
+  pub fn hold(&mut self, modifiers: keyboard::Modifiers) {
+    self.note(&format!("hold {modifiers:?}"));
+    self.feed(&[Event::Keyboard(keyboard::Event::ModifiersChanged(
+      modifiers,
+    ))]);
+    self.send_quiet(Message::Ui(UiMessage::Modifiers(modifiers)));
   }
 
   /// Holds the left button down where the pointer is: with `hover` then `release`, a drag.
@@ -472,6 +501,51 @@ impl Driver {
     self.send_quiet(Message::AnimationFrame(self.app.now));
   }
 
+  /// Turns on the animations a real start turns on, which the bench leaves off: hovers fade, panes slide.
+  pub fn with_motion(&mut self) {
+    self.note("motion on");
+    let app = &mut self.app;
+    app.theme_fade.enabled = true;
+    app.view_motion.enabled = true;
+    app.entry_motion.enabled = true;
+    app.home_spinner.enabled = true;
+    app.trending_spinner.enabled = true;
+    app.bars_motion.enabled = true;
+    app.artist_motion.enabled = true;
+    app.overlay_motion.enabled = true;
+    app.lyrics.tvk_motion.enabled = true;
+    app.lyrics.panel_motion.enabled = true;
+  }
+
+  /// Lets `time` really pass, as in the window: one redraw every 16 ms, whose messages reach the app before the next
+  /// one. The pointer stays where it is. Not after [`Driver::advance`]: a hover reads the real clock, which that one
+  /// left behind. Returns what the redraws published.
+  pub fn play(&mut self, time: Duration) -> Played {
+    self.note(&format!("play {} ms", time.as_millis()));
+    let mut played = Played::default();
+    let end = Instant::now() + time;
+    while Instant::now() < end {
+      std::thread::sleep(FRAME);
+      self.app.now = Instant::now();
+      let cursor = self.cursor_value();
+      let (_, messages) = self.run(cursor, |ui, renderer, cursor, messages| {
+        let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        let _ = ui.update(&[redraw], cursor, renderer, &mut clipboard::Null, messages);
+      });
+      played.entered += messages
+        .iter()
+        .filter(|message| matches!(message, Message::Ui(UiMessage::ControlHover(_, true))))
+        .count();
+      self.commit(messages);
+      if self.app.main_ticker() {
+        played.still = Duration::ZERO;
+      } else {
+        played.still += FRAME;
+      }
+    }
+    played
+  }
+
   /// Draws the current view and writes `<NN>-<name>.png`: 960x540 (a reader pays for every pixel), or the logical
   /// size with `RIFF_DRIVE_FULL=1`. Returns the path.
   /// The pointer is where the last click or hover left it, so a tooltip or hover fade shows.
@@ -528,7 +602,6 @@ impl Driver {
 
   /// Draws the view until the hover messages it produces stop changing it. Returns the RGBA pixels.
   fn render(&mut self) -> Vec<u8> {
-    fill_covers(&mut self.app);
     let theme = self.app.theme.theme.clone();
     let physical = Size::new(
       (self.size.width * SCALE).round() as u32,
@@ -536,6 +609,8 @@ impl Driver {
     );
     let mut rgba = Vec::new();
     for _ in 0..SETTLE_PASSES {
+      // A row may have told it shows since the last pass: its covers are wanted from then on.
+      fill_covers(&mut self.app);
       let cursor = self.cursor_value();
       let (shot, messages) = self.run(cursor, |ui, renderer, cursor, messages| {
         let redraw = Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
@@ -817,6 +892,18 @@ impl Driver {
   }
 }
 
+/// One image of [`Driver::play`].
+const FRAME: Duration = Duration::from_millis(16);
+
+/// What the redraws of [`Driver::play`] published.
+#[derive(Debug, Default)]
+pub struct Played {
+  /// Buttons the pointer entered.
+  pub entered: usize,
+  /// How long, up to the end, no image was asked for.
+  pub still: Duration,
+}
+
 /// What [`Driver::query`] reads from the widget tree.
 #[derive(Default)]
 struct Found {
@@ -906,6 +993,9 @@ fn new_renderer(settings: iced::Settings) -> Renderer {
   .expect("headless renderer")
 }
 
+/// Address of the covers a scenario fills itself, with the pixels it wants to see.
+pub const REAL_COVERS: &str = "https://i.ytimg.com/";
+
 /// Fills the cover cache with gradients for the images the screen requests (no network).
 fn fill_covers(app: &mut App) {
   let mut keys = app.wanted_images();
@@ -918,6 +1008,10 @@ fn fill_covers(app: &mut App) {
     }
   }
   for key in keys {
+    // A scenario that put its own image under this address keeps it.
+    if key.url.starts_with(REAL_COVERS) {
+      continue;
+    }
     let decoded = gradient(&key);
     app.images.insert(key, decoded);
   }

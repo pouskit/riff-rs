@@ -425,9 +425,20 @@ fn positions_count_the_rows_above_more_songs() {
 }
 
 #[test]
-fn a_rename_reaches_the_track_on_every_tab() {
+fn a_kept_rename_reaches_the_track_on_every_tab() {
   let mut app = app();
   searching(&mut app, "daft");
+  reply(
+    &mut app,
+    SearchFilter::All,
+    found(Value::Null, songs(0..2), None),
+  );
+  let id = app.ui.search.page().tracks[1].canonical_id(&app.data.platform);
+  app
+    .data
+    .track_renames
+    .insert(id, json!({ "title": "Renamed" }));
+  searching(&mut app, "punk");
   reply(
     &mut app,
     SearchFilter::All,
@@ -439,13 +450,6 @@ fn a_rename_reaches_the_track_on_every_tab() {
     SearchFilter::Songs,
     found(Value::Null, songs(0..2), None),
   );
-  let track = app.ui.search.page().tracks[1].clone();
-  ui(
-    &mut app,
-    UiMessage::Track(Box::new(track), crate::ui::TrackCommand::Rename),
-  );
-  ui(&mut app, UiMessage::ModalTitle("Renamed".to_string()));
-  ui(&mut app, UiMessage::ModalConfirm);
   for filter in [SearchFilter::All, SearchFilter::Songs] {
     let page = &app.ui.search.pages[filter as usize];
     assert_eq!(

@@ -55,7 +55,7 @@ fn next_up_window(app: &App, height: f32) -> VirtualList {
 
 /// Covers of the rows on screen, only while "Next up" is shown.
 pub fn next_up_cover_urls(app: &App, out: &mut Vec<String>) {
-  if app.side_shown() != SidePanel::Next && !app.expanded_shown() {
+  if app.seen_view() != SidePanel::Next {
     return;
   }
   let upcoming = app.player.up_next().len();
@@ -63,13 +63,15 @@ pub fn next_up_cover_urls(app: &App, out: &mut Vec<String>) {
   // The list is never taller than the window.
   let height = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
   let visible = next_up_window(app, height).visible(upcoming);
-  out.extend(visible.filter_map(|row| app.queued_cover(first + row)));
+  let songs = app.player.queue[first..].get(visible).unwrap_or_default();
+  out.extend(songs.iter().filter_map(|track| app.cover_of(track)));
 }
 
 /// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing.
 fn art<'a>(app: &App, c: Roles, index: usize) -> Element<'a, Message> {
-  let handle = app
-    .queued_cover(index)
+  let song = app.player.queue.get(index);
+  let handle = song
+    .and_then(|track| app.cover_of(track))
     .and_then(|url| app.images.get(&ImageKey::new(&url, SIZE_ROW)).cloned());
   match handle {
     Some(handle) => image(handle)
@@ -309,13 +311,10 @@ fn entry_row<'a>(
     .into()
 }
 
-/// "Next up" and "Clear", then the rest of the queue.
-/// `titled`: the header says "Next up". In the column its tab already does: the count takes its place.
-pub(super) fn list<'a>(app: &'a App, c: Roles, titled: bool) -> Element<'a, Message> {
+/// The number of tracks and "Refresh" when it can change them, then the rest of the queue. Its name is on its tab.
+pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
   let len = app.player.up_next().len();
-  let title = if titled {
-    app.i18n.t("Next up")
-  } else if len > 0 {
+  let title = if len > 0 {
     app.i18n.count(len, "1 track", "{count} tracks")
   } else {
     String::new()
@@ -326,10 +325,12 @@ pub(super) fn list<'a>(app: &'a App, c: Roles, titled: bool) -> Element<'a, Mess
     .color(c.variant)
     .width(Fill);
   let mut head = row![title].align_y(Vertical::Center);
-  if len > 0 {
+  if app.renewal().is_some() {
+    // Greyed while the other songs are on their way.
+    let message = (!app.renewing()).then(|| ui(UiMessage::RenewQueue));
     head = head.push(named(
-      "next-clear",
-      text_button(app.i18n.t("Clear"), Some(ui(UiMessage::ClearQueue))),
+      "next-refresh",
+      text_button(app.i18n.t("Refresh"), message),
     ));
   }
   let head = container(head)
@@ -448,7 +449,7 @@ mod tests {
     let mut sim = iced_test::Simulator::with_size(
       settings,
       iced::Size::new(340.0, height),
-      list(app, Roles::of(app), true),
+      list(app, Roles::of(app)),
     );
     titles
       .iter()
@@ -487,24 +488,26 @@ mod tests {
   }
 
   #[test]
-  fn the_songs_riff_chose_ask_for_no_cover_before_they_play() {
-    let mut app = playing(5);
+  fn the_songs_riff_chose_ask_for_their_covers_only_while_on_screen() {
+    let mut app = playing(200);
     for (index, track) in app.player.queue.iter_mut().enumerate() {
-      track.thumbnail = Some(format!("https://example.org/{index}.jpg"));
+      track.id = Some(format!("video{index:06}"));
+      track.platform = Some("ytmusic".to_string());
     }
-    let web = |app: &App, index| app.queued_cover(index).unwrap().starts_with("https://");
-    assert!((0..5).all(|index| web(&app, index)));
-    for origin in [Origin::Now, Origin::ForYou, Origin::Autoplay] {
+    app.settings.side_panel = SidePanel::Next;
+    for origin in [Origin::Now, Origin::ForYou, Origin::Autoplay, Origin::Mix] {
       app.player.came_from(origin);
-      assert!(web(&app, app.player.index.unwrap()), "it plays");
-      let next = app.player.index.unwrap() + 1;
-      assert!(app.queued_cover(next).unwrap().ends_with("&disk=1"));
-      app.player.queue[next].thumbnail = Some("C:\\music\\cover.jpg".to_string());
-      assert_eq!(
-        app.queued_cover(next).as_deref(),
-        Some("C:\\music\\cover.jpg")
+      let mut urls = Vec::new();
+      next_up_cover_urls(&app, &mut urls);
+      // Without an address of its own, that of its video.
+      assert_eq!(urls[0], "https://i.ytimg.com/vi/video000001/hqdefault.jpg");
+      assert!(urls.len() < 60, "{origin:?}: {}", urls.len());
+      let wanted = app.wanted_images();
+      assert!(
+        urls
+          .iter()
+          .all(|url| wanted.contains(&ImageKey::new(url, SIZE_ROW)))
       );
-      app.player.queue[next].thumbnail = Some("https://example.org/1.jpg".to_string());
     }
   }
 }

@@ -39,7 +39,6 @@ pub enum ListId {
   ArtistVideos,
   Trending,
   Recent,
-  Pinned,
   SongMixes,
   /// Top tracks of the "Your listening" page.
   Listening,
@@ -63,7 +62,6 @@ impl ListId {
       Self::ArtistVideos => "list-artist-videos",
       Self::Trending => "list-trending",
       Self::Recent => "list-recent",
-      Self::Pinned => "list-pinned",
       Self::SongMixes => "list-song-mixes",
       Self::Listening => "list-listening",
       Self::Now => "list-now",
@@ -85,7 +83,6 @@ impl ListId {
       Self::ArtistVideos => "keys-artist-videos",
       Self::Trending => "keys-trending",
       Self::Recent => "keys-recent",
-      Self::Pinned => "keys-pinned",
       Self::SongMixes => "keys-song-mixes",
       Self::Listening => "keys-listening",
       Self::Now => "keys-now",
@@ -322,6 +319,8 @@ pub struct HomeState {
   pub lift: crate::motion::Tracks<(HomeRow, usize)>,
   /// Horizontal offset of the rows `#sp-made`, `#sp-trend`, `#sp-artists`: edge fades (`updateRowFade`).
   pub scroll: [f32; 7],
+  /// The rows of songs and mixes the page shows, at the index of their `scroll`: their covers are asked for.
+  pub on_screen: [bool; 7],
   /// No network at all: the online rows are hidden, their data kept.
   pub offline: bool,
   /// Songs of "For you" being fetched; only the reply carrying `songs_token` is taken.
@@ -508,20 +507,21 @@ pub enum SidebarTab {
   Albums,
 }
 
-/// What the right column shows under the cover.
+/// What the right column shows. `Jam` needs no track: it lives in [`Ui::side_tool`], closed on each launch and never
+/// written to disk. `Sound` is a tab of the expanded player only: elsewhere it has its window, [`Modal::Audio`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SidePanel {
   Closed,
   Next,
   Lyrics,
+  Sound,
+  Jam,
 }
 
-/// Jam panel: closed on each launch, never written to disk.
+/// Fields of the Jam view of the right column, never written to disk.
 #[derive(Debug, Clone, Default)]
 pub struct JamPanel {
-  pub open: bool,
-  pub motion: crate::motion::PanelMotion,
   /// Invitation code to join.
   pub code: String,
   /// Name entered; empty: saved or default name.
@@ -533,6 +533,8 @@ pub struct JamPanel {
 /// Input or information window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Modal {
+  /// Sound settings, above the playback bar.
+  Audio,
   CreatePlaylist {
     name: String,
     tracks: Vec<Track>,
@@ -549,17 +551,10 @@ pub enum Modal {
     id: String,
     name: String,
   },
-  Rename {
-    track: Box<Track>,
-    title: String,
-    artist: String,
-  },
-  TrackArt(Box<Track>),
   Biography {
     title: String,
     body: String,
   },
-  Audio,
   Tools,
   Download,
   Import(crate::manage::ImportKind),
@@ -615,13 +610,9 @@ pub enum TrackCommand {
   /// Only in a jam: right after the current track.
   PlayNext,
   StartRadio,
-  PinToSidebar,
-  PinToTop(String),
   Share,
   /// "Create an image" of the track.
   ShareImage,
-  Rename,
-  Art,
   Download,
   RemoveFromPlaylist,
   RemoveFromQueue(usize),
@@ -830,6 +821,8 @@ pub enum ReplyTag {
   },
   /// Next tracks of the radio (of a track or "For you") of this generation.
   RadioRefill(u64),
+  /// Songs for "Refresh" of "Next up", for the queue of this generation.
+  Renewal(u64),
   /// New releases of followed artists.
   Releases,
   /// Liked songs of YouTube Music.
@@ -969,6 +962,8 @@ pub enum UiMessage {
   HomeHover(HomeRow, usize, bool),
   /// Scrolled card row (`updateRowFade`).
   HomeRowScrolled(HomeRow, f32),
+  /// The page shows this row now, or no longer.
+  HomeRowSeen(HomeRow, bool),
   /// Spotify import box: "Open Integrations" button and close icon.
   SpotifyPromoOpen,
   SpotifyPromoClose,
@@ -1035,15 +1030,14 @@ pub enum UiMessage {
   ClearListening,
   /// A song turned away may be proposed again.
   ProposeAgain(riff_taste::SongId),
-  ClearQueue,
+  /// "Refresh" of "Next up".
+  RenewQueue,
   // Playlists.
   OpenPlaylist(String),
   NewPlaylist,
   /// Folders of the sidebar.
   Folder(crate::folders::FolderMessage),
   ModalName(String),
-  ModalTitle(String),
-  ModalArtist(String),
   ModalConfirm,
   ModalChoose(String),
   ModalClose,
@@ -1070,8 +1064,6 @@ pub enum UiMessage {
   PlaylistExported(Result<String, String>),
   // Sidebar.
   SidebarTab(SidebarTab),
-  /// Library track played alone (`playTrack(track, [track], 0, 'sidebar-pinned')`).
-  SidebarPlayTrack(Box<Track>),
   /// `.sb-lib-row` library row under the pointer (index in the feed).
   SidebarRowEntered(usize),
   SidebarRowLeft(usize),
@@ -1088,8 +1080,6 @@ pub enum UiMessage {
   // Expanded player.
   ExpandPlayer,
   CollapsePlayer,
-  /// Queue or lyrics button of the expanded bar: the pane closes and the column opens on this view.
-  ExpandedSide(SidePanel),
   /// Queue or lyrics button, tab of the column: shows this view, or closes the column if it is already shown.
   Side(SidePanel),
   /// Pointer entered or left the playbar cover.
@@ -1208,6 +1198,8 @@ pub struct Ui {
   /// Expanded player (cover, queue and bar controls over the whole window).
   pub expanded: crate::screens::expanded_player::ExpandedPlayer,
   pub jam_panel: JamPanel,
+  /// `Jam` while the right column shows it, in front of the view kept in the settings.
+  pub side_tool: Option<SidePanel>,
   pub sidebar_drag: Option<SidebarDrag>,
   pub playlist_drag: Option<crate::folders::PlaylistDrag>,
   pub sidebar_edge_hovered: bool,
@@ -1249,7 +1241,7 @@ pub struct Ui {
   pub editor: Option<crate::code_editor::CodeEditor>,
   /// Theme editor open.
   pub theme_editor: Option<crate::theme_editor::ThemeDraft>,
-  /// Audio window and current audio output.
+  /// "Sound" view and current audio output.
   pub audio: crate::audio_prefs::AudioUi,
   /// Management screens.
   pub manage: crate::manage::ManageUi,
@@ -1260,24 +1252,29 @@ pub struct Ui {
   pub panel_controls: PanelControls,
 }
 
-/// Row step: that of `track_row`, lower in an album (without thumbnail).
-fn row_height(id: ListId) -> f32 {
-  match id {
-    ListId::Album => {
-      crate::theme::tokens::album_detail::ROW_HEIGHT + crate::theme::tokens::track_row::LIST_GAP
-    }
-    ListId::Queue => {
-      crate::theme::tokens::queue::ROW_HEIGHT + crate::theme::tokens::queue::BODY_GAP
-    }
-    _ => ROW_HEIGHT,
-  }
-}
-
 impl Ui {
   /// The page shows other rows: the ring and the focus of its list are gone.
   pub(crate) fn forget_row_focus(&mut self) {
     self.row_focus = None;
     self.list_epoch = self.list_epoch.wrapping_add(1);
+  }
+
+  /// The rows of `list` are those of an album: no thumbnail, the numbers of the record. A mix is no record.
+  #[must_use]
+  pub fn plain_rows(&self, list: ListId) -> bool {
+    list == ListId::Album && !self.album.is_mix()
+  }
+
+  /// Row step: that of `track_row`, lower in an album (without thumbnail).
+  #[must_use]
+  pub fn row_height(&self, id: ListId) -> f32 {
+    if self.plain_rows(id) {
+      crate::theme::tokens::album_detail::ROW_HEIGHT + crate::theme::tokens::track_row::LIST_GAP
+    } else if id == ListId::Queue {
+      crate::theme::tokens::queue::ROW_HEIGHT + crate::theme::tokens::queue::BODY_GAP
+    } else {
+      ROW_HEIGHT
+    }
   }
 
   /// Scrolling of a list.
@@ -1287,6 +1284,6 @@ impl Ui {
       .lists
       .get(&id)
       .copied()
-      .unwrap_or_else(|| VirtualList::new(row_height(id), INITIAL_LIST_HEIGHT))
+      .unwrap_or_else(|| VirtualList::new(self.row_height(id), INITIAL_LIST_HEIGHT))
   }
 }

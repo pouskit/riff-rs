@@ -1,38 +1,42 @@
 //! Expanded player: a pane that rises from the bottom over the whole window, sidebar included, when the
-//! playback bar is clicked. Only the title bar stays on top of it ([`window_frame::title_overlay`]). Cover on the left,
-//! queue on the right ("Next up", see [`super::queue_panel`]), and at the bottom the title and the same controls as the bar ([`super::playbar::expanded_bar`]).
+//! playback bar is clicked. Only the title bar stays on top of it ([`window_frame::title_overlay`]). The cover on the left
+//! with the title under it ([`super::playbar::expanded_meta`]), on the right four views, those of the right column
+//! ([`super::right_panel`]) and "Sound", as tall as the cover, and at the bottom the controls of the bar
+//! ([`super::playbar::expanded_bar`]). Its tab is its own: the column under it does not change.
 //!
 //! Motion: one [`Track`] (250 ms, ease-out) read by `App::now`, drawn by [`view_transition`] as a translation of the
 //! pane inside the window clip. No message per frame: the ticker runs only while the track runs
 //! (`App::layers_need_frames`), and "Reduce motion" makes the change instant ([`Gate::BOTH`]).
 //!
-//! Background: the page color. No shader, pipeline or canvas is created for the pane. In immersive mode the pane draws the
-//! window backdrop (the same canvas, through the same pipeline) under the page veil, and its queue card is translucent.
+//! Background: the colors of the cover, blurred by the worker of the immersive mode (320 x 180, asked only while the pane
+//! is shown), under a veil of the page color that keeps the text readable. No shader nor pipeline is created for it:
+//! outside the immersive mode it is drawn as a plain image.
 //!
-//! Cover memory: the large cover (`SIZE_HERO`, 560 px, about 1.2 MB of RGBA) is requested only while the pane is shown
-//! (`App::wanted_images`) and freed by [`App::expanded_settled`] once it is hidden. The 320 px handle of the bar
-//! stands in until the large one has been decoded.
+//! Cover memory: the large cover ([`crate::images::FULL_SIZES`], up to 5.8 MB of RGBA) is requested only while the pane is
+//! shown (`App::wanted_images`), at the size it is drawn, and freed by [`App::expanded_settled`] once it is hidden, or
+//! when that of the next track takes its place. The handle of the bar stands in until the large one has been decoded.
 
-use super::audio_window;
 use super::backdrop;
 use super::home::Roles;
 use super::playbar;
-use super::queue_panel;
+use super::right_panel;
 use super::window_frame;
-use crate::app::{App, DEFAULT_WINDOW, Message};
-use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO};
+use crate::app::{App, DEFAULT_WINDOW, Effect, Message};
+use crate::images::{ImageKey, SIZE_CARD};
 use crate::motion::{Gate, Timing, Track, ViewPose};
 use crate::theme::icons;
 use crate::theme::tokens;
-use crate::ui::{ListId, UiMessage};
+use crate::theme::tokens::right_panel as rp;
+use crate::ui::{ListId, SidePanel, UiMessage};
+use crate::ui_ids::named;
 use crate::widgets::view_transition::view_transition;
 use crate::widgets::wheel::turned_wheel;
 use iced::alignment::Vertical;
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::{column, container, image, mouse_area, opaque, row, scrollable, space, stack};
-use iced::{
-  Background, Color, ContentFit, Element, Fill, Padding, Shadow, Shrink, Size, Vector, border,
+use iced::widget::{
+  Row, column, container, image, mouse_area, opaque, row, scrollable, space, stack,
 };
+use iced::{Color, ContentFit, Element, Fill, Padding, Shadow, Size, Vector, border};
 use std::time::Instant;
 
 /// Rise and fall of the pane: `250ms ease-out`.
@@ -42,26 +46,46 @@ const SLIDE: Timing = Timing {
   gate: Gate::BOTH,
 };
 
-/// Margin around the cover and the queue.
+/// Margin around the cover and the views.
 const GAP: f32 = tokens::css(32.0);
-/// Height of the row that holds the collapse chevron, the pills of the track and its pin.
+/// Height of the row that holds the collapse chevron.
 const TOP_ROW: f32 = tokens::css(48.0);
 /// Smallest and largest side of the cover.
 const COVER_MIN: f32 = tokens::css(120.0);
 const COVER_MAX: f32 = tokens::css(720.0);
-/// Widest queue column: beyond it the rows would stretch for nothing.
-const QUEUE_MAX_WIDTH: f32 = tokens::css(560.0);
+/// Widest views: beyond it the rows would stretch for nothing.
+const VIEW_MAX_WIDTH: f32 = tokens::css(560.0);
+/// Under this cover side the views go down to the end of the title: a small window has no height to give away.
+const SHORT_SIDE: f32 = tokens::css(320.0);
+/// Between the title and what is around it.
+const META_GAP: f32 = tokens::css(14.0);
+/// Share of the page color over the blurred cover.
+const VEIL: f32 = 0.72;
 
 /// State of the pane.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct ExpandedPlayer {
   pub open: bool,
+  /// Its tab, kept from one opening to the next. Never `Closed`.
+  pub view: SidePanel,
   /// Share of the rise: 0 hidden, 1 fully risen.
   slide: Track,
   /// A transition was started at least once (not the case in tests and in the bench: the pane is then at rest).
   animated: bool,
   /// The large cover must be freed once the pane has gone.
   release: bool,
+}
+
+impl Default for ExpandedPlayer {
+  fn default() -> Self {
+    Self {
+      open: false,
+      view: SidePanel::Next,
+      slide: Track::default(),
+      animated: false,
+      release: false,
+    }
+  }
 }
 
 impl ExpandedPlayer {
@@ -106,11 +130,26 @@ impl App {
     self.expanded_available() && self.ui.expanded.visible(self.now)
   }
 
-  /// Opens the pane. No effect without a track or in compact mode.
-  pub(crate) fn open_expanded(&mut self) {
+  /// The pane is open, and drawn: the view in front is its own.
+  #[must_use]
+  pub fn expanded_open(&self) -> bool {
+    self.ui.expanded.open && self.expanded_available()
+  }
+
+  /// Size of the large cover for the pixels it covers on this screen.
+  #[must_use]
+  pub fn expanded_cover_size(&self) -> u32 {
+    let side = cover_side(self.window.size.unwrap_or(DEFAULT_WINDOW));
+    let scale = self.window.scale.unwrap_or(1.0) * self.scale_factor();
+    crate::images::full_size(side * scale)
+  }
+
+  /// Opens the pane on its last tab. No effect without a track or in compact mode.
+  pub(crate) fn open_expanded(&mut self) -> Vec<Effect> {
     if self.ui.expanded.open || !self.expanded_available() {
-      return;
+      return Vec::new();
     }
+    let mut effects = self.close_sound_window();
     // Its list is read from the top.
     self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = true;
@@ -120,12 +159,14 @@ impl App {
       self.ui.expanded.animated = true;
       self.ui.expanded.slide.set(1.0, self.now, SLIDE);
     }
+    effects.extend(self.seen_view_changed());
+    effects
   }
 
-  /// Closes the pane; false if it was not open.
-  pub(crate) fn close_expanded(&mut self) -> bool {
+  /// Closes the pane; `None` if it was not open.
+  pub(crate) fn close_expanded(&mut self) -> Option<Vec<Effect>> {
     if !self.ui.expanded.open {
-      return false;
+      return None;
     }
     self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = false;
@@ -135,7 +176,7 @@ impl App {
       self.ui.expanded.slide.set(0.0, self.now, SLIDE);
     }
     self.expanded_settled(self.now);
-    true
+    Some(self.seen_view_changed())
   }
 
   /// The current track is gone (queue emptied, playback stopped): the pane closes at once, without the fall, so that it
@@ -146,6 +187,7 @@ impl App {
     }
     self.ui.expanded = ExpandedPlayer {
       release: true,
+      view: self.ui.expanded.view,
       ..ExpandedPlayer::default()
     };
     self.expanded_settled(self.now);
@@ -158,18 +200,47 @@ impl App {
     }
     self.ui.expanded.release = false;
     let keep = self.wanted_images();
-    self.images.release_size(SIZE_HERO, &keep);
+    self.images.release_full(&keep);
   }
 }
 
-/// Side of the square cover: what is left of the window once the title bar, the collapse row, the bottom and the
-/// margins are removed, without exceeding half of the width.
+/// Side of the square cover: what is left of the window once the title bar, the collapse row, the title of the track, the
+/// bottom and the margins are removed, without exceeding half of the width.
 #[must_use]
 pub fn cover_side(window: Size) -> f32 {
-  let bottom = playbar::expanded_bar_height(window);
-  let height = window.height - tokens::shell::TITLEBAR_HEIGHT - TOP_ROW - bottom - 2.0 * GAP;
+  let around = tokens::shell::TITLEBAR_HEIGHT
+    + TOP_ROW
+    + META_GAP
+    + playbar::EXPANDED_META_HEIGHT
+    + playbar::expanded_bar_height(window)
+    + GAP;
   let width = (window.width - 3.0 * GAP) / 2.0;
-  height.min(width).clamp(COVER_MIN, COVER_MAX)
+  (window.height - around)
+    .min(width)
+    .clamp(COVER_MIN, COVER_MAX)
+}
+
+/// Size of the views beside a cover of `side`: what it leaves of the width, up to their maximum, and its height.
+fn view_size(window: Size, side: f32) -> Size {
+  let height = if side < SHORT_SIDE {
+    side + META_GAP + playbar::EXPANDED_META_HEIGHT
+  } else {
+    side
+  };
+  Size::new(
+    (window.width - side - 4.0 * GAP).clamp(COVER_MIN, VIEW_MAX_WIDTH),
+    height,
+  )
+}
+
+/// Width and height the lines of the lyrics have in the pane: the views without their tabs and the commands.
+#[must_use]
+pub fn lyrics_area(window: Size) -> (f32, f32) {
+  let view = view_size(window, cover_side(window));
+  (
+    view.width - 2.0 * (rp::PADDING_SIDE + rp::LYRICS_PADDING_X),
+    view.height - tokens::sidebar::TAB_HEIGHT - rp::BUTTON - 2.0 * rp::GAP,
+  )
 }
 
 fn background(app: &App) -> Element<'_, Message> {
@@ -187,12 +258,20 @@ fn background(app: &App) -> Element<'_, Message> {
       .height(Fill)
       .into();
   }
-  let body = app.theme_fade.body.value(app.now);
-  container(space())
-    .width(Fill)
-    .height(Fill)
-    .style(move |_| container::Style::default().background(body))
-    .into()
+  let body = app.theme.theme.palette().background;
+  let flat = |color: Color| {
+    container(space())
+      .width(Fill)
+      .height(Fill)
+      .style(move |_| container::Style::default().background(color))
+  };
+  let mut layers = stack![flat(body)].width(Fill).height(Fill);
+  if let Some(colors) =
+    backdrop::layer_image(&app.visuals.immersive_bg, ContentFit::Cover, 1.0 - VEIL)
+  {
+    layers = layers.push(colors);
+  }
+  layers.into()
 }
 
 fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
@@ -205,7 +284,7 @@ fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
     .and_then(|url| {
       app
         .images
-        .get(&ImageKey::new(&url, SIZE_HERO))
+        .full(&url, app.expanded_cover_size())
         .or_else(|| app.images.get(&ImageKey::new(&url, SIZE_CARD)))
         .cloned()
     });
@@ -239,36 +318,51 @@ fn cover<'a>(app: &App, c: Roles, side: f32) -> Element<'a, Message> {
     .into()
 }
 
-fn queue<'a>(app: &'a App, c: Roles, width: f32) -> Element<'a, Message> {
-  let immersive = app.immersive_active();
-  let panel_alpha = app.immersive_panel_alpha();
-  container(queue_panel::list(app, c, true))
-    .width(width)
-    .height(Fill)
-    .clip(true)
-    .style(move |_| {
-      let style = container::Style::default();
-      if immersive {
-        style
-          .background(Color {
-            a: panel_alpha,
-            ..c.high
-          })
-          .border(border::Border {
-            color: Color {
-              a: 0.08,
-              ..c.on_surface
-            },
-            width: 1.0,
-            radius: tokens::radius::XL.into(),
-          })
-      } else {
-        style
-          .background(Background::Color(c.high))
-          .border(border::rounded(tokens::radius::XL))
-      }
-    })
-    .into()
+/// Views of the pane, in the order of their tabs.
+const VIEWS: [(&str, SidePanel, &str); 4] = [
+  ("expanded-tab-next", SidePanel::Next, "Next up"),
+  ("expanded-tab-lyrics", SidePanel::Lyrics, "Lyrics"),
+  ("expanded-tab-sound", SidePanel::Sound, "Sound"),
+  ("expanded-tab-jam", SidePanel::Jam, "Jam"),
+];
+
+/// The four views behind their tabs, on the background of the pane.
+fn views<'a>(app: &'a App, c: Roles, size: Size) -> Element<'a, Message> {
+  let shown = if app.ui.expanded.open {
+    app.seen_view()
+  } else {
+    app.ui.expanded.view
+  };
+  let tabs = VIEWS.into_iter().map(|(name, view, label)| {
+    let message = Message::Ui(UiMessage::Side(view));
+    named(
+      name,
+      super::queue_panel::tab(c, app.i18n.t(label), shown == view, message),
+    )
+  });
+  // One row whatever the names, level with the cover: too long for a small window, the wheel moves it.
+  let tabs = scrollable(container(Row::with_children(tabs)).padding([0.0, rp::TABS_INSET]))
+    .direction(Direction::Horizontal(Scrollbar::hidden()));
+  let tabs = turned_wheel(tabs);
+  let lyrics = shown == SidePanel::Lyrics;
+  let actions = (lyrics && app.lyrics.lyrics.is_some()).then(|| {
+    container(right_panel::lyrics_actions(app))
+      .padding([0.0, rp::PADDING_SIDE + rp::LYRICS_PADDING_X])
+  });
+  // Falling, the lyrics are already laid out for the column.
+  let content = if lyrics && !app.ui.expanded.open {
+    space().height(Fill).into()
+  } else {
+    right_panel::view_content(app, shown)
+  };
+  let body = column![tabs].push(actions).push(content).spacing(rp::GAP);
+  named(
+    "expanded-views",
+    container(body)
+      .width(size.width)
+      .height(size.height)
+      .clip(true),
+  )
 }
 
 /// The pane, or `None` when it is hidden, without a track, or in compact mode.
@@ -280,41 +374,19 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
   let c = Roles::of(app);
   let window = app.window.size.unwrap_or(DEFAULT_WINDOW);
   let side = cover_side(window);
-  // Too narrow for the pills: their row scrolls, the chevron and the pin stay.
-  // The scrollbar gets its own space, under the pills.
-  let thin = Scrollbar::new().width(2).scroller_width(2).spacing(2);
-  let pills = scrollable(audio_window::track_pills(app))
-    .direction(Direction::Horizontal(thin))
-    .width(Shrink);
-  // A jam shares the sound: nothing is kept there.
-  let pin = app.jam.is_none().then(|| playbar::track_pin_button(app));
-  let top = container(
-    row![
-      playbar::collapse_button(app),
-      container(turned_wheel(pills)).center_x(Fill)
-    ]
-    .extend(pin)
-    .spacing(GAP / 2.0)
-    .align_y(Vertical::Center),
-  )
-  .padding(Padding::from([0.0, GAP]))
-  .center_y(TOP_ROW)
-  .width(Fill);
-  // Cover and queue side by side, the pair centered: the queue takes what the cover leaves, up to its maximum.
-  let queue_width = (window.width - side - 4.0 * GAP).clamp(COVER_MIN, QUEUE_MAX_WIDTH);
+  let top = container(playbar::collapse_button(app))
+    .padding(Padding::from([0.0, GAP]))
+    .center_y(TOP_ROW)
+    .width(Fill);
+  // Side by side, their tops on the same line, the pair centered.
+  let left = column![cover(app, c, side), playbar::expanded_meta(app, side)].spacing(META_GAP);
   let body = container(
-    row![cover(app, c, side), queue(app, c, queue_width)]
+    row![left, views(app, c, view_size(window, side))]
       .spacing(GAP * 1.5)
-      .align_y(Vertical::Center),
+      .align_y(Vertical::Top),
   )
-  .center_x(Fill)
-  .padding(Padding {
-    right: GAP,
-    bottom: GAP,
-    left: GAP,
-    ..Padding::ZERO
-  })
-  .height(Fill);
+  .center(Fill)
+  .padding([0.0, GAP]);
   let bottom =
     mouse_area(playbar::expanded_bar(app)).on_press(Message::Ui(UiMessage::CollapsePlayer));
   // The pane starts at the top of the window: its background hides the sidebar, its content starts under the title bar.
@@ -346,7 +418,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
 mod tests {
   use crate::app::{App, Message};
   use crate::i18n::I18n;
-  use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO};
+  use crate::images::{ImageKey, SIZE_CARD};
   use crate::settings::NativeSettings;
   use crate::ui::UiMessage;
   use crate::user_data::Track;
@@ -507,7 +579,7 @@ mod tests {
     let mut app = playing();
     let url = app.cover_of(&track()).expect("cover url");
     let small = ImageKey::new(&url, SIZE_CARD);
-    let large = ImageKey::new(&url, SIZE_HERO);
+    let large = ImageKey::new(&url, app.expanded_cover_size());
     assert!(!app.wanted_images().contains(&large));
     ui(&mut app, UiMessage::ExpandPlayer);
     assert!(app.wanted_images().contains(&large));
@@ -520,6 +592,23 @@ mod tests {
       },
     );
     assert!(app.images.get(&large).is_some());
+    // The large cover of the next track frees it.
+    let mut next = track();
+    next.id = Some("next".into());
+    next.thumbnail = Some("https://img/next.jpg".into());
+    app.player.current = Some(next);
+    let other = ImageKey::new("https://img/next.jpg", large.size);
+    assert!(app.wanted_images().contains(&other));
+    let one = crate::images::Decoded {
+      width: 1,
+      height: 1,
+      rgba: vec![0; 4],
+    };
+    app.update(Message::ImageLoaded(other.clone(), Ok(one.into())));
+    assert!(app.images.get(&other).is_some());
+    assert!(app.images.get(&large).is_none(), "one at a time");
+    app.player.current = Some(track());
+    let large = other;
     ui(&mut app, UiMessage::CollapsePlayer);
     app.expanded_settled(app.now);
     assert!(app.images.get(&large).is_none(), "freed on close");
@@ -595,7 +684,7 @@ mod tests {
     let mut app = playing();
     app.window.size = Some(Size::new(1920.0, 1080.0));
     ui(&mut app, UiMessage::ExpandPlayer);
-    let empty = click_pane(&app, Point::new(400.0, 960.0));
+    let empty = click_pane(&app, Point::new(400.0, 1040.0));
     assert!(
       empty
         .iter()
@@ -618,7 +707,6 @@ mod tests {
     let mut app = playing();
     app.window.size = Some(Size::new(1920.0, 1080.0));
     ui(&mut app, UiMessage::ExpandPlayer);
-    // Left of the pills of the track, which hold the middle of the row.
     let chevron = Point::new(super::GAP + 16.0, 60.0);
     let messages = click_pane(&app, chevron);
     assert!(

@@ -38,7 +38,7 @@ pub const TUNE: &str = "\u{f00f}";
 pub const VOLUME_UP: &str = "\u{f010}";
 pub const VOLUME_OFF: &str = "\u{f011}";
 pub const SETTINGS: &str = "\u{f012}";
-/// App logo, default icon `02-editor.svg`, original colors.
+/// A house. The logo of Riff is only at the top of the window.
 pub const HOME: &str = "\u{f013}";
 pub const HISTORY: &str = "\u{f014}";
 pub const ALBUM: &str = "\u{f015}";
@@ -68,7 +68,6 @@ pub const MORE: &str = "\u{f024}";
 /// Image of the track rows (`btn-row-art`).
 pub const IMAGE: &str = "\u{f025}";
 pub const SECTION_FOR_YOU: &str = "\u{f026}";
-pub const SECTION_HOME: &str = "\u{f027}";
 pub const SECTION_TRENDING: &str = "\u{f028}";
 pub const SECTION_ARTISTS: &str = "\u{f029}";
 /// "Radio" badge of the sidebar banner.
@@ -139,11 +138,11 @@ pub const CTX_FAV: &str = "\u{f0c0}";
 pub const CTX_FAV_FILLED: &str = "\u{f0c1}";
 pub const CTX_PLAYLIST: &str = "\u{f0c2}";
 pub const CTX_QUEUE: &str = "\u{f0c3}";
-pub const CTX_PIN: &str = "\u{f0c4}";
-pub const CTX_PIN_FILLED: &str = "\u{f0c5}";
+/// Arrows of a row of cards.
+pub const ROW_BACK: &str = "\u{f0c4}";
+pub const ROW_FORWARD: &str = "\u{f0c5}";
 pub const CTX_SHARE: &str = "\u{f0c6}";
 pub const CTX_DOWNLOAD: &str = "\u{f0c7}";
-pub const CTX_BANNER: &str = "\u{f0c8}";
 pub const CTX_RENAME: &str = "\u{f0c9}";
 pub const CTX_TRASH: &str = "\u{f0ca}";
 pub const CTX_X: &str = "\u{f0cb}";
@@ -163,8 +162,6 @@ pub const SET_CLOSE: &str = "\u{f0ea}";
 pub const SET_ARROW: &str = "\u{f0eb}";
 /// "Jam" button of the playbar.
 pub const JAM: &str = "\u{f0ec}";
-/// Private listening: in the playbar while it is on, and in the menu of the track.
-pub const PRIVATE: &str = "\u{f0ed}";
 /// Only Material Symbols glyph: audio presets at the bottom of the sidebar.
 pub const DISCOVER_TUNE: &str = "\u{e018}";
 /// Size of the `discover_tune` glyph in Riff, in CSS pixels.
@@ -209,12 +206,7 @@ const SPECS: &[Spec] = &[
   spec!(VOLUME_UP, "volume", 18.0),
   spec!(VOLUME_OFF, "volume-muted", 18.0),
   spec!(SETTINGS, "nav-settings", 20.0),
-  Spec {
-    key: HOME,
-    svg: include_bytes!("../../assets/icons/nav-home.svg"),
-    px: 48.0,
-    tinted: false,
-  },
+  spec!(HOME, "sp-quick", 20.0),
   spec!(HISTORY, "nav-history", 20.0),
   spec!(ALBUM, "nav-albums", 20.0),
   spec!(FOLDER, "nav-local", 20.0),
@@ -234,7 +226,6 @@ const SPECS: &[Spec] = &[
   spec!(MORE, "row-more", 16.0),
   spec!(IMAGE, "row-art", 16.0),
   spec!(SECTION_FOR_YOU, "sp-made", 20.0),
-  spec!(SECTION_HOME, "sp-quick", 20.0),
   spec!(SECTION_TRENDING, "sp-trend", 20.0),
   spec!(SECTION_ARTISTS, "sp-artists", 20.0),
   spec!(RADIO, "radio", 14.0),
@@ -276,11 +267,10 @@ const SPECS: &[Spec] = &[
   spec!(CTX_FAV_FILLED, "ctx-fav-filled", 20.0),
   spec!(CTX_PLAYLIST, "ctx-playlist", 20.0),
   spec!(CTX_QUEUE, "ctx-queue", 20.0),
-  spec!(CTX_PIN, "ctx-pin", 20.0),
-  spec!(CTX_PIN_FILLED, "ctx-pin-filled", 20.0),
+  spec!(ROW_BACK, "row-back", 20.0),
+  spec!(ROW_FORWARD, "row-forward", 20.0),
   spec!(CTX_SHARE, "ctx-share", 20.0),
   spec!(CTX_DOWNLOAD, "ctx-download", 20.0),
-  spec!(CTX_BANNER, "ctx-banner", 20.0),
   spec!(CTX_RENAME, "ctx-rename", 20.0),
   spec!(CTX_TRASH, "ctx-trash", 20.0),
   spec!(CTX_X, "ctx-x", 20.0),
@@ -298,7 +288,6 @@ const SPECS: &[Spec] = &[
   spec!(SET_CLOSE, "set-close", 18.0),
   spec!(SET_ARROW, "set-arrow", 18.0),
   spec!(JAM, "jam", 18.0),
-  spec!(PRIVATE, "private", 18.0),
   Spec {
     key: PROMO_SPOTIFY,
     svg: include_bytes!("../../assets/icons/promo-spotify.svg"),

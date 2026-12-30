@@ -420,22 +420,16 @@ mod tests {
   }
 
   /// Labels of the track menu (`App::track_menu`).
-  const TRACK_LABELS: [&str; 22] = [
+  const TRACK_LABELS: [&str; 16] = [
     "Favorite",
     "Remove from Favorites",
     "Add to playlist",
     "Add to queue",
-    "Pin to sidebar",
-    "Unpin from sidebar",
     "Start radio",
     "Play next",
-    "Pin to top",
-    "Unpin",
     "Choose another version",
     "Share link",
     "Download",
-    "Change banner",
-    "Rename track",
     "Remove from playlist",
     "Remove from queue",
     "Remove from Riff",

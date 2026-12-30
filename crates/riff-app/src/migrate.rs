@@ -24,9 +24,7 @@ pub fn user_data_v2(data: &mut UserData) -> bool {
   let platform = data.platform.clone();
   let mut changed = merge_tracks(&mut data.favorites, &platform, merge_favorite);
   changed |= merge_tracks(&mut data.history, &platform, merge_played);
-  changed |= merge_tracks(&mut data.sidebar_pinned_tracks, &platform, fill_from);
   changed |= merge_search_history(&mut data.search_history);
-  changed |= normalize_pins(&mut data.pinned_tracks);
   changed |= rekey(&mut data.track_renames, newest);
   changed |= rekey(&mut data.track_trims, newest);
   changed |= purge_inherited_bans(data);
@@ -174,31 +172,6 @@ fn merge_search_history(entries: &mut Vec<SearchEntry>) -> bool {
   changed || entries.len() != before
 }
 
-/// Pinned IDs of each scope renamed, then deduplicated (the first stays). Anything that is not a list of strings
-/// is left as is.
-fn normalize_pins(pins: &mut Map<String, Value>) -> bool {
-  let mut changed = false;
-  for ids in pins.values_mut() {
-    let Value::Array(ids) = ids else {
-      continue;
-    };
-    let before = ids.len();
-    let mut seen = HashSet::with_capacity(before);
-    ids.retain_mut(|id| {
-      let Value::String(text) = id else {
-        return true;
-      };
-      if let Some(new) = renamed(text) {
-        *text = new;
-        changed = true;
-      }
-      seen.insert(text.clone())
-    });
-    changed |= ids.len() != before;
-  }
-  changed
-}
-
 /// Renames the `youtube:<video id>` keys. A collision is settled by `resolve(ytmusic value, youtube value)`.
 fn rekey(map: &mut Map<String, Value>, resolve: fn(Value, Value) -> Value) -> bool {
   if !map.keys().any(|key| renamed(key).is_some()) {
@@ -340,12 +313,8 @@ mod tests {
   }
 
   #[test]
-  fn sidebar_pins_and_search_history_are_deduplicated() {
+  fn the_search_history_is_deduplicated() {
     let mut data = data_of(&json!({
-      "sidebarPinnedTracks": [
-        { "id": A, "platform": "youtube", "title": "First" },
-        { "id": A, "platform": "ytmusic", "title": "Second", "album": "Al" },
-      ],
       "searchHistory": [
         { "kind": "track", "key": key("t:youtube", A), "title": "x" },
         { "kind": "query", "key": "q:abc" },
@@ -356,12 +325,6 @@ mod tests {
       ],
     }));
     assert!(user_data_v2(&mut data));
-    assert_eq!(data.sidebar_pinned_tracks.len(), 1);
-    assert_eq!(
-      data.sidebar_pinned_tracks[0].title.as_deref(),
-      Some("First")
-    );
-    assert_eq!(data.sidebar_pinned_tracks[0].album.as_deref(), Some("Al"));
     let keys: Vec<_> = data
       .search_history
       .iter()
@@ -378,24 +341,6 @@ mod tests {
       ]
     );
     assert_eq!(data.search_history[0].title.as_deref(), Some("x"));
-  }
-
-  #[test]
-  fn pinned_ids_are_normalized_and_deduplicated() {
-    let mut data = data_of(&json!({ "pinnedTracks": {
-      "favorites": [key("youtube", A), key("ytmusic", A), "local:x", 5, key("youtube", B)],
-      "pl:1": "not a list",
-      "pl:2": [key("ytmusic", B)],
-    }}));
-    assert!(user_data_v2(&mut data));
-    assert_eq!(
-      Value::Object(data.pinned_tracks),
-      json!({
-        "favorites": [key("ytmusic", A), "local:x", 5, key("ytmusic", B)],
-        "pl:1": "not a list",
-        "pl:2": [key("ytmusic", B)],
-      })
-    );
   }
 
   #[test]
@@ -598,7 +543,7 @@ mod tests {
     assert!(!data.mix_feedback.contains_key("dislikedArtists"));
     assert!(!data.mix_feedback.contains_key("dislikedTracks"));
     assert_eq!(
-      Value::Object(data.pinned_tracks.clone()),
+      data.extra["pinnedTracks"],
       json!({ "favorites": { "a": key("youtube", A) }, "pl:1": null, "pl:2": [null, [key("youtube", A)]] })
     );
     assert_eq!(

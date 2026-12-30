@@ -275,9 +275,6 @@ pub fn discord_line(app: &App) -> Option<String> {
 /// "Show when paused" is on. `start`: see [`discord_start`]. `line`: see [`discord_line`].
 #[must_use]
 pub fn discord_info(app: &App, start: i64, line: Option<&str>) -> Option<Value> {
-  if app.private() {
-    return None;
-  }
   let track = app.player.current.as_ref()?;
   let settings = &app.settings;
   let paused_label = discord_paused_label(app);

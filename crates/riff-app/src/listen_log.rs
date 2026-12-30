@@ -9,9 +9,7 @@ use crate::blind_test::is_masked;
 use crate::clock::Clock;
 use crate::library::split_artists;
 use crate::listen_stats::{Heard, ListenStats};
-use crate::loudness;
 use crate::past_listens::{self, Past, Translated, name_key};
-use crate::screens::Screen;
 use crate::user_data::Track;
 use riff_core::backup;
 use riff_core::persist::{self, Loaded, MAX_FILE_BYTES, Store, Written, parse_object};
@@ -1696,8 +1694,6 @@ pub struct Unread {
   cleared: bool,
   /// Left open by a stop that closed nothing.
   recovered: Option<OpenListen>,
-  /// Private listening is on: what was left open goes unnoted.
-  private: bool,
   /// Signed out since: what the read brings of these sources is gone.
   forgotten: Vec<Source>,
 }
@@ -1710,9 +1706,7 @@ impl Unread {
       log.clear();
     } else if let Some((listen, info)) = self.recovered.as_ref().and_then(OpenListen::closed) {
       recovered = Some(listen.start.ms);
-      if !self.private {
-        log.push(listen, info);
-      }
+      log.push(listen, info);
     }
     for source in self.forgotten {
       log.forget(source);
@@ -1866,10 +1860,9 @@ impl App {
   }
 
   pub(crate) fn listen_log_read(&mut self, read: Read) -> Vec<Effect> {
-    let Some(mut unread) = self.journal.unread.take() else {
+    let Some(unread) = self.journal.unread.take() else {
       return Vec::new();
     };
-    unread.private = self.settings.private_listening;
     let changed = read.dirty || !unread.waiting.is_empty() || unread.cleared;
     let (log, recovered) = unread.join(read.log);
     self.journal.log = Arc::new(log);
@@ -1898,104 +1891,7 @@ impl App {
     )))
   }
 
-  /// What the current playback does is noted nowhere: private listening is on, or was while it played.
-  #[must_use]
-  pub fn private(&self) -> bool {
-    self.settings.private_listening || self.player.private
-  }
-
-  /// The playback under way stays private to its end, whichever way the switch goes. Turned on, it also takes
-  /// back what that playback already left.
-  pub(crate) fn set_private(&mut self, on: bool) -> Vec<Effect> {
-    if on == self.settings.private_listening {
-      return Vec::new();
-    }
-    self.settings.private_listening = on;
-    // What the account is being asked for is dropped, whatever the switch does next.
-    if on {
-      let reads = &mut self.ui.manage.youtube.reads;
-      if let Some(opening) = &mut reads.opening {
-        opening.private = true;
-      }
-      reads.proposed.take_if(|proposed| proposed.token.is_none());
-    }
-    self.taste_private();
-    let over = self
-      .listen
-      .as_ref()
-      .is_some_and(|listen| listen.generation == self.player.track_gen && listen.over);
-    let mut effects = Vec::new();
-    if self.player.current.is_some() && !over {
-      self.player.private = true;
-      if on {
-        effects = self.forget_playback();
-      }
-    }
-    effects.extend(self.save_settings());
-    effects
-  }
-
-  /// Out of the history, the statistics, the month figures and the levels.
-  fn forget_playback(&mut self) -> Vec<Effect> {
-    let Some(track) = self.player.current.clone() else {
-      return Vec::new();
-    };
-    let generation = self.player.track_gen;
-    let platform = self.data.platform.clone();
-    let mut effects = Vec::new();
-    if let Some((_, older)) = self
-      .history_added
-      .take_if(|(added, _)| *added == generation)
-    {
-      self.data.forget_played(&track, older);
-      self.entered_rows(Screen::History);
-      effects.push(self.data_changed());
-    }
-    let mut counted = (None, None);
-    if let Some(listen) = self
-      .listen
-      .as_mut()
-      .filter(|listen| listen.generation == generation)
-    {
-      counted = (listen.stat_before.take(), listen.month.take());
-      listen.forget();
-      listen.private = true;
-      listen.done = true;
-    }
-    if let Some(before) = counted.0 {
-      self.stats.put_back(&track.canonical_id(&platform), before);
-      effects.push(self.stats_write());
-    }
-    if let Some((month, plays, seconds)) = counted.1 {
-      self
-        .months
-        .take_back(&track, &platform, plays, seconds, month);
-      effects.push(self.months_write());
-    }
-    // The level of this track, and of the one prepared to follow it.
-    let mut forgotten = false;
-    let prepared = self.ahead.as_ref().map(|ahead| &ahead.track);
-    for key in [Some(&track), prepared]
-      .into_iter()
-      .flatten()
-      .map(|track| loudness::key_of(track, &platform))
-      .collect::<Vec<_>>()
-    {
-      forgotten |= self.loudness.forget(&key);
-      self.unmeasured.insert(key);
-    }
-    if forgotten {
-      effects.push(self.loudness_write());
-    }
-    effects.extend(self.neighbours_forget(&track));
-    self.ui.manage.lastfm.scrobble = crate::manage::ScrobbleState::default();
-    if self.screen == Screen::Listening {
-      self.refresh_listening();
-    }
-    effects
-  }
-
-  /// The one way into the log, for a playback that was not private.
+  /// The one way into the log.
   pub(crate) fn log_listen(&mut self, heard: &Heard, end: End) -> Vec<Effect> {
     let Some((mut listen, info)) = noted(heard, &self.data.platform) else {
       return Vec::new();
@@ -2139,13 +2035,7 @@ impl App {
       None => self.journal.touched || !self.journal.log.listens.is_empty(),
     };
     to_write.then(|| {
-      let unread = unread.map(|unread| {
-        let unread = Unread {
-          private: self.settings.private_listening,
-          ..unread.clone()
-        };
-        Box::new((self.read_job(), unread))
-      });
+      let unread = unread.map(|unread| Box::new((self.read_job(), unread.clone())));
       let mut job = CloseJob::new(
         riff_core::paths::resolve_data_dir(),
         Arc::clone(&self.journal.log),

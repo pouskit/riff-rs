@@ -15,7 +15,7 @@ use super::playbar::PROFILES;
 use super::search::{AlbumCard, album_card, albums_strip};
 use super::window_frame::overlay;
 use crate::app::{App, DEFAULT_WINDOW, Message};
-use crate::images::{ImageKey, SIZE_HERO};
+use crate::images::{ImageKey, SIZE_BANNER};
 use crate::motion;
 use crate::theme::tokens::artist as metrics;
 use crate::theme::tokens::search_results as card;
@@ -340,7 +340,7 @@ fn hero<'a>(app: &'a App, roles: Roles, size: Size) -> Element<'a, Message> {
     .artist
     .banner
     .as_deref()
-    .map(|url| ImageKey::new(url, SIZE_HERO));
+    .map(|url| ImageKey::new(url, SIZE_BANNER));
   if let Some(key) = key
     && let Some(handle) = app.images.get(&key)
   {
@@ -423,7 +423,12 @@ fn header<'a>(
 }
 
 /// `.artist-tracks-toggle` : texte de 14 px (600), `on-surface` au survol.
-fn toggle<'a>(app: &App, roles: Roles, label: &str, message: UiMessage) -> Element<'a, Message> {
+pub(super) fn toggle<'a>(
+  app: &App,
+  roles: Roles,
+  label: &str,
+  message: UiMessage,
+) -> Element<'a, Message> {
   let message = ui(message);
   let widget = button(
     text(app.i18n.t(label))
@@ -705,6 +710,7 @@ fn shelf<'a>(app: &'a App, roles: Roles, shelf: ArtistShelf, width: f32) -> Elem
     let strip = albums_strip(
       app,
       roles,
+      format!("{shelf:?}"),
       count,
       artist.strips[shelf as usize],
       move |offset| ui(UiMessage::ArtistStripScrolled(shelf, offset)),

@@ -298,10 +298,6 @@ fn the_sort_of_the_playlists_does_not_apply_to_a_smart_one() {
   assert_eq!(app.ui.playlist_order, [0, 1]);
   let queue = app.playlist_queue("liked");
   assert_eq!(queue[0].id.as_deref(), Some("a"));
-  // Pinned to the top still counts.
-  app.data.toggle_pin("pl:liked", &track("b"));
-  app.refresh_orders();
-  assert_eq!(app.ui.playlist_order, [1, 0]);
 }
 
 #[test]

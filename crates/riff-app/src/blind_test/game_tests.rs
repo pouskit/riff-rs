@@ -399,7 +399,6 @@ fn a_whole_game_and_every_refused_action_keep_the_data_as_it_was() {
       TrackCommand::ChooseVersion,
       TrackCommand::StartRadio,
       TrackCommand::BlockTrack,
-      TrackCommand::Rename,
     ] {
       let refused = app.update(Message::Ui(UiMessage::CurrentCommand(command)));
       assert!(toasted(&refused, UNAVAILABLE), "{refused:?}");

@@ -1,4 +1,4 @@
-//! Sound settings: effects, equalizer, HQ, presets and audio output. The view is in `screens/audio_window.rs`.
+//! Sound settings: effects, equalizer, HQ, presets and audio output. The views are in `screens/sound_panel.rs`.
 
 use crate::app::{App, Effect};
 use crate::settings::LegacyStorage;
@@ -1015,15 +1015,7 @@ impl App {
   /// Messages of the audio window.
   pub fn update_audio(&mut self, message: AudioMessage) -> Vec<Effect> {
     match message {
-      AudioMessage::Open => {
-        let mut effects = self.open_modal(crate::ui::Modal::Audio);
-        if self.overlay_motion.enabled {
-          self.now = Instant::now();
-          self.ui.audio.motion.open(self.now);
-        }
-        effects.push(Effect::ListSettingsDevices);
-        effects
-      }
+      AudioMessage::Open => self.open_sound(),
       AudioMessage::Tab(tab) => {
         // Clicking the already active tab changes no class: `audioPanelIn` does not replay.
         if self.overlay_motion.enabled && tab != self.ui.audio.tab {
@@ -1208,23 +1200,26 @@ impl App {
     self.sleep_pause()
   }
 
-  /// An animation of the audio window requests the next frame: card, panel, or timer point (endless while it is shown).
+  /// The Sleep settings are on screen.
+  fn sleep_shown(&self) -> bool {
+    self.sound_shown()
+      && self.ui.audio.tab == AudioTab::Sleep
+      && !self.lyrics.tvk_open
+      && !self.compact_layout()
+  }
+
+  /// An animation of the sound settings requests the next frame: card, panel, or timer point (endless while it is shown).
   #[must_use]
   pub fn audio_animating(&self) -> bool {
     let audio = &self.ui.audio;
     audio.motion.running(self.now)
-      || (self.ui.modal == Some(crate::ui::Modal::Audio)
-        && audio.tab == AudioTab::Sleep
-        && audio.sleep != SleepTimer::Off
-        && audio.motion.dot_started())
+      || (self.sleep_shown() && audio.sleep != SleepTimer::Off && audio.motion.dot_started())
   }
 
-  /// The countdown is shown only in the Sleep tab of the audio window.
+  /// The countdown is shown only in the Sleep tab.
   #[must_use]
   pub fn sleep_countdown_visible(&self) -> bool {
-    self.ui.modal == Some(crate::ui::Modal::Audio)
-      && self.ui.audio.tab == AudioTab::Sleep
-      && matches!(self.ui.audio.sleep, SleepTimer::Minutes { .. })
+    self.sleep_shown() && matches!(self.ui.audio.sleep, SleepTimer::Minutes { .. })
   }
 }
 
@@ -1792,13 +1787,17 @@ mod tests {
   }
 
   #[test]
-  fn opening_the_window_lists_the_devices() {
+  fn the_audio_window_opens_even_over_the_settings_window() {
+    use crate::screens::Screen;
     let mut app = app();
+    app.update(Message::Navigate(Screen::Settings));
     let effects = send(&mut app, AudioMessage::Open);
     assert!(effects.contains(&Effect::ListSettingsDevices));
-    assert_eq!(app.ui.modal, Some(crate::ui::Modal::Audio));
+    assert!(app.sound_window_open());
+    assert_eq!(app.screen, Screen::Settings);
     app.update(Message::Escape);
-    assert_eq!(app.ui.modal, None);
+    assert!(!app.sound_window_open());
+    assert_eq!(app.screen, Screen::Settings, "one window at a time");
   }
 
   fn toast_text(effects: &[Effect]) -> Option<&str> {

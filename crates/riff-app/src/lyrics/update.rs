@@ -11,7 +11,7 @@ use super::tvk::{self, TvkMessage};
 use crate::app::{App, Effect};
 use crate::jam::protocol::Op;
 use crate::theme::tokens;
-use crate::ui::{ListId, ReplyTag, SidePanel};
+use crate::ui::{ListId, Modal, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
 use crate::visuals::viz::{self, FREQ_BINS};
 use crate::widgets::toast::ToastKind;
@@ -253,6 +253,11 @@ impl App {
   /// Width and height of the lyrics area.
   fn lyric_zone(&self) -> (f32, f32) {
     let window = self.window.size.unwrap_or(crate::app::DEFAULT_WINDOW);
+    let line = tokens::css(LINE_PADDING_X) * 2.0;
+    if !self.lyrics.tvk_open && self.expanded_open() {
+      let (width, height) = crate::screens::expanded_player::lyrics_area(window);
+      return ((width - line).max(40.0), height.max(60.0));
+    }
     if self.lyrics.tvk_open {
       let geometry = tvk::geometry(window);
       return (
@@ -337,9 +342,43 @@ impl App {
       .is_some_and(|size| size.width < tokens::right_panel::DOCK_MIN_WINDOW)
   }
 
-  /// The view of the right column on screen, `Closed` without a current track. It stays under `.tv-karaoke`.
+  /// The view the user has in front of them: a tab of the expanded player, or the right column.
+  #[must_use]
+  pub fn seen_view(&self) -> SidePanel {
+    if !self.expanded_open() {
+      return self.side_shown();
+    }
+    match self.ui.expanded.view {
+      // Their words would give the answer away.
+      SidePanel::Lyrics if self.blind_active() => SidePanel::Next,
+      view => view,
+    }
+  }
+
+  /// The view of the right column on screen. It stays under `.tv-karaoke`. Never beside the audio window, even when a
+  /// track starts or the window widens under it.
   #[must_use]
   pub fn side_shown(&self) -> SidePanel {
+    if self.sound_window_open() {
+      return SidePanel::Closed;
+    }
+    self.ui.side_tool.unwrap_or_else(|| self.side_kept())
+  }
+
+  /// The audio window is open over the page.
+  #[must_use]
+  pub fn sound_window_open(&self) -> bool {
+    self.ui.modal == Some(Modal::Audio)
+  }
+
+  /// The sound settings are on screen: in their window, or in the tab of the expanded player.
+  #[must_use]
+  pub fn sound_shown(&self) -> bool {
+    self.sound_window_open() || self.seen_view() == SidePanel::Sound
+  }
+
+  /// The view kept in the settings, or opened over a narrow page: `Closed` without a current track.
+  fn side_kept(&self) -> SidePanel {
     let view = if self.player.current.is_none() {
       SidePanel::Closed
     } else if self.panel_floats() {
@@ -361,9 +400,40 @@ impl App {
     self.side_shown() != SidePanel::Closed
   }
 
-  /// Opens `view` in the right column, or closes the column if it already shows it. Nothing without a track.
+  /// Opens `view` in the right column in place of the one it shows, or closes the column if it already shows it.
+  /// Without a track, only `Jam` opens there. `Sound` opens and closes the audio window, which takes the place of the
+  /// column, and leaves it to the next view.
+  /// Over the column, the expanded player has these views and `Sound`: it changes tab and never closes.
   pub(crate) fn toggle_side(&mut self, view: SidePanel) -> Vec<Effect> {
+    if self.expanded_open() {
+      return self.show_expanded_view(view);
+    }
+    if view == SidePanel::Sound {
+      return if self.sound_window_open() {
+        self.close_sound_window()
+      } else {
+        self.open_sound()
+      };
+    }
+    if self.sound_window_open() {
+      let mut effects = self.close_sound_window();
+      if view != self.side_shown() {
+        effects.extend(self.toggle_side(view));
+      }
+      return effects;
+    }
+    let view = if self.side_shown() == view {
+      SidePanel::Closed
+    } else {
+      view
+    };
+    if view == SidePanel::Jam {
+      return self.open_jam_view();
+    }
     if self.player.current.is_none() {
+      if view == SidePanel::Closed {
+        self.ui.side_tool = None;
+      }
       return Vec::new();
     }
     if view == SidePanel::Lyrics
@@ -371,11 +441,14 @@ impl App {
     {
       return refused;
     }
-    let view = if self.side_shown() == view {
-      SidePanel::Closed
-    } else {
-      view
-    };
+    // The lyrics put away by a blind test come back after it: nothing to close under the tool.
+    if self.ui.side_tool.take().is_some() && view == self.side_kept() {
+      return if view == SidePanel::Closed {
+        Vec::new()
+      } else {
+        self.side_opened(view)
+      };
+    }
     let mut effects = Vec::new();
     if self.panel_floats() {
       self.lyrics.side_over = view;
@@ -383,18 +456,97 @@ impl App {
       self.settings.side_panel = view;
       effects.push(Effect::SaveSettings(Box::new(self.settings.clone())));
     }
-    if view == SidePanel::Closed {
-      return effects;
-    }
-    if view == SidePanel::Next {
-      // Read from its top each time it opens.
-      self.ui.lists.remove(&ListId::Queue);
-    } else {
-      self.relayout();
-      effects.extend(self.snap_lyrics());
-    }
-    effects.extend(self.show_panel_controls());
+    effects.extend(self.side_opened(view));
     effects
+  }
+
+  /// The audio window left: the column it stood for is on screen again, a new widget.
+  pub(crate) fn side_back(&mut self) -> Vec<Effect> {
+    self.side_opened(self.side_shown())
+  }
+
+  /// `view` is a new widget: each one opens at its place.
+  fn side_opened(&mut self, view: SidePanel) -> Vec<Effect> {
+    match view {
+      SidePanel::Next => {
+        // Read from its top each time it opens.
+        self.ui.lists.remove(&ListId::Queue);
+        Vec::new()
+      }
+      SidePanel::Lyrics => {
+        self.relayout();
+        let mut effects: Vec<Effect> = self.snap_lyrics().into_iter().collect();
+        effects.extend(self.show_panel_controls());
+        effects
+      }
+      SidePanel::Jam => {
+        self.jam_name_shown();
+        Vec::new()
+      }
+      SidePanel::Sound => {
+        if self.overlay_motion.enabled {
+          self.now = Instant::now();
+          self.ui.audio.motion.start_dot(self.now);
+        }
+        vec![Effect::ListSettingsDevices]
+      }
+      SidePanel::Closed => Vec::new(),
+    }
+  }
+
+  /// Shows the Jam: in the expanded player when it is open, else in the right column, whatever it showed.
+  pub(crate) fn open_jam_view(&mut self) -> Vec<Effect> {
+    if self.expanded_open() {
+      return self.show_expanded_view(SidePanel::Jam);
+    }
+    let mut effects = self.close_sound_window();
+    self.ui.side_tool = Some(SidePanel::Jam);
+    effects.extend(self.side_opened(SidePanel::Jam));
+    effects
+  }
+
+  /// Shows the sound settings: the tab of the expanded player when it is open, else their window, in place of the right
+  /// column, which comes back as it was when the window closes.
+  pub(crate) fn open_sound(&mut self) -> Vec<Effect> {
+    if self.expanded_open() {
+      return self.show_expanded_view(SidePanel::Sound);
+    }
+    let mut effects = self.open_modal(Modal::Audio);
+    if self.overlay_motion.enabled {
+      self.now = Instant::now();
+      self.ui.audio.motion.open(self.now);
+    }
+    effects.push(Effect::ListSettingsDevices);
+    effects
+  }
+
+  pub(crate) fn close_sound_window(&mut self) -> Vec<Effect> {
+    if self.sound_window_open() {
+      self.close_modal()
+    } else {
+      Vec::new()
+    }
+  }
+
+  /// Another tab of the expanded player. The right column under it stays as it is.
+  fn show_expanded_view(&mut self, view: SidePanel) -> Vec<Effect> {
+    if view == SidePanel::Closed || view == self.ui.expanded.view {
+      return Vec::new();
+    }
+    if view == SidePanel::Lyrics
+      && let Some(refused) = self.blind_unavailable()
+    {
+      return refused;
+    }
+    self.ui.expanded.view = view;
+    self.lyrics.reported_viewport = None;
+    self.side_opened(view)
+  }
+
+  /// The expanded player opened or closed: the view in front is a new widget, and the lyrics have another width.
+  pub(crate) fn seen_view_changed(&mut self) -> Vec<Effect> {
+    self.lyrics.reported_viewport = None;
+    self.side_opened(self.seen_view())
   }
 
   /// The lyrics list is a new widget, at its top: brings it straight to the active line. Without it, a paused track
@@ -426,10 +578,10 @@ impl App {
     )]
   }
 
-  /// The right column shows the lyrics.
+  /// The right column, or the expanded player over it, shows the lyrics.
   #[must_use]
   pub fn panel_visible(&self) -> bool {
-    self.side_shown() == SidePanel::Lyrics
+    self.seen_view() == SidePanel::Lyrics
   }
 
   /// Main window minimized or hidden in the notification area.
@@ -451,10 +603,16 @@ impl App {
       || (self.compact_layout() && self.window.mini_lyrics)
   }
 
-  /// Shaped cover of the playback bar: `m3cEnabled` is false under `body.perf`.
+  /// Shaped cover of the playback bar, when chosen: `m3cEnabled` is false under `body.perf`.
   #[must_use]
   pub fn m3_cover_on(&self) -> bool {
-    !crate::motion::perf()
+    self.settings.visual.animated_cover && !crate::motion::perf()
+  }
+
+  /// Progress bar as a wave, when chosen: `body.no-wavy` is set by `body.perf`. Straight, it is still between two positions.
+  #[must_use]
+  pub fn wavy_progress_on(&self) -> bool {
+    self.settings.visual.wavy_progress && !crate::motion::perf()
   }
 
   /// A visualizer reads the analyzer: otherwise it switches to its small FFT (decision 5).
@@ -476,18 +634,17 @@ impl App {
     self.layers_need_frames() || self.playbar_needs_frames() || self.theme_fade.running(self.now)
   }
 
-  /// The playback bar requests frames: the wave ripples with the clock during playback, and the button
-  /// play/pause or the position tracking has a transition in progress.
+  /// The playback bar requests frames: the wave ripples with the clock during playback and glides to its position, and
+  /// the button play/pause has a transition in progress. A straight line asks for none.
   fn playbar_needs_frames(&self) -> bool {
     if self.is_minimized() {
       return false;
     }
-    // `body.no-wavy` (set by `body.perf`): straight line, the phase is no longer drawn.
-    let wave = !crate::motion::perf()
-      && self.player.current.is_some()
-      && self.playback.is_playing
-      && !self.lyrics.tvk_open;
-    wave || self.playbar_motion.animating(self.now)
+    let motion = &self.playbar_motion;
+    let ripples =
+      self.player.current.is_some() && self.playback.is_playing && !self.lyrics.tvk_open;
+    let wave = self.wavy_progress_on() && (ripples || motion.scrub.settling(self.now));
+    wave || motion.button.animating(self.now)
   }
 
   /// A layer needs the next frame, without the playback bar.
@@ -540,7 +697,6 @@ impl App {
       || self.bars_animating()
       || self.overlay_motion.animating(self.now)
       || self.ui.expanded.running(self.now)
-      || self.ui.jam_panel.motion.running(self.now)
       || self.audio_animating()
       || self.lyrics.tvk_motion.running(self.now)
       || self.lyrics.panel_motion.running(self.now)
@@ -1456,6 +1612,7 @@ mod tests {
   #[test]
   fn the_shape_keeps_frames_until_its_rotation_settles() {
     let mut app = playing(app());
+    app.settings.visual.animated_cover = true;
     assert!(app.animation_needed());
     // The speed approaches are computed on the elapsed time: frames at 60 Hz.
     let start = Instant::now();
@@ -1482,6 +1639,55 @@ mod tests {
   /// the lyrics.
   fn without_shaped_cover() -> MotionGuard {
     MotionGuard::new(false, true)
+  }
+
+  /// Each style of the playback bar is chosen alone, and the two plain ones leave the bar still while the music plays.
+  #[test]
+  fn the_styles_of_the_playback_bar_are_apart_and_the_plain_ones_ask_for_no_frame() {
+    use crate::prefs::SettingsMessage;
+    use crate::prefs_visual::{VisualChoice, VisualMessage};
+    let mut app = with_lyrics(SYNCED);
+    app.settings.side_panel = SidePanel::Closed;
+    app.settings.visual.bar_wave = false;
+    app.visuals.warmup_frames = 0;
+    app.splash = None;
+    app.playback.is_playing = true;
+    let choose = |app: &mut App, key, value: &str| {
+      let message = VisualMessage::Choice(key, value.to_string());
+      let effects = app.update(Message::Settings(SettingsMessage::Visual(message)));
+      let saved = effects.iter().find_map(|effect| match effect {
+        Effect::SaveSettings(settings) => Some(serde_json::to_value(settings).unwrap()),
+        _ => None,
+      });
+      // The next launch reads this file.
+      let read: crate::settings::NativeSettings =
+        serde_json::from_value(saved.expect("written at once")).unwrap();
+      (read.visual.wavy_progress, read.visual.animated_cover)
+    };
+    let shown = |app: &App| (app.wavy_progress_on(), app.m3_cover_on());
+    let (progress, cover) = (VisualChoice::BarProgress, VisualChoice::BarCover);
+    assert_eq!(shown(&app), (false, false), "by default");
+    // Positions arrive, nothing moves between two of them.
+    for seconds in [10, 11] {
+      let position = Duration::from_secs(seconds);
+      app.update(Message::Audio(riff_audio::Event::Position(position)));
+      assert!(!app.playbar_needs_frames() && !app.animation_needed());
+    }
+    assert_eq!(app.scrub_progress(100.0, 50.0), 0.5, "straight to it");
+
+    assert_eq!(choose(&mut app, progress, "wavy"), (true, false));
+    assert_eq!(shown(&app), (true, false));
+    assert!(app.playbar_needs_frames() && !app.layers_need_frames());
+    assert_eq!(choose(&mut app, cover, "animated"), (true, true));
+    assert_eq!(choose(&mut app, progress, "straight"), (false, true));
+    assert_eq!(shown(&app), (false, true));
+    assert!(!app.playbar_needs_frames() && app.layers_need_frames());
+
+    // The performance mode comes first.
+    assert_eq!(choose(&mut app, progress, "wavy"), (true, true));
+    let _guard = without_shaped_cover();
+    assert_eq!(shown(&app), (false, false));
+    assert!(!app.animation_needed());
   }
 
   /// Resets the motion switches when a test ends.
@@ -1528,6 +1734,8 @@ mod tests {
   fn the_performance_mode_stops_the_visualizers_the_wave_and_the_shaped_cover() {
     let mut app = playing(app());
     app.settings.visual.bar_wave = true;
+    app.settings.visual.wavy_progress = true;
+    app.settings.visual.animated_cover = true;
     assert!(app.visualizer_visible() && app.m3_cover_on());
     let start = Instant::now();
     app.animation_tick(start, &[255; FREQ_BINS]);
@@ -1963,6 +2171,127 @@ mod tests {
     assert!(app.panel_shown() && !kept(&app));
     resize(&mut app, 1300.0);
     assert!(!app.panel_shown() && !kept(&app));
+  }
+
+  #[test]
+  fn one_view_replaces_the_other_in_the_same_column() {
+    let mut app = with_lyrics(SYNCED);
+    app.update(Message::WindowResized(Size::new(1920.0, 1080.0)));
+    assert_eq!(app.side_shown(), SidePanel::Lyrics);
+    for view in [SidePanel::Jam, SidePanel::Next] {
+      app.toggle_side(view);
+      assert_eq!(app.side_shown(), view, "one click is enough");
+    }
+    assert_eq!(app.settings.side_panel, SidePanel::Next);
+    // The Jam is never written to disk.
+    assert!(app.toggle_side(SidePanel::Jam).is_empty());
+    assert_eq!(app.settings.side_panel, SidePanel::Next);
+    // The view under it comes back in one click too, without a useless save.
+    assert!(app.toggle_side(SidePanel::Next).is_empty());
+    assert_eq!(app.side_shown(), SidePanel::Next);
+  }
+
+  #[test]
+  fn closing_a_tool_closes_the_column_and_not_only_the_tool() {
+    let mut app = with_lyrics(SYNCED);
+    app.update(Message::WindowResized(Size::new(1920.0, 1080.0)));
+    for close in [SidePanel::Jam, SidePanel::Closed] {
+      app.settings.side_panel = SidePanel::Lyrics;
+      app.toggle_side(SidePanel::Jam);
+      app.toggle_side(close);
+      assert_eq!(app.side_shown(), SidePanel::Closed, "{close:?}");
+      assert_eq!(app.settings.side_panel, SidePanel::Closed);
+    }
+  }
+
+  /// Whatever opens, in whatever order: the window and the column are never on screen together.
+  #[test]
+  fn the_audio_window_and_the_column_take_each_other_s_place() {
+    let mut app = with_lyrics(SYNCED);
+    let apart = |app: &App| !(app.sound_window_open() && app.panel_shown());
+    for width in [1920.0, 1000.0] {
+      app.update(Message::WindowResized(Size::new(width, 900.0)));
+      for view in [SidePanel::Next, SidePanel::Lyrics, SidePanel::Jam] {
+        if app.side_shown() != view {
+          app.toggle_side(view);
+        }
+        assert_eq!(app.side_shown(), view, "{width}");
+        app.toggle_side(SidePanel::Sound);
+        assert!(app.sound_window_open() && !app.panel_shown(), "{width}");
+        app.toggle_side(SidePanel::Sound);
+        assert!(!app.sound_window_open(), "closed");
+        assert_eq!(app.side_shown(), view, "{width}: the column is back");
+        // Its button and that of another view leave the window in one click too.
+        app.toggle_side(SidePanel::Sound);
+        app.toggle_side(view);
+        assert!(!app.sound_window_open(), "{width}: {view:?}");
+        assert_eq!(app.side_shown(), view, "{width}");
+        let other = if view == SidePanel::Next {
+          SidePanel::Lyrics
+        } else {
+          SidePanel::Next
+        };
+        app.toggle_side(SidePanel::Sound);
+        app.toggle_side(other);
+        assert!(!app.sound_window_open() && app.side_shown() == other);
+      }
+      // A closed column stays closed.
+      let shown = app.side_shown();
+      app.toggle_side(shown);
+      app.toggle_side(SidePanel::Sound);
+      app.toggle_side(SidePanel::Sound);
+      assert!(!app.panel_shown(), "{width}");
+    }
+    // A wide window brings its column back, a track opens it: not beside the audio window.
+    app.settings.side_panel = SidePanel::Lyrics;
+    app.toggle_side(SidePanel::Sound);
+    app.update(Message::WindowResized(Size::new(1920.0, 900.0)));
+    assert!(app.sound_window_open() && apart(&app));
+    // Back, a paused track has its lyrics at their line, not at their top.
+    app.lyrics.position = 0.0;
+    app.lyrics.offset = 12.0;
+    app.update(Message::Escape);
+    assert_eq!(app.side_shown(), SidePanel::Lyrics);
+    assert_ne!(app.lyrics.offset, 12.0);
+    app.toggle_side(SidePanel::Sound);
+    let current = app.player.current.take();
+    app.player.current = current;
+    assert!(apart(&app));
+    // Neither under the expanded player.
+    app.update(Message::Ui(crate::ui::UiMessage::ExpandPlayer));
+    assert!(!app.sound_window_open());
+    app.toggle_side(SidePanel::Sound);
+    assert!(!app.sound_window_open() && app.seen_view() == SidePanel::Sound);
+  }
+
+  #[test]
+  fn without_a_track_the_column_only_opens_on_the_jam() {
+    let mut app = app();
+    for view in [SidePanel::Next, SidePanel::Lyrics] {
+      app.toggle_side(view);
+      assert_eq!(app.side_shown(), SidePanel::Closed);
+    }
+    let kept = app.settings.side_panel;
+    app.toggle_side(SidePanel::Sound);
+    assert!(app.sound_window_open());
+    app.toggle_side(SidePanel::Jam);
+    assert_eq!(app.side_shown(), SidePanel::Jam);
+    app.toggle_side(SidePanel::Closed);
+    assert_eq!(app.side_shown(), SidePanel::Closed);
+    assert_eq!(app.settings.side_panel, kept);
+  }
+
+  #[test]
+  fn escape_closes_a_tool_opened_over_a_narrow_page_only() {
+    let mut app = with_lyrics(SYNCED);
+    app.update(Message::WindowResized(Size::new(1000.0, 720.0)));
+    app.toggle_side(SidePanel::Jam);
+    app.update(Message::Escape);
+    assert!(!app.panel_shown());
+    app.update(Message::WindowResized(Size::new(1920.0, 1080.0)));
+    app.toggle_side(SidePanel::Jam);
+    app.update(Message::Escape);
+    assert_eq!(app.side_shown(), SidePanel::Jam);
   }
 
   #[test]

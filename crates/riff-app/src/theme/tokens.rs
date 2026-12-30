@@ -23,12 +23,12 @@ pub mod text {
 
   /// Texte courant : 16 px x `--font-scale` 1,1875 = 19 px CSS.
   pub const BODY: f32 = css(19.0);
-  /// Card title.
-  pub const CARD_TITLE: f32 = css(14.5);
-  /// Card subtitle.
-  pub const SUBTITLE: f32 = css(12.5);
+  /// The three sizes of the home and of Explore, those of the lists too, larger than in Riff: title of a card.
+  pub const CARD_TITLE: f32 = 16.0;
+  /// Everything under a title.
+  pub const SUBTITLE: f32 = 14.0;
   /// Section title (weight 700).
-  pub const SECTION_TITLE: f32 = css(22.0);
+  pub const SECTION_TITLE: f32 = 22.0;
   /// Playbar title (weight 500).
   pub const PLAYBAR_TITLE: f32 = css(16.6);
 }
@@ -138,6 +138,12 @@ pub mod playbar {
   /// Title block of the current track: the track buttons leave before it gets narrower. Twenty characters, and the
   /// like button still there at 1280 px.
   pub const TITLE_ROOM: f32 = 156.0;
+  /// What a narrow bar goes down to: the title, the central column (its buttons touch the times), and the gaps.
+  pub const TITLE_MIN: f32 = 96.0;
+  /// The title once the volume slider has left too.
+  pub const TITLE_LEAST: f32 = 60.0;
+  pub const CENTER_TIGHT: f32 = 250.0;
+  pub const TIGHT_GAP: f32 = 4.0;
   /// `.track-meta` : `gap: 4px; padding-right: 6px`.
   pub const META_GAP: f32 = css(4.0);
   pub const META_PADDING_RIGHT: f32 = css(6.0);
@@ -225,8 +231,8 @@ pub mod right_panel {
   const COVER_MIN_SIDE: f32 = 96.0;
   /// `border-radius: 24px`.
   pub const RADIUS: f32 = css(24.0);
-  /// `padding: 56px 24px 24px`.
-  pub const PADDING_TOP: f32 = css(56.0);
+  /// The tabs start here; 24 px on the sides and at the bottom.
+  pub const PADDING_TOP: f32 = css(12.0);
   pub const PADDING_SIDE: f32 = css(24.0);
   pub const PADDING_BOTTOM: f32 = css(24.0);
   /// `margin-bottom: 10px`.
@@ -249,9 +255,12 @@ pub mod right_panel {
   /// title at 500 follows the artist ratio, same weight (derived).
   pub const TEXT_LINE: f32 = 22.22 / 17.2188;
 
-  /// `.right-panel-header` : `top/left/right: 12px` ; `.right-panel-header-actions` :
+  /// Room on each side of the tabs, of "Sound" and of "Jam".
+  pub const TABS_INSET: f32 = css(12.0);
+  /// `.right-panel-header` : `left/right: 12px`, 8 px under the tabs ; `.right-panel-header-actions` :
   /// `gap: 6px; padding: 5px 10px`.
   pub const HEADER_INSET: f32 = css(12.0);
+  pub const HEADER_TOP: f32 = PADDING_TOP + sidebar::TAB_HEIGHT + GAP + css(8.0);
   pub const HEADER_GAP: f32 = css(6.0);
   pub const HEADER_PADDING_X: f32 = css(10.0);
   pub const HEADER_PADDING_Y: f32 = css(5.0);
@@ -358,8 +367,7 @@ pub mod home {
   /// `.sp-card-title` : `margin-top: 10px`, `.sp-card-sub` : `margin-top: 2px`.
   pub const TITLE_MARGIN: f32 = css(10.0);
   pub const SUB_MARGIN: f32 = css(2.0);
-  /// Title (14.5 px) and subtitle (12.5 px) line height: 180 + 10 + 2 + t + s + 4 =
-  /// 228.79 CSS px measured for `sp-trend-sec`, so t + s = 32.79 px, shared in the same ratio (derived).
+  /// Line height of a title and of what is under it, measured on `sp-trend-sec` (32.79 px for 14.5 + 12.5).
   pub const TEXT_LINE: f32 = 32.79 / (14.5 + 12.5);
   /// Text fade (`.sp-fade`, 28 px) and row edges (`.fade-left/right`, 36 px).
   pub const TEXT_FADE: f32 = css(28.0);
@@ -416,13 +424,18 @@ pub mod home {
   pub const ARTIST_GAP: f32 = css(20.0);
   pub const ARTIST_CIRCLE: f32 = css(156.0);
   pub const ARTIST_NAME_GAP: f32 = css(10.0);
-  pub const ARTIST_NAME_TEXT: f32 = css(14.0);
-  /// `.fav-artist-plays`: `bottom: 10px; padding: 4px 10px; gap: 5px; font-size: 12px`, 10 px icon.
+  pub const ARTIST_NAME_TEXT: f32 = text::CARD_TITLE;
+  /// `.fav-artist-plays`: `bottom: 10px; padding: 4px 10px; gap: 5px`, 10 px icon.
   pub const PLAYS_BOTTOM: f32 = css(10.0);
   pub const PLAYS_PADDING_X: f32 = css(10.0);
   pub const PLAYS_PADDING_Y: f32 = css(4.0);
   pub const PLAYS_GAP: f32 = css(5.0);
-  pub const PLAYS_TEXT: f32 = css(12.0);
+  pub const PLAYS_TEXT: f32 = text::SUBTITLE;
+
+  /// Arrows of a row of cards: 40 px, the size Microsoft asks for, clear of the edge for the focus ring.
+  pub const ARROW: f32 = 40.0;
+  pub const ARROW_ICON: f32 = 20.0;
+  pub const ARROW_INSET: f32 = 8.0;
 
   /// Width under which the import card takes two rows instead of one squeezed line.
   pub const PROMO_STACK_WIDTH: f32 = 900.0;
@@ -432,11 +445,11 @@ pub mod home {
   pub const PROMO_PADDING_Y: f32 = css(16.0);
   pub const PROMO_PADDING_X: f32 = css(20.0);
   pub const PROMO_RADIUS: f32 = css(24.0);
-  /// `.sp-promo-ico`: 36 px, `gap: 6px`; title 18 px (700), subtitle 13 px; `gap: 2px`.
+  /// `.sp-promo-ico`: 36 px, `gap: 6px`; title (700) and subtitle, `gap: 2px`.
   pub const PROMO_ICON_BOX: f32 = css(36.0);
   pub const PROMO_ICON_GAP: f32 = css(6.0);
-  pub const PROMO_TITLE: f32 = css(18.0);
-  pub const PROMO_SUB: f32 = css(13.0);
+  pub const PROMO_TITLE: f32 = 18.0;
+  pub const PROMO_SUB: f32 = text::SUBTITLE;
   pub const PROMO_TEXT_GAP: f32 = css(2.0);
   /// `.btn-pill-primary` : `padding: 10px 24px`, `font-size: calc(14px * var(--font-scale))`, graisse 500.
   pub const PROMO_BUTTON_PADDING_Y: f32 = css(10.0);
@@ -450,10 +463,10 @@ pub mod home {
   pub const STARTER_FIELD_WIDTH: f32 = css(420.0);
   pub const STARTER_FIELD_PADDING_Y: f32 = css(10.0);
   pub const STARTER_AVATAR: f32 = css(64.0);
-  pub const STARTER_RESULT_WIDTH: f32 = css(120.0);
+  pub const STARTER_RESULT_WIDTH: f32 = css(160.0);
   pub const STARTER_RESULT_PADDING: f32 = css(8.0);
   pub const STARTER_PILL_AVATAR: f32 = css(28.0);
-  pub const STARTER_PILL_NAME: f32 = css(140.0);
+  pub const STARTER_PILL_NAME: f32 = css(180.0);
   pub const STARTER_REMOVE_ICON: f32 = 10.0;
 }
 
@@ -613,12 +626,15 @@ pub mod search_results {
   /// `h3` of a section with its space below.
   pub const TITLE_GAP: f32 = css(8.0);
   pub const TITLE_HEIGHT: f32 = H3_TEXT * home::H2_LINE + TITLE_GAP;
-  /// Card of the best result, as high as four track rows.
-  pub const TOP_PADDING: f32 = css(20.0);
+  /// Card of the best result: its cover and its padding.
+  pub const TOP_PADDING: f32 = css(16.0);
   pub const TOP_RADIUS: f32 = css(24.0);
   pub const TOP_COVER: f32 = css(96.0);
-  pub const TOP_GAP: f32 = css(12.0);
-  pub const TOP_COLUMN_GAP: f32 = css(16.0);
+  pub const TOP_HEIGHT: f32 = TOP_COVER + 2.0 * TOP_PADDING;
+  pub const TOP_GAP: f32 = css(20.0);
+  /// Gap between the buttons of the card, and room under which only "Play" stays.
+  pub const TOP_PILLS_GAP: f32 = css(8.0);
+  pub const TOP_PILLS_WIDTH: f32 = 320.0;
   pub const TOP_TEXT: f32 = css(22.0 * FONT_SCALE);
   pub const TOP_SUB_TEXT: f32 = css(13.0 * FONT_SCALE);
   /// Distance below the screen at which the following rows are asked for.
@@ -1197,7 +1213,7 @@ pub mod history_view {
   pub const HEADER_MARGIN: f32 = local::HEADER_MARGIN;
 }
 
-/// "Next up" rows and the card of the Jam panel, both taken from Riff's `#np-queue-panel`.
+/// "Next up" rows and the "Jam" view, both taken from Riff's `#np-queue-panel`.
 /// CSS values in CSS pixels (via [`css`]); control measures on `ui-reference/screens/11a`, `11b`.
 pub mod queue {
   use super::{css, local, playbar::FONT_SCALE};
@@ -1205,24 +1221,7 @@ pub mod queue {
   /// Outline button of the Jam panel: `.btn-outline-pill`, 40 px.
   pub const HEADER_HEIGHT: f32 = local::BUTTON_HEIGHT;
 
-  /// `.np-queue-panel` : `top: 72px; right: 16px; width: 368px; border-radius: 24px`.
-  pub const PANEL_WIDTH: f32 = css(368.0);
-  pub const PANEL_TOP: f32 = css(72.0);
-  pub const PANEL_RIGHT: f32 = css(16.0);
-  /// `bottom: calc(var(--playbar-space) + 8px)` with `--playbar-space: 130px`.
-  pub const PANEL_BOTTOM: f32 = css(130.0 + 8.0);
-  pub const PANEL_RADIUS: f32 = css(24.0);
-
-  /// `.np-queue-head` : `gap: 8px; padding: 12px 14px 0 14px`.
-  pub const HEAD_GAP: f32 = css(8.0);
-  pub const HEAD_PADDING_TOP: f32 = css(12.0);
   pub const HEAD_PADDING_X: f32 = css(14.0);
-  /// `.np-queue-close`: 32 x 32 px, `margin-bottom: 6px`, 16 px SVG.
-  pub const CLOSE_SIZE: f32 = css(32.0);
-  pub const CLOSE_MARGIN_BOTTOM: f32 = css(6.0);
-  pub const CLOSE_ICON: f32 = 16.0;
-  /// `.np-queue-close:hover`: `on-surface` at 10 %.
-  pub const CLOSE_HOVER_SHARE: f32 = 0.10;
   /// `.np-queue-body` : `padding: 10px 12px 16px 12px; gap: 2px`.
   pub const BODY_PADDING_X: f32 = css(12.0);
   pub const BODY_PADDING_BOTTOM: f32 = css(16.0);
@@ -1237,23 +1236,20 @@ pub mod queue {
   pub const HEADING_PADDING_X: f32 = css(10.0);
   pub const HEADING_PADDING_BOTTOM: f32 = css(6.0);
 
-  /// `.np-queue-row`: `gap: 12px; padding: 8px 10px; border-radius: 12px`. Deliberate deviation from Riff
-  /// (requested by Hugo): more compact rows, `gap: 10px; padding: 4px 10px`.
-  pub const ROW_GAP: f32 = css(10.0);
-  pub const ROW_PADDING_Y: f32 = css(4.0);
+  /// `.np-queue-row`: `gap: 12px; padding: 8px 10px; border-radius: 12px`. The vertical padding is 6 px.
+  pub const ROW_GAP: f32 = css(12.0);
+  pub const ROW_PADDING_Y: f32 = css(6.0);
   pub const ROW_PADDING_X: f32 = css(10.0);
   pub const ROW_RADIUS: f32 = css(12.0);
   /// `:hover`: `on-surface` at 7 %.
   pub const ROW_HOVER_SHARE: f32 = 0.07;
-  /// `.np-queue-art`: 44 px, `border-radius: 10px`. Deliberate deviation from Riff (requested by Hugo): 34 px, 8 px.
-  pub const ART: f32 = css(34.0);
-  pub const ART_RADIUS: f32 = css(8.0);
-  /// `.np-queue-info`: `gap: 2px`; title `13.5px x --font-scale` 500, artist `12px x --font-scale`.
-  /// Line heights derived from 11b (row height 60 CSS px). Deliberate deviation from Riff (requested
-  /// by Hugo): 12.5 px and 11 px.
+  /// `.np-queue-art`: 44 px, `border-radius: 10px`.
+  pub const ART: f32 = css(44.0);
+  pub const ART_RADIUS: f32 = css(10.0);
+  /// `.np-queue-info`: `gap: 2px`. Title and artist at 16 and 14 screen px, larger than those of Riff.
   pub const INFO_GAP: f32 = css(2.0);
-  pub const TITLE_TEXT: f32 = css(12.5 * FONT_SCALE);
-  pub const ARTIST_TEXT: f32 = css(11.0 * FONT_SCALE);
+  pub const TITLE_TEXT: f32 = css(14.25 * FONT_SCALE);
+  pub const ARTIST_TEXT: f32 = css(12.5 * FONT_SCALE);
   pub const TEXT_LINE: f32 = 1.3;
   /// Width of the text block: panel minus `.np-queue-body` (2 x 12), `.np-queue-row` (2 x 10), cover and `gap`.
   /// Height of a "Next up" row: the two lines, their gap and the padding.
@@ -1263,25 +1259,13 @@ pub mod queue {
   pub const ACTION: f32 = css(28.0);
   pub const ACTION_ICON: f32 = 14.0;
   pub const MARK_ICON: f32 = 14.0;
-  /// "Next up" and "Clear" above the rows.
+  /// "Next up" and "Refresh" above the rows.
   pub const LIST_HEAD_HEIGHT: f32 = css(40.0);
 
   /// `.np-queue-empty` : `padding: 36px 16px; font-size: 13px x --font-scale; color: outline`.
   pub const EMPTY_PADDING_Y: f32 = css(36.0);
   pub const EMPTY_PADDING_X: f32 = css(16.0);
   pub const EMPTY_TEXT: f32 = css(13.0 * FONT_SCALE);
-
-  /// `.np-queue-panel`: `transition: opacity 220ms ease, transform 260ms cubic-bezier(0.2, 0, 0, 1)` in both directions.
-  /// Measured on `06-file-attente`: opacity ends at 220 ms, transform at 260 ms.
-  pub const OPACITY_MS: f32 = 220.0;
-  /// `ease` : `cubic-bezier(0.25, 0.1, 0.25, 1)`.
-  pub const OPACITY_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
-  pub const SHAPE_MS: f32 = 260.0;
-  pub const SHAPE_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// Closed rest: `opacity: 0; transform: translateX(16px) scale(0.98)`, origin at the center
-  /// (`transform-origin` not set; `rect` of `samples.json`: 1667.45 = 1647.77 + 16 + 368 x 0.01).
-  pub const CLOSED_OFFSET_X: f32 = css(16.0);
-  pub const CLOSED_SCALE: f32 = 0.98;
 }
 
 /// Track context menu, Riff's `.riff-ctx-menu`.
@@ -1680,8 +1664,8 @@ pub mod settings {
   pub const CARD_SCALE_FROM: f32 = 0.95;
   pub const CARD_OFFSET: f32 = css(8.0);
 
-  /// `#view-settings .settings-nav` : `flex: 0 0 240px; padding: 20px 12px`.
-  pub const NAV_WIDTH: f32 = css(240.0);
+  /// `#view-settings .settings-nav` : `padding: 20px 12px`, wider than the 240 px of Riff for the longest French name.
+  pub const NAV_WIDTH: f32 = css(284.0);
   pub const NAV_PADDING_Y: f32 = css(20.0);
   pub const NAV_PADDING_X: f32 = css(12.0);
   /// `.settings-nav` : `gap: 4px`.
@@ -1761,6 +1745,7 @@ pub mod settings {
   pub const DROPDOWN_PADDING_X: f32 = css(14.0);
   pub const DROPDOWN_RADIUS: f32 = css(12.0);
   pub const DROPDOWN_TEXT: f32 = css(14.0 * FONT_SCALE);
+  pub const DROPDOWN_WIDTH: f32 = css(254.0);
 
   /// `.theme-mode-toggle` and `.theme-mode-btn`: `padding: 4px`, `gap: 4px`, `6px 16px` buttons, 12 px.
   pub const SEGMENT_PADDING: f32 = css(4.0);
@@ -1873,12 +1858,6 @@ pub mod settings {
     pub const COOKIE: f32 = css(70.0);
     pub const COOKIE_COLOR: Rgb8 = (0xD7, 0xC2, 0xFF);
     pub const COOKIE_LOGO_COLOR: Rgb8 = (0x36, 0x28, 0x4E);
-    /// `.riff-float-logo`: `#492E7D` at 85 %, sizes 24, 28, 17 px; positions as shares of the banner.
-    pub const FLOAT_COLOR: Rgb8 = (0x49, 0x2E, 0x7D);
-    pub const FLOAT_OPACITY: f32 = 0.85;
-    /// (size, top, left); top and left edges as shares of the banner, derived from `top`/`left`/`right`/`bottom` in percent.
-    pub const FLOATS: [(f32, f32, f32); 3] =
-      [(24.0, 0.32, 0.35), (28.0, 0.28, 0.69), (17.0, 0.705, 0.656)];
     /// `.riff-hero-title` : 24 px graisse 700.
     pub const HERO_TITLE_TEXT: f32 = css(24.0 * FONT_SCALE);
 
@@ -1998,11 +1977,11 @@ pub mod settings {
   pub const DISABLED_OPACITY: f32 = 0.45;
 }
 
-/// Audio window, Riff's `#audio-settings-modal`.
+/// Audio window, Riff's `#audio-settings-modal`, and "Sound" in the expanded player.
 pub mod audio {
   use super::css;
 
-  /// `--font-scale`: the window's text sizes are `calc(Npx * var(--font-scale))`.
+  /// `--font-scale`: its text sizes are `calc(Npx * var(--font-scale))`.
   const FONT_SCALE: f32 = 1.1875;
 
   /// `.audio-menu-card.connected-editor` : `width: min(540px, calc(100vw - 80px))`.
@@ -2048,6 +2027,10 @@ pub mod audio {
   pub const PANEL_PADDING_TOP: f32 = css(2.0);
   pub const PANEL_PADDING_X: f32 = css(4.0);
   pub const PANEL_PADDING_BOTTOM: f32 = css(8.0);
+  /// Around the settings of the open section of the expanded player, under its title.
+  pub const SECTION_PADDING_TOP: f32 = css(6.0);
+  pub const SECTION_PADDING_X: f32 = css(4.0);
+  pub const SECTION_PADDING_BOTTOM: f32 = css(14.0);
   /// `.audio-panel` : `gap: 2px` ; l'onglet Enhancer : `gap: 8px`.
   pub const PANEL_GAP: f32 = css(2.0);
   pub const ENHANCE_GAP: f32 = css(8.0);
@@ -2270,12 +2253,11 @@ pub mod motion {
   /// `html` and `body`: `transition: background-color var(--transition-emphasized), color var(--transition-emphasized)`; the variable
   /// is `400ms cubic-bezier(0.2, 0, 0, 1)`. Measured on `13-theme-titre`: background from `#0f0f0f` to `#0d0d0d`,
   /// start at 308 ms of the `samples.json` clock, end at 708.6 ms.
-  pub const THEME_BODY_MS: f32 = 400.0;
-  pub const THEME_BODY_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
-  /// `.btn-play-pause`: `background-color 150ms ease !important`. Measured: from `rgb(182, 198, 201)` to
-  /// `rgb(212, 172, 170)` between 308 and 460 ms.
-  pub const THEME_PLAY_MS: f32 = 150.0;
-  pub const THEME_PLAY_CURVE: [f32; 4] = [0.25, 0.1, 0.25, 1.0];
+  pub const THEME_SET_MS: f32 = 400.0;
+  pub const THEME_SET_CURVE: [f32; 4] = [0.2, 0.0, 0.0, 1.0];
+  /// Colors taken from another cover: those of `LayerRole::ImmersiveBackground`, which fades with them.
+  pub const THEME_COVER_MS: f32 = 1000.0;
+  pub const THEME_COVER_CURVE: [f32; 4] = [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0];
 }
 
 /// Ripple on click, `.pressed` state and hover of the generic buttons (scenes `65*`). Durations in ms, `cubic-bezier` curves.
@@ -2652,7 +2634,6 @@ mod tests {
   #[test]
   fn the_scale_matches_the_measured_screen_sizes() {
     assert!((text::BODY - 17.955).abs() < 1e-3);
-    assert!((text::CARD_TITLE - 13.7025).abs() < 1e-3);
     assert!((radius::BUTTON - 13.23).abs() < 1e-3);
   }
 }

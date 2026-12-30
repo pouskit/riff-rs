@@ -28,6 +28,8 @@ const MAX_SHELVES: usize = 20;
 const MAX_BIO: usize = 5000;
 /// Suffix of a square avatar of 544 pixels.
 const AVATAR_SIZE: &str = "=w544-h544-p-l90-rj";
+/// The page of an artist lists its banner up to 1080 x 450; the server has it larger.
+const BANNER_SIZE: &str = "=w1920-h800-p-l90-rj";
 /// A shorter search result is a jingle or a teaser.
 const MIN_TRACK_SECONDS: i64 = 30;
 const UNKNOWN_ARTIST: &str = "Unknown Artist";
@@ -382,11 +384,11 @@ fn thumbnail_of(renderer: &Value) -> String {
   ))
 }
 
-/// The picture of an artist cut to a square, from the address of its banner.
-fn avatar_of(banner: &str) -> String {
+/// The picture of an artist at `wanted` ([`AVATAR_SIZE`], a square, or [`BANNER_SIZE`]), from the address of its banner.
+fn at_size(banner: &str, wanted: &str) -> String {
   static SIZE: OnceLock<Regex> = OnceLock::new();
   let size = SIZE.get_or_init(|| Regex::new(r"=w\d+-h\d+[^&]*$").expect("regex"));
-  size.replace(banner, AVATAR_SIZE).into_owned()
+  size.replace(banner, wanted).into_owned()
 }
 
 /// Part of a subtitle between two " • " runs.
@@ -775,8 +777,8 @@ pub fn parse_artist(doc: &Value) -> Option<YtmArtistPage> {
   let mut page = YtmArtistPage {
     name: text_of(header.get("title")),
     bio: long_text_of(header.get("description")),
-    banner: banner.to_string(),
-    avatar: avatar_of(banner),
+    banner: at_size(banner, BANNER_SIZE),
+    avatar: at_size(banner, AVATAR_SIZE),
     fans: audience(&text_of(header.get("monthlyListenerCount"))).unwrap_or(0),
     radio_id: path(
       header,

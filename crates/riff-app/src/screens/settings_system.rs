@@ -53,6 +53,8 @@ const SVG_YOUTUBE_TILE: &[u8] = include_bytes!("../../assets/icons/set-yt-logo.s
 const SVG_DISCORD: &[u8] = include_bytes!("../../assets/icons/acc-discord.svg");
 const SVG_CHEVRON: &[u8] = include_bytes!("../../assets/icons/set-arrow.svg");
 const SVG_RIFF: &[u8] = include_bytes!("../../assets/icons/riff-logo.svg");
+/// Avatar of an account without a photo.
+const SVG_PERSON: &[u8] = include_bytes!("../../assets/icons/sp-artists.svg");
 const SATELLITE_SVG: [&[u8]; 7] = [
   include_bytes!("../../assets/icons/acc-soundcloud.svg"),
   include_bytes!("../../assets/icons/acc-wave.svg"),
@@ -992,7 +994,7 @@ fn advanced_row<'a>(
       hinted(
         row![
           name_column(app, p, entry, true),
-          container(select).width(tokens::css(220.0))
+          container(select).width(tokens::settings::DROPDOWN_WIDTH)
         ]
         .spacing(tokens::settings::ROW_TOP_GAP)
         .align_y(Vertical::Center)
@@ -1023,28 +1025,16 @@ fn advanced_row<'a>(
         manage(ManageMessage::YtDlpAutoUpdate(!on)),
       ))
     }
-    ("Compact window", _) => plain(
-      row![
-        name_column(app, p, entry, false),
-        pill(
-          p,
-          app.i18n.t("Switch to compact window"),
-          Kind::Outline,
-          Size::SMALL,
-          None,
-          Some(Message::ToggleMiniMode),
-        )
-      ]
-      .spacing(tokens::settings::ROW_TOP_GAP)
-      .align_y(Vertical::Center)
-      .into(),
-    ),
     ("Global shortcuts", _) => plain(icon_row_plain(
       p,
-      column![
-        name(p, app.i18n.t(entry.label)),
-        container(hint(p, false, shortcuts_text(app))).padding(Padding::ZERO.top(tokens::css(6.0)))
-      ],
+      {
+        let names = column![name(p, app.i18n.t(entry.label))];
+        match shortcuts_text(app) {
+          Some(state) => names
+            .push(container(hint(p, false, state)).padding(Padding::ZERO.top(tokens::css(6.0)))),
+          None => names,
+        }
+      },
       vec![pill(
         p,
         app.i18n.t("See all shortcuts"),
@@ -1129,30 +1119,31 @@ fn icon_row_plain<'a>(
 // About
 // ---------------------------------------------------------------------------------------------
 
-/// Text of the "Global shortcuts" row: global shortcuts, and those the system rejected.
-fn shortcuts_text(app: &App) -> String {
+/// Under "Global shortcuts": those the system refused, written as in the window of all shortcuts. `None`: all work.
+fn shortcuts_text(app: &App) -> Option<String> {
   #[cfg(any(windows, target_os = "linux"))]
   {
-    let failed = crate::shortcuts::refused();
-    crate::system::hotkeys::bindings()
-      .into_iter()
-      .map(|(hotkey, command)| {
-        let name = crate::system::hotkeys::describe(&hotkey);
-        if failed.contains(&name) {
-          format!(
-            "{name} : {command:?} ({})",
-            app.i18n.t("already used by another program")
-          )
-        } else {
-          format!("{name} : {command:?}")
-        }
+    let refused: Vec<String> = crate::shortcuts::EVERYWHERE
+      .entries
+      .iter()
+      .filter(|entry| {
+        matches!(entry.handler, crate::shortcuts::Handler::Global(command)
+          if crate::shortcuts::is_refused(command))
       })
-      .collect::<Vec<_>>()
-      .join("\n")
+      .map(|entry| {
+        format!(
+          "{} ({}): {}",
+          app.i18n.t(entry.label),
+          app.i18n.t(entry.keys),
+          app.i18n.t("already used by another program")
+        )
+      })
+      .collect();
+    (!refused.is_empty()).then(|| refused.join("\n"))
   }
   #[cfg(not(any(windows, target_os = "linux")))]
   {
-    app.i18n.t("Not available on this system.")
+    Some(app.i18n.t("Not available on this system."))
   }
 }
 
@@ -1208,13 +1199,6 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
   };
   match entry.label {
     "Riff" => {
-      let logo = container(glyph(SVG_RIFF, 20.0, None))
-        .center(t::ICON_CIRCLE)
-        .style(move |_: &Theme| {
-          container::Style::default()
-            .background(p.roles.container)
-            .border(border::rounded(t::ICON_CIRCLE / 2.0))
-        });
       let mut texts = column![
         name(p, app.i18n.t("Riff")),
         hint(p, false, format!("{} {}", app.i18n.t("Version"), VERSION))
@@ -1222,36 +1206,33 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
       for line in update_lines(app, p) {
         texts = texts.push(line);
       }
-      let mut actions = Vec::new();
-      if app.settings.update_check {
-        let checking = app.update == UpdateState::Checking;
-        actions.push(pill(
-          p,
-          app.i18n.t(if checking {
-            "Checking…"
-          } else {
-            "Check for updates"
-          }),
-          Kind::Primary,
-          Size::ROW,
-          None,
-          (!checking).then_some(Message::UpdateCheck),
-        ));
-        if let UpdateState::Done(Outcome::Available(_)) = &app.update {
-          if update_install::can_install() {
-            actions.push(pill(
-              p,
-              app.i18n.t("Download and install"),
-              Kind::Primary,
-              Size::ROW,
-              None,
-              can_start_install(app).then_some(Message::UpdateInstall),
-            ));
-          }
-          actions.push(outline("Open release page", Message::OpenReleasePage));
+      let checking = app.update == UpdateState::Checking;
+      let mut actions = vec![pill(
+        p,
+        app.i18n.t(if checking {
+          "Checking…"
+        } else {
+          "Check for updates"
+        }),
+        Kind::Primary,
+        Size::ROW,
+        None,
+        (!checking).then_some(Message::UpdateCheck),
+      )];
+      if let UpdateState::Done(Outcome::Available(_)) = &app.update {
+        if update_install::can_install() {
+          actions.push(pill(
+            p,
+            app.i18n.t("Download and install"),
+            Kind::Primary,
+            Size::ROW,
+            None,
+            can_start_install(app).then_some(Message::UpdateInstall),
+          ));
         }
+        actions.push(outline("Open release page", Message::OpenReleasePage));
       }
-      Some(icon_row(p, logo.into(), texts, actions))
+      Some(icon_row_plain(p, texts, actions))
     }
     "Diagnostics" => Some(icon_row_plain(
       p,
@@ -1279,7 +1260,7 @@ fn about_row<'a>(app: &'a App, p: Palette, entry: &'static Entry) -> Option<Elem
   }
 }
 
-/// About page banner: purple background, floating logos and central "cookie", title below.
+/// About page banner: purple background and central "cookie", title below.
 fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
   let radius = border::Radius {
     top_left: t::HERO_RADIUS_TOP,
@@ -1291,36 +1272,21 @@ fn about_hero<'a>(p: Palette) -> Element<'a, Message> {
     .add_stop(0.0, rgb(t::HERO_TOP))
     .add_stop(0.52, rgb(t::HERO_MIDDLE))
     .add_stop(1.0, rgb(t::HERO_BOTTOM));
-  let banner = responsive(move |size| {
-    let fill = container(space())
-      .width(Fill)
-      .height(Fill)
-      .style(move |_: &Theme| {
-        container::Style::default()
-          .background(Background::Gradient(background.into()))
-          .border(Border::default().rounded(radius))
-      });
-    let mut layers = stack![fill].width(Fill).height(Fill);
-    for (px, top, left) in t::FLOATS {
-      layers = layers.push(
-        container(glyph(
-          SVG_RIFF,
-          px,
-          Some(with_alpha(rgb(t::FLOAT_COLOR), t::FLOAT_OPACITY)),
-        ))
-        .padding(Padding::ZERO.top(size.height * top).left(size.width * left)),
-      );
-    }
-    let cookie = container(glyph(SVG_RIFF, 46.0, Some(rgb(t::COOKIE_LOGO_COLOR))))
-      .center(t::COOKIE)
-      .style(move |_: &Theme| {
-        container::Style::default()
-          .background(rgb(t::COOKIE_COLOR))
-          .border(border::rounded(t::COOKIE * 0.34))
-      });
-    layers.push(container(cookie).center(Fill)).into()
-  })
-  .height(t::HERO_HEIGHT);
+  let cookie = container(glyph(SVG_RIFF, 46.0, Some(rgb(t::COOKIE_LOGO_COLOR))))
+    .center(t::COOKIE)
+    .style(move |_: &Theme| {
+      container::Style::default()
+        .background(rgb(t::COOKIE_COLOR))
+        .border(border::rounded(t::COOKIE * 0.34))
+    });
+  let banner = container(cookie)
+    .center_x(Fill)
+    .center_y(t::HERO_HEIGHT)
+    .style(move |_: &Theme| {
+      container::Style::default()
+        .background(Background::Gradient(background.into()))
+        .border(Border::default().rounded(radius))
+    });
   let title = text("Riff")
     .size(t::HERO_TITLE_TEXT)
     .font(fonts::BOLD)
@@ -1370,7 +1336,7 @@ fn account_hero<'a>(app: &'a App) -> Element<'a, Message> {
         selection: Color::from_rgba(1.0, 1.0, 1.0, 0.3),
       }
     });
-  let avatar = container(glyph(SVG_RIFF, 56.0, Some(rgb(t::COOKIE_COLOR))))
+  let avatar = container(glyph(SVG_PERSON, 48.0, Some(rgb(t::COOKIE_COLOR))))
     .center(t::ACCOUNT_AVATAR)
     .style(|_: &Theme| {
       container::Style::default()
@@ -2036,7 +2002,7 @@ fn integrations_row<'a>(
       );
       let line = row![
         name_column(app, p, entry, hinted),
-        container(select).width(tokens::css(220.0))
+        container(select).width(tokens::settings::DROPDOWN_WIDTH)
       ]
       .spacing(tokens::settings::ROW_TOP_GAP)
       .align_y(Vertical::Center);
@@ -2082,9 +2048,7 @@ fn integrations_row<'a>(
       Some((line.into(), plain_padding()))
     }
     "YouTube Account" => Some((youtube_row(app, p, entry), hint_padding())),
-    "Show when paused" | "Private listening" => {
-      Some((toggle_row(app, p, entry, hinted, on, message), padding))
-    }
+    "Show when paused" => Some((toggle_row(app, p, entry, hinted, on, message), padding)),
     _ => None,
   }
 }
@@ -2103,7 +2067,7 @@ fn with_row_padding(row: (Element<'_, Message>, bool)) -> (Element<'_, Message>,
 
 /// Rows drawn by [`advanced_row`] whatever their category: the common row does not fit their control.
 fn has_own_row(label: &str) -> bool {
-  matches!(label, "Song quality" | "Compact window")
+  label == "Song quality"
 }
 
 /// Body and margins of a row of these categories; `None`: common row.
@@ -2239,7 +2203,8 @@ pub(super) fn account_nav_button<'a>(
   selected: bool,
 ) -> Element<'a, Message> {
   let nickname = app.text_pref(TextKey::Nickname).trim().to_string();
-  let name = if nickname.is_empty() {
+  // "User" is also what the settings hold until a name is chosen.
+  let name = if nickname.is_empty() || nickname == "User" {
     app.i18n.t("User")
   } else {
     nickname
@@ -2250,7 +2215,7 @@ pub(super) fn account_nav_button<'a>(
     (p.roles.on_surface, with_alpha(p.roles.variant, 0.72))
   };
   let high = p.roles.highest;
-  let avatar = container(glyph(SVG_RIFF, 20.0, Some(p.roles.primary)))
+  let avatar = container(glyph(SVG_PERSON, 18.0, Some(p.roles.primary)))
     .center(t::NAV_ACCOUNT_AVATAR)
     .style(move |_: &Theme| {
       container::Style::default()
@@ -2311,12 +2276,7 @@ mod tests {
       crate::i18n::I18n::default(),
     );
     let p = Palette::of(&app);
-    let own_body = [
-      Panel::SidebarOrder,
-      Panel::Blocked,
-      Panel::BannerMedia,
-      Panel::BackgroundMedia,
-    ];
+    let own_body = [Panel::SidebarOrder, Panel::Blocked, Panel::BackgroundMedia];
     let drawn = [
       Panel::NativeThemes,
       Panel::Plugins,

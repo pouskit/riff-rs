@@ -15,6 +15,7 @@ use crate::app::{App, Effect, Message, playback_reset};
 use crate::audio_prefs::{DEFAULT_PRESET, Preset, Sound, default_presets, is_default_preset};
 use crate::stream::effective_platform;
 use crate::track_sort;
+use crate::ui::SidePanel;
 use crate::update::{toast_effect, toast_effect_kind};
 use crate::user_data::Track;
 use crate::widgets::dialog::Dialog;
@@ -581,14 +582,8 @@ impl App {
         }
         Ok(Vec::new())
       }
-      Op::Clear => {
-        let keep = self.player.index;
-        let indices: Vec<usize> = (0..self.player.queue.len())
-          .filter(|&index| Some(index) != keep)
-          .collect();
-        self.jam_remove(&indices);
-        Ok(Vec::new())
-      }
+      // Riff no longer empties a queue: only a guest on an older version asks for it.
+      Op::Clear => Ok(Vec::new()),
       Op::Shuffle { on } => {
         self.set_player_shuffle(on);
         Ok(Vec::new())
@@ -987,10 +982,7 @@ impl App {
         }
         Vec::new()
       }
-      JamMessage::TogglePanel => {
-        self.jam_toggle_panel();
-        Vec::new()
-      }
+      JamMessage::TogglePanel => self.toggle_side(SidePanel::Jam),
       JamMessage::Start => self.jam_start(),
       JamMessage::CodeInput(code) => {
         self.ui.jam_panel.code = typed_code(&code);
@@ -1053,19 +1045,10 @@ impl App {
     }
   }
 
-  fn jam_toggle_panel(&mut self) {
-    let was_open = self.ui.jam_panel.open;
-    self.ui.jam_panel.open = !was_open;
-    // The name the others will see is never sent without being shown.
-    if !was_open && self.ui.jam_panel.name.trim().is_empty() {
+  /// The Jam view opens: the name the others will see is never sent without being shown.
+  pub(crate) fn jam_name_shown(&mut self) {
+    if self.ui.jam_panel.name.trim().is_empty() {
       self.ui.jam_panel.name = self.jam_pick_name();
-    }
-    if self.view_motion.enabled {
-      self
-        .ui
-        .jam_panel
-        .motion
-        .set_open(was_open, !was_open, self.now);
     }
   }
 
@@ -1134,9 +1117,7 @@ impl App {
       return vec![self.jam_toast(LEAVE_FIRST, &[])];
     }
     self.ui.jam_panel.code = code.display();
-    if !self.ui.jam_panel.open {
-      self.jam_toggle_panel();
-    }
+    self.open_jam_view();
     self.jam_join()
   }
 

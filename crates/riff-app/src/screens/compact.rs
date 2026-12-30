@@ -5,11 +5,11 @@
 
 use super::chrome::{tip, tips};
 use super::home::blend;
-use super::playbar::{PRIVATE_ON, PROFILES, Scrubber, private_switch, state_radius};
+use super::playbar::{PROFILES, Scrubber, state_radius};
 use super::right_panel::ellipsize;
 use super::sidebar::{faded as alpha, rgb};
 use super::window_frame::overlay;
-use crate::app::{App, Message};
+use crate::app::{App, Message, slot};
 use crate::images::{ImageKey, SIZE_CARD};
 use crate::lyrics::model::WordState;
 use crate::theme::tokens::compact;
@@ -87,21 +87,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
       container::Style::default().background(roles.page)
     }
   });
-  let ticker_on = app.main_ticker();
-  let root: Element<'_, Message> = if immersive || ticker_on {
-    let mut layers = Stack::new().width(Fill).height(Fill);
-    if immersive {
-      layers = layers.push(super::backdrop::immersive_layer(app));
-    }
-    layers = layers.push(content);
-    if ticker_on {
-      layers = layers.push(crate::app::ticker());
-    }
-    layers.into()
-  } else {
-    content.into()
-  };
-  crate::window::frame(root, app.window.is_maximized, Message::Chrome)
+  // Same places whatever is shown: the timer a hover starts must not recreate the buttons.
+  let layers = Stack::new()
+    .width(Fill)
+    .height(Fill)
+    .push(slot(
+      immersive.then(|| super::backdrop::immersive_layer(app)),
+    ))
+    .push(content)
+    .push(slot(app.main_ticker().then(crate::app::ticker)));
+  crate::window::frame(layers.into(), app.window.is_maximized, Message::Chrome)
 }
 
 /// Title bar button (`.titlebar-btn.win-btn`): background on hover only, red for close.
@@ -204,17 +199,6 @@ fn titlebar(app: &App, roles: Roles) -> Element<'_, Message> {
   ]
   .spacing(compact::BUTTON_GAP)
   .align_y(Vertical::Center);
-  let mark = app.settings.private_listening.then(|| {
-    tip(
-      title_button(icons::PRIVATE, private_switch(false), roles, false, true),
-      app.i18n.t(PRIVATE_ON),
-    )
-  });
-  let controls = row![]
-    .extend(mark)
-    .push(controls)
-    .spacing(compact::BUTTON_GAP)
-    .align_y(Vertical::Center);
   let drag = mouse_area(container(space()).width(Fill).height(Fill)).on_press(chrome(Action::Drag));
   row![drag, controls]
     .padding([0.0, compact::TITLEBAR_PADDING])
@@ -472,7 +456,7 @@ fn scrubber<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
     duration,
     progress: app.scrub_progress(duration, shown),
     phase: app.wave_phase(),
-    wavy: !crate::motion::perf(),
+    wavy: app.wavy_progress_on(),
     primary: roles.primary,
     track: roles.on_surface,
     squash: compact::SCRUBBER_HEIGHT / tokens::css(compact::SCRUBBER_BITMAP_HEIGHT),

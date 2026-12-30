@@ -73,9 +73,10 @@ impl Reason {
     }
   }
 
+  /// What the column says over its songs; nothing when there is nothing to say.
   #[must_use]
-  pub const fn label(self) -> &'static str {
-    match self {
+  pub const fn label(self) -> Option<&'static str> {
+    Some(match self {
       Self::Morning => "Often in the morning",
       Self::Afternoon => "Often in the afternoon",
       Self::Evening => "Often in the evening",
@@ -92,8 +93,8 @@ impl Reason {
       Self::LeftAside => "Loved, left aside lately",
       Self::Due => "Time to hear them again",
       Self::Liked => "From your likes",
-      Self::Good => "Good for right now",
-    }
+      Self::Good => return None,
+    })
   }
 
   /// The reason of a column: that of its first song, said only when another one shares it.

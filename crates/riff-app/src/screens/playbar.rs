@@ -17,7 +17,6 @@ use crate::images::{ImageKey, SIZE_CARD};
 use crate::jam::JamMessage;
 use crate::library::format_duration;
 use crate::motion::{self, ControlKey, HoverMix};
-use crate::prefs::{BoolKey, SettingsMessage};
 use crate::theme::tokens::playbar as bar;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{PlayerMessage, SidePanel, TrackCommand, UiMessage};
@@ -68,8 +67,6 @@ struct Roles {
   highest: Color,
   primary: Color,
   on_primary: Color,
-  /// `.btn-play-pause` background: `primary` that fades in 150 ms when the theme changes.
-  play: Color,
   /// `--panel-bg`: bar background.
   panel: Color,
 }
@@ -90,7 +87,6 @@ impl Roles {
       highest: rgb(s.surface_container_highest),
       primary: rgb(s.primary),
       on_primary: rgb(s.on_primary),
-      play: app.theme_fade.play.value(app.now),
       panel: rgb(s.surface_container_low),
     }
   }
@@ -267,9 +263,9 @@ fn play_style(roles: Roles, radius: f32) -> impl Fn(&Theme, button::Status) -> b
   move |theme, status| {
     let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
     let fill = if hovered {
-      blend(roles.play, Color::WHITE, 0.92)
+      blend(roles.primary, Color::WHITE, 0.92)
     } else {
-      roles.play
+      roles.primary
     };
     let style = button::Style {
       background: Some(Background::Color(fill)),
@@ -341,69 +337,44 @@ fn control_with<'a>(
   focus
 }
 
-/// Buttons of the right column that leave a narrow bar; the queue, the lyrics, the mute button and the volume stay.
+/// Optional controls of the right column; the queue, the lyrics and the mute button always stay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Controls {
   bars: bool,
-  expand: bool,
-  audio: bool,
+  sound: bool,
   jam: bool,
-  /// The mark of private listening: never leaves while it is on.
-  private: bool,
 }
 
-impl Controls {
-  /// A button is missing: the "..." menu has to offer it. The animated bars are no button.
-  fn hides_button(self) -> bool {
-    !self.expand || !self.audio || !self.jam
-  }
-}
-
-/// Width of the right column.
-fn right_width(shown: Controls, volume: f32) -> f32 {
+/// Width of the right column, its buttons `gap` apart. `volume`: of the slider, 0 without one.
+fn right_width(shown: Controls, volume: f32, gap: f32) -> f32 {
   // The queue and lyrics buttons, then the optional ones; the mute button goes with the volume.
-  let pills = [
-    true,
-    true,
-    shown.expand,
-    shown.audio,
-    shown.jam,
-    shown.private,
-  ]
-  .into_iter()
-  .filter(|&shown| shown)
-  .count();
+  let pills = [true, true, shown.sound, shown.jam]
+    .into_iter()
+    .filter(|&shown| shown)
+    .count();
   let bars = if shown.bars {
-    bar::MINI_BARS_WIDTH + bar::RIGHT_GAP
+    bar::MINI_BARS_WIDTH + gap
   } else {
     0.0
   };
-  bars
-    + pills as f32 * (bar::PILL + bar::RIGHT_GAP)
-    + bar::PILL
-    + bar::VOLUME_GAP
-    + volume
-    + bar::RIGHT_PADDING
+  let slider = if volume > 0.0 {
+    bar::VOLUME_GAP + volume
+  } else {
+    0.0
+  };
+  bars + pills as f32 * (bar::PILL + gap) + bar::PILL + slider + bar::RIGHT_PADDING
 }
 
-/// Controls of a right column `room` wide. They leave in this order: animated bars, expand, audio, Jam. `bars`: the
-/// setting shows the bars; `expanded`: the column of the expanded player, without the expand button.
-fn visible_controls(room: f32, expanded: bool, bars: bool, private: bool) -> Controls {
-  let mut shown = Controls {
-    bars,
-    expand: !expanded,
-    audio: true,
-    jam: true,
-    private,
-  };
-  let leaving: [fn(&mut Controls); 4] = [
+/// Those of `wanted` that fit in a right column `room` wide. They leave in this order: animated bars, sound, Jam.
+fn fitting_controls(room: f32, wanted: Controls) -> Controls {
+  let mut shown = wanted;
+  let leaving: [fn(&mut Controls); 3] = [
     |shown| shown.bars = false,
-    |shown| shown.expand = false,
-    |shown| shown.audio = false,
+    |shown| shown.sound = false,
     |shown| shown.jam = false,
   ];
   for leave in leaving {
-    if right_width(shown, bar::VOLUME_WIDTH) <= room {
+    if right_width(shown, bar::VOLUME_WIDTH, bar::RIGHT_GAP) <= room {
       break;
     }
     leave(&mut shown);
@@ -411,41 +382,12 @@ fn visible_controls(room: f32, expanded: bool, bars: bool, private: bool) -> Con
   shown
 }
 
-/// Width of the left column with `buttons` buttons beside a title of [`bar::TITLE_ROOM`].
-fn left_width(buttons: usize) -> f32 {
-  bar::LEFT_PADDING
-    + bar::COVER
-    + bar::LEFT_GAP
-    + bar::TITLE_ROOM
-    + buttons as f32 * (bar::LEFT_GAP + bar::PILL)
-}
+/// Buttons beside the title: the heart and the dislike.
+const TRACK_BUTTONS: f32 = 2.0;
 
-/// Track buttons that fit beside the title in a left column `room` wide, in their order of [`current_commands`], and
-/// whether the "..." button is needed: a button is missing here or, with `hidden`, in the right column.
-fn visible_actions(
-  room: f32,
-  mut commands: Vec<TrackCommand>,
-  hidden: bool,
-) -> (Vec<TrackCommand>, bool) {
-  if !hidden && room >= left_width(commands.len()) {
-    return (commands, false);
-  }
-  // Most used first. The "..." button takes one place.
-  let step = bar::LEFT_GAP + bar::PILL;
-  let slots = ((room - left_width(1)) / step).floor().max(0.0) as usize;
-  let kept: Vec<TrackCommand> = [
-    TrackCommand::ToggleFavorite,
-    TrackCommand::BlockTrack,
-    TrackCommand::Download,
-    TrackCommand::Share,
-    TrackCommand::Rename,
-  ]
-  .into_iter()
-  .filter(|command| commands.contains(command))
-  .take(slots)
-  .collect();
-  commands.retain(|command| kept.contains(command));
-  (commands, true)
+/// Width of the left column around a title of `title`, its buttons `gap` apart.
+fn left_width(title: f32, gap: f32) -> f32 {
+  bar::LEFT_PADDING + bar::COVER + bar::LEFT_GAP + title + TRACK_BUTTONS * (gap + bar::PILL)
 }
 
 /// Widths of the three columns of the bar, and what the side columns show.
@@ -454,68 +396,108 @@ struct BarLayout {
   left: f32,
   center: f32,
   right: f32,
+  /// Width of the volume slider, 0 without one: the wheel over the mute button still changes the volume.
   volume: f32,
+  /// Between the buttons of the left column, and of the right one.
+  gaps: (f32, f32),
   controls: Controls,
-  actions: Vec<TrackCommand>,
-  more: bool,
 }
 
 impl BarLayout {
   /// Width left to the title and artist lines.
   fn text_room(&self) -> f32 {
-    let buttons = self.actions.len() + usize::from(self.more);
-    self.left - left_width(buttons) + bar::TITLE_ROOM - bar::META_PADDING_RIGHT
+    self.left - left_width(0.0, self.gaps.0) - bar::META_PADDING_RIGHT
   }
 }
 
-/// Layout of the bar in a window `window` wide. `commands`: the buttons of the current track, if there is one.
-fn bar_layout(
-  window: f32,
-  commands: Option<Vec<TrackCommand>>,
-  bars: bool,
-  private: bool,
-) -> BarLayout {
+/// Layout of the bar in a window `window` wide. `playing`: there is a current track.
+fn bar_layout(window: f32, playing: bool, wanted: Controls) -> BarLayout {
   let total = (window - 2.0 * bar::PADDING_X - 2.0 * bar::COLUMN_GAP).max(0.0);
   let mut center = center_width(window);
   let side = (total - center) / 2.0;
+  let roomy = (bar::LEFT_GAP, bar::RIGHT_GAP);
   let mut volume = bar::VOLUME_WIDTH;
-  let Some(commands) = commands else {
-    // No title to keep and no "..." menu: the right column takes the room it needs.
-    let controls = visible_controls(total - center, false, bars, private);
-    let right = right_width(controls, volume).max(side);
+  if !playing {
+    // No title to keep: the right column takes the room it needs.
+    let controls = fitting_controls(total - center, wanted);
+    let right = right_width(controls, volume, roomy.1).max(side);
     return BarLayout {
       left: total - center - right,
       center,
       right,
       volume,
+      gaps: roomy,
       controls,
-      actions: Vec::new(),
-      more: false,
     };
-  };
-  let controls = visible_controls(side, false, bars, private);
-  let (actions, more) = visible_actions(side, commands, controls.hides_button());
-  let needed = left_width(usize::from(more));
-  let mut left = side;
-  if side < needed {
-    // The title first: the volume slider shrinks, then the center, and the right column gives up what it can spare.
-    let missing = needed + right_width(controls, volume) + center - total;
-    let from_volume = missing.clamp(0.0, volume - bar::VOLUME_MIN);
-    volume -= from_volume;
-    center -= (missing - from_volume).clamp(0.0, (center - bar::CENTER_MIN).max(0.0));
-    // Under the supported widths, the cover and the "..." button stay.
-    left = needed
-      .min(total - center - right_width(controls, volume))
-      .max(left_width(usize::from(more)) - bar::TITLE_ROOM);
   }
-  BarLayout {
-    left,
+  let mut controls = wanted;
+  if right_width(controls, volume, roomy.1) > side {
+    controls.bars = false;
+  }
+  if side >= left_width(bar::TITLE_ROOM, roomy.0) && side >= right_width(controls, volume, roomy.1)
+  {
+    return BarLayout {
+      left: side,
+      center,
+      right: side,
+      volume,
+      gaps: roomy,
+      controls,
+    };
+  }
+  // The columns are no longer even, then each one gives up what it can spare, the least missed first.
+  let mut gaps = roomy;
+  let mut title = bar::TITLE_ROOM;
+  let missing = |controls, title, center, volume, gaps: (f32, f32)| {
+    left_width(title, gaps.0) + right_width(controls, volume, gaps.1) + center - total
+  };
+  let spare = |missing: f32, value: f32, least: f32| value - missing.clamp(0.0, value - least);
+  center = spare(
+    missing(controls, title, center, volume, gaps),
     center,
-    right: total - center - left,
+    bar::CENTER_MIN,
+  );
+  volume = spare(
+    missing(controls, title, center, volume, gaps),
     volume,
+    bar::VOLUME_MIN,
+  );
+  if missing(controls, title, center, volume, gaps) > 0.0 {
+    gaps = (bar::TIGHT_GAP, bar::TIGHT_GAP);
+  }
+  center = spare(
+    missing(controls, title, center, volume, gaps),
+    center,
+    bar::CENTER_TIGHT,
+  );
+  title = spare(
+    missing(controls, title, center, volume, gaps),
+    title,
+    bar::TITLE_MIN,
+  );
+  if missing(controls, title, center, volume, gaps) > 0.0 {
+    volume = 0.0;
+  }
+  title = spare(
+    missing(controls, title, center, volume, gaps),
+    title,
+    bar::TITLE_LEAST,
+  );
+  // Under the supported widths, the menu of the track takes them.
+  let leaving: [fn(&mut Controls); 2] = [|shown| shown.sound = false, |shown| shown.jam = false];
+  for leave in leaving {
+    if missing(controls, title, center, volume, gaps) > 0.0 {
+      leave(&mut controls);
+    }
+  }
+  let right = right_width(controls, volume, gaps.1);
+  BarLayout {
+    left: (total - center - right).max(left_width(0.0, gaps.0)),
+    center,
+    right,
+    volume,
+    gaps,
     controls,
-    actions,
-    more,
   }
 }
 
@@ -528,38 +510,48 @@ fn mini_bars_on(app: &App) -> bool {
   app.settings.visual.bar_wave && !app.settings.visual.bar_viz_behind
 }
 
+/// Controls the bar shows when there is room.
+fn wanted_controls(app: &App) -> Controls {
+  Controls {
+    bars: mini_bars_on(app),
+    sound: true,
+    jam: true,
+  }
+}
+
 fn layout_of(app: &App) -> BarLayout {
   bar_layout(
     window_width(app),
-    app.player.current.as_ref().map(current_commands),
-    mini_bars_on(app),
-    app.settings.private_listening,
+    app.player.current.is_some(),
+    wanted_controls(app),
   )
 }
 
-/// Entries the "..." menu of the current track adds for the right column buttons the bar has no room for, with the
-/// labels and the messages of these buttons.
+/// Entries that open the menu of the current track: the expanded player, and "Sound" and "Jam" when a window under the
+/// supported widths has no room for their buttons. First, they show without scrolling in a small window.
 #[must_use]
 pub fn hidden_control_entries(app: &App) -> Vec<MenuItem<Message>> {
-  if app.ui.expanded.open || app.compact_layout() {
+  if app.compact_layout() {
     return Vec::new();
   }
+  // The expanded player has its tabs.
+  let expanded = app.ui.expanded.open;
   let shown = layout_of(app).controls;
-  let mut entries: Vec<MenuItem<Message>> = [
+  [
     (
-      shown.expand,
+      expanded,
       app.i18n.t(tips::EXPAND_PLAYER),
       icons::PL_CHEVRON_UP,
       ui(UiMessage::ExpandPlayer),
     ),
     (
-      shown.audio,
+      expanded || shown.sound,
       app.i18n.t(tips::AUDIO),
       icons::TUNE,
-      Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open),
+      Message::AudioPrefs(AudioMessage::Open),
     ),
     (
-      shown.jam,
+      expanded || shown.jam,
       jam_label(app),
       icons::JAM,
       Message::Jam(JamMessage::TogglePanel),
@@ -568,11 +560,7 @@ pub fn hidden_control_entries(app: &App) -> Vec<MenuItem<Message>> {
   .into_iter()
   .filter(|(shown, ..)| !shown)
   .map(|(_, label, icon, message)| MenuItem::new(label, message).icon(icon))
-  .collect();
-  if let Some(first) = entries.first_mut() {
-    first.divider_before = true;
-  }
-  entries
+  .collect()
 }
 
 fn pill<'a>(
@@ -594,26 +582,13 @@ fn pill<'a>(
   .into()
 }
 
-/// Tooltip of the mark of private listening.
-pub(super) const PRIVATE_ON: &str = "Private listening is on";
-
-pub(super) fn private_switch(on: bool) -> Message {
-  Message::Settings(SettingsMessage::SetBool(BoolKey::PrivateListening, on))
+fn menu(position: Point) -> Message {
+  ui(UiMessage::CurrentMenu(position))
 }
 
-/// The check of private listening in the "..." menu of the current track.
-#[must_use]
-pub fn private_entry(app: &App) -> MenuItem<Message> {
-  let on = app.settings.private_listening;
-  MenuItem::new(app.i18n.t("Private listening"), private_switch(!on))
-    .icon(icons::PRIVATE)
-    .active(on)
-    .divider_before()
-}
-
-/// "..." button of the current track: it opens its menu at the pointer, like `list-more`.
+/// "..." button of the current track, in the expanded player: it opens its menu at the pointer, like `list-more`. In the
+/// bar, a right click anywhere does.
 fn more_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
-  let menu = |position| ui(UiMessage::CurrentMenu(position));
   let dots = control(
     icons::MORE,
     menu(Point::ORIGIN),
@@ -675,21 +650,6 @@ fn toggle<'a>(
       }
     })
     .into()
-}
-
-/// Buttons of the current track in Riff's order: favorite, dislike (block the track),
-/// rename, download (non-local track), share.
-pub fn current_commands(track: &Track) -> Vec<TrackCommand> {
-  let mut commands = vec![
-    TrackCommand::ToggleFavorite,
-    TrackCommand::BlockTrack,
-    TrackCommand::Rename,
-  ];
-  if !track.is_local() {
-    commands.push(TrackCommand::Download);
-  }
-  commands.push(TrackCommand::Share);
-  commands
 }
 
 /// Shape profiles: computed only once.
@@ -837,67 +797,32 @@ fn fade_right<'a>(color: Color) -> Element<'a, Message> {
     .into()
 }
 
-/// Buttons `commands` of the current track, each with its tooltip.
-fn track_buttons<'a>(
-  app: &App,
-  roles: Roles,
-  track: &Track,
-  commands: Vec<TrackCommand>,
-) -> Vec<Element<'a, Message>> {
+/// Heart of the current track.
+fn like_button<'a>(app: &App, roles: Roles, track: &Track) -> Element<'a, Message> {
   let favorite = app.data.is_favorite(track);
+  let glyph = if favorite {
+    icons::FAVORITE_FILLED
+  } else {
+    icons::FAVORITE
+  };
+  let message = ui(UiMessage::CurrentCommand(TrackCommand::ToggleFavorite));
+  tip(
+    named("bar-like", pill(app, roles, glyph, message, false)),
+    app.i18n.t(tips::favorite(favorite)),
+  )
+}
+
+/// Dislike of the current track, beside the heart: blocks the track, or lifts that.
+fn dislike_button<'a>(app: &App, roles: Roles, track: &Track) -> Element<'a, Message> {
   let blocked = app.data.is_track_blocked(track);
-  commands
-    .into_iter()
-    .map(|command| {
-      let button = |glyph| {
-        pill(
-          app,
-          roles,
-          glyph,
-          ui(UiMessage::CurrentCommand(command.clone())),
-          false,
-        )
-      };
-      match command {
-        TrackCommand::ToggleFavorite => tip(
-          named(
-            "bar-like",
-            button(if favorite {
-              icons::FAVORITE_FILLED
-            } else {
-              icons::FAVORITE
-            }),
-          ),
-          app.i18n.t(tips::favorite(favorite)),
-        ),
-        TrackCommand::BlockTrack => tip(
-          named(
-            "bar-block",
-            pill(
-              app,
-              roles,
-              icons::MIX_DISLIKE,
-              ui(UiMessage::CurrentCommand(command.clone())),
-              blocked,
-            ),
-          ),
-          app.i18n.t(tips::dislike(blocked)),
-        ),
-        TrackCommand::Rename => tip(
-          named("bar-rename", button(icons::EDIT)),
-          app.i18n.t(tips::RENAME),
-        ),
-        TrackCommand::Download => tip(
-          named("bar-download", button(icons::DOWNLOAD)),
-          app.i18n.t(tips::DOWNLOAD),
-        ),
-        _ => tip(
-          named("bar-share", button(icons::SHARE)),
-          app.i18n.t(tips::SHARE),
-        ),
-      }
-    })
-    .collect()
+  let message = ui(UiMessage::CurrentCommand(TrackCommand::BlockTrack));
+  tip(
+    named(
+      "bar-dislike",
+      pill(app, roles, icons::MIX_DISLIKE, message, blocked),
+    ),
+    app.i18n.t(tips::dislike(blocked)),
+  )
 }
 
 /// Title line: one line, medium weight.
@@ -938,29 +863,24 @@ fn left_column<'a>(app: &'a App, roles: Roles, layout: BarLayout) -> Element<'a,
       bar::ARTIST_TEXT,
       fonts::UI,
     ) > room;
-  let mut buttons = track_buttons(app, roles, track, layout.actions);
-  if layout.more {
-    buttons.push(more_button(app, roles));
-  }
   let title = title_line(shown_title.to_string(), tokens::text::PLAYBAR_TITLE, roles);
   let artist = artist_line(&app.i18n, track, bar::ARTIST_TEXT, roles);
   let lines = column![title, artist].spacing(bar::META_GAP).clip(true);
-  let meta = if app.immersive_active() {
-    container(lines)
+  // The buttons follow the text: they stay beside the title in a wide window.
+  let meta = if cut && !app.immersive_active() {
+    let fade = container(fade_right(roles.panel))
+      .width(Fill)
+      .height(Fill)
+      .align_right(Fill);
+    container(stack![lines, fade].width(Fill))
   } else {
-    let fade = cut.then(|| {
-      container(fade_right(roles.panel))
-        .width(Fill)
-        .height(Fill)
-        .align_right(Fill)
-    });
-    let mut layers = stack![lines].width(Fill);
-    if let Some(fade) = fade {
-      layers = layers.push(fade);
-    }
-    container(layers)
+    container(lines)
   }
-  .width(Fill)
+  .width(if cut {
+    Length::Fixed(room + bar::META_PADDING_RIGHT)
+  } else {
+    Length::Shrink
+  })
   .padding(Padding {
     right: bar::META_PADDING_RIGHT,
     ..Padding::ZERO
@@ -968,13 +888,20 @@ fn left_column<'a>(app: &'a App, roles: Roles, layout: BarLayout) -> Element<'a,
   .clip(true);
   // The cover is drawn over the bar: here, its place in the row.
   let slot = space().width(bar::COVER).height(bar::COVER);
-  let content = focusable(
+  // A stop of Tab for the menu of the track; the mouse opens it from anywhere on the bar.
+  let title = focusable(
     row![slot, meta]
-      .extend(buttons)
       .spacing(bar::LEFT_GAP)
       .align_y(Vertical::Center),
   )
-  .on_context(|position| Message::Ui(UiMessage::CurrentMenu(position)));
+  .on_context(menu);
+  let content = row![
+    named("bar-title", title),
+    like_button(app, roles, track),
+    dislike_button(app, roles, track)
+  ]
+  .spacing(layout.gaps.0)
+  .align_y(Vertical::Center);
   container(content)
     .padding(Padding {
       left: bar::LEFT_PADDING,
@@ -1162,7 +1089,7 @@ fn center_column<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Mess
     duration,
     progress: app.scrub_progress(duration, shown),
     phase: app.wave_phase(),
-    wavy: !crate::motion::perf(),
+    wavy: app.wavy_progress_on(),
     primary: roles.primary,
     track: roles.on_surface,
     squash: 1.0,
@@ -1203,7 +1130,7 @@ fn jam_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
       roles,
       icons::JAM,
       Message::Jam(JamMessage::TogglePanel),
-      app.ui.jam_panel.open || app.jam.is_some(),
+      app.seen_view() == SidePanel::Jam || app.jam.is_some(),
     ),
   );
   if count == 0 {
@@ -1243,16 +1170,16 @@ fn jam_label(app: &App) -> String {
   }
 }
 
-/// Right column with the controls `shown`. In the expanded player (`expanded`), the queue and lyrics buttons leave the
-/// pane first (the column lives under it), and the expand chevron has no place.
+/// Right column with the controls `shown`, `gap` apart. Over the expanded player its buttons change the tab of that one.
+/// `volume_width`: 0 without a slider.
 fn right_column<'a>(
   app: &'a App,
   roles: Roles,
   shown: Controls,
   volume_width: f32,
-  expanded: bool,
+  gap: f32,
 ) -> Element<'a, Message> {
-  let mut right = Row::new().spacing(bar::RIGHT_GAP).align_y(Vertical::Center);
+  let mut right = Row::new().spacing(gap).align_y(Vertical::Center);
   if shown.bars {
     let bars = MiniBarsCanvas {
       heights: viz::mini_bars(&app.visuals.freq),
@@ -1264,14 +1191,8 @@ fn right_column<'a>(
         .height(viz::MINI_HEIGHT),
     );
   }
-  // In the expanded player the column is under the pane: its buttons leave the pane, and none is lit.
   let side_pill = |glyph: &'static str, view: SidePanel, message: Message| {
-    let (message, lit) = if expanded {
-      (ui(UiMessage::ExpandedSide(view)), false)
-    } else {
-      (message, app.side_shown() == view)
-    };
-    pill(app, roles, glyph, message, lit)
+    pill(app, roles, glyph, message, app.seen_view() == view)
   };
   let (queue_label, queue_message) = queue_button_spec();
   let queue = tip(
@@ -1292,19 +1213,6 @@ fn right_column<'a>(
     ),
     app.i18n.t(tips::LYRICS),
   );
-  let audio = tip(
-    named(
-      "bar-audio",
-      pill(
-        app,
-        roles,
-        icons::TUNE,
-        Message::AudioPrefs(crate::audio_prefs::AudioMessage::Open),
-        false,
-      ),
-    ),
-    app.i18n.t(tips::AUDIO),
-  );
   let muted = app.data.muted || app.data.volume <= 0.0;
   let mute = tip(
     named(
@@ -1323,14 +1231,20 @@ fn right_column<'a>(
     ),
     app.i18n.t(tips::mute(muted)),
   );
-  let volume = mouse_area(
+  let slider = (volume_width > 0.0).then(|| {
     canvas_widget(VolumeSlider {
       value: if muted { 0.0 } else { app.data.volume },
       primary: roles.primary,
       track: roles.on_surface,
     })
     .width(volume_width)
-    .height(bar::VOLUME_HEIGHT),
+    .height(bar::VOLUME_HEIGHT)
+  });
+  let volume = mouse_area(
+    row![mute]
+      .push(slider)
+      .spacing(bar::VOLUME_GAP)
+      .align_y(Vertical::Center),
   )
   .on_scroll(|delta| {
     let y = match delta {
@@ -1338,42 +1252,21 @@ fn right_column<'a>(
     };
     player(PlayerMessage::VolumeBy(y))
   });
-  if shown.private {
-    right = right.push(tip(
-      named(
-        "bar-private",
-        pill(app, roles, icons::PRIVATE, private_switch(false), true),
-      ),
-      app.i18n.t(PRIVATE_ON),
-    ));
-  }
-  if shown.expand {
-    right = right.push(tip(
-      named(
-        "bar-expand",
-        pill(
-          app,
-          roles,
-          icons::PL_CHEVRON_UP,
-          ui(UiMessage::ExpandPlayer),
-          false,
-        ),
-      ),
-      app.i18n.t(tips::EXPAND_PLAYER),
-    ));
-  }
   if shown.jam {
     right = right.push(jam_button(app, roles));
   }
   right = right.push(queue).push(lyrics);
-  if shown.audio {
-    right = right.push(audio);
+  if shown.sound {
+    let message = ui(UiMessage::Side(SidePanel::Sound));
+    right = right.push(tip(
+      named(
+        "bar-sound",
+        pill(app, roles, icons::TUNE, message, app.sound_shown()),
+      ),
+      app.i18n.t(tips::AUDIO),
+    ));
   }
-  let right = right.push(
-    row![mute, volume]
-      .spacing(bar::VOLUME_GAP)
-      .align_y(Vertical::Center),
-  );
+  let right = right.push(volume);
   container(right)
     .padding(Padding {
       right: bar::RIGHT_PADDING,
@@ -1395,7 +1288,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     Length::Fixed(layout.left.max(0.0))
   };
   let center = center_column(app, roles, layout.center);
-  let right = right_column(app, roles, layout.controls, layout.volume, false);
+  let right = right_column(app, roles, layout.controls, layout.volume, layout.gaps.1);
   let line = row![
     container(left_column(app, roles, layout)).width(left_length),
     center,
@@ -1446,15 +1339,17 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     None => stack![clipped].width(Fill).height(bar::HEIGHT),
   };
   // A press nothing else captured (background, cover, title block) expands the player; buttons, links, the
-  // scrubber and the volume slider capture theirs. Without a track there is nothing to expand.
+  // scrubber and the volume slider capture theirs. A right click opens the menu of the track, from the buttons too.
+  // Without a track there is nothing to expand.
   if app.player.current.is_some() {
-    mouse_area(bar).on_press(ui(UiMessage::ExpandPlayer)).into()
+    let bar = mouse_area(bar).on_press(ui(UiMessage::ExpandPlayer));
+    named("bar", focusable(bar).on_context(menu).out_of_tab_order())
   } else {
     bar.into()
   }
 }
 
-/// Background of the playback bar and of the expanded one: translucent with a thin border in immersive mode.
+/// Background of the playback bar: translucent with a thin border in immersive mode.
 fn bar_surface(roles: Roles, immersive: bool, panel_alpha: f32) -> container::Style {
   if immersive {
     container::Style::default()
@@ -1493,34 +1388,8 @@ pub fn collapse_button<'a>(app: &App) -> Element<'a, Message> {
   )
 }
 
-/// "Keep for this track" of the expanded player, lit while pinned.
-pub fn track_pin_button<'a>(app: &App) -> Element<'a, Message> {
-  let pinned = app.track_sound_pinned();
-  let glyph = if pinned {
-    icons::CTX_PIN_FILLED
-  } else {
-    icons::CTX_PIN
-  };
-  tip_at(
-    named(
-      "track-pin",
-      pill(
-        app,
-        Roles::of(app),
-        glyph,
-        Message::AudioPrefs(AudioMessage::PinTrackSound),
-        pinned,
-      ),
-    ),
-    app.i18n.t("Keep for this track"),
-    iced::widget::tooltip::Position::Bottom,
-  )
-}
-
-/// Margin on each side of the title block and of the track buttons of the expanded bar.
-const EXPANDED_EDGE: f32 = tokens::css(18.0);
-/// Height of the centered title block above the bar row of the expanded player.
-const EXPANDED_META_HEIGHT: f32 = tokens::css(64.0);
+/// Height of [`expanded_meta`].
+pub const EXPANDED_META_HEIGHT: f32 = tokens::css(72.0);
 /// Below this window width the three columns of the bar no longer fit side by side: the controls go on two rows.
 const EXPANDED_NARROW: f32 = tokens::css(1100.0);
 
@@ -1531,93 +1400,101 @@ fn expanded_narrow(window: Size) -> bool {
 /// Height of [`expanded_bar`] in a window of this size.
 #[must_use]
 pub fn expanded_bar_height(window: Size) -> f32 {
-  let rows = if expanded_narrow(window) {
+  if expanded_narrow(window) {
     bar::ROW_HEIGHT + bar::PILL + tokens::css(8.0)
   } else {
     bar::ROW_HEIGHT
-  };
-  EXPANDED_META_HEIGHT + rows
+  }
 }
 
-/// Bottom of the expanded player: title and artist centered, then the same controls as the bar (track buttons,
-/// transport and line, panels and volume), on the bar background.
-pub fn expanded_bar(app: &App) -> Element<'_, Message> {
+/// Least width of [`expanded_meta`] for the dislike button: under a smaller cover the title comes first, and the "…" menu
+/// blocks the track.
+const DISLIKE_MIN_WIDTH: f32 = 260.0;
+
+/// Under the cover of the expanded player, `width` wide: the title with its heart, its dislike and "…" right after it, then the
+/// artist, and the sound of the track when it is not its own.
+pub fn expanded_meta(app: &App, width: f32) -> Element<'_, Message> {
   let roles = Roles::of(app);
   let Some(track) = app.player.current.as_ref() else {
     return space().into();
   };
+  let size = tokens::text::SECTION_TITLE;
+  let gap = tokens::css(12.0);
+  let dislike = (width >= DISLIKE_MIN_WIDTH).then(|| dislike_button(app, roles, track));
+  let buttons = if dislike.is_some() { 3.0 } else { 2.0 };
+  let title = app.i18n.name(track.title_text());
+  let title = ellipsize(
+    title,
+    size,
+    fonts::MEDIUM,
+    width - buttons * (bar::PILL + gap),
+  );
+  let artist = container(artist_line(
+    &app.i18n,
+    track,
+    tokens::text::CARD_TITLE,
+    roles,
+  ))
+  .width(Fill)
+  .clip(true);
+  column![
+    row![
+      title_line(title, size, roles),
+      like_button(app, roles, track)
+    ]
+    .extend(dislike)
+    .push(more_button(app, roles))
+    .spacing(gap)
+    .align_y(Vertical::Center),
+    row![artist]
+      .extend(super::sound_panel::changed_sound(app))
+      .spacing(gap)
+      .align_y(Vertical::Center),
+  ]
+  .width(width)
+  .height(EXPANDED_META_HEIGHT)
+  .into()
+}
+
+/// Bottom of the expanded player: transport and line in the middle, views and volume on the right, over its background.
+pub fn expanded_bar(app: &App) -> Element<'_, Message> {
+  let roles = Roles::of(app);
+  if app.player.current.is_none() {
+    return space().into();
+  }
   let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW);
   let center = center_width(window.width);
   // The same rule as in the bar, for the room of the right column here.
   let room = window.width - 2.0 * bar::PADDING_X;
   let room = if expanded_narrow(window) {
-    (room - bar::COLUMN_GAP) / 2.0
+    room
   } else {
     (room - 2.0 * bar::COLUMN_GAP - center) / 2.0
   };
-  let private = app.settings.private_listening;
-  let controls = visible_controls(room, true, mini_bars_on(app), private);
-  let max = (window.width - 2.0 * EXPANDED_EDGE).clamp(0.0, tokens::css(760.0));
-  let size = tokens::text::PLAYBAR_TITLE * 1.25;
-  let title = app.i18n.name(track.title_text());
-  let title = ellipsize(title, size, fonts::MEDIUM, max);
-  let meta = column![
-    container(title_line(title, size, roles)).center_x(Fill),
-    container(
-      container(artist_line(&app.i18n, track, bar::ARTIST_TEXT * 1.1, roles)).max_width(max)
-    )
-    .center_x(Fill),
-  ]
-  .spacing(bar::META_GAP)
-  .padding(Padding {
-    top: bar::PADDING_TOP * 2.0,
-    ..Padding::ZERO
-  })
-  .height(EXPANDED_META_HEIGHT);
-  let buttons = Row::with_children(track_buttons(app, roles, track, current_commands(track)))
-    .spacing(tokens::css(2.0))
-    .align_y(Vertical::Center);
-  let buttons = container(buttons)
-    .width(Length::FillPortion(1))
-    .padding(Padding {
-      left: EXPANDED_EDGE,
-      ..Padding::ZERO
-    })
-    .clip(true);
+  let controls = fitting_controls(room, wanted_controls(app));
+  let right = right_column(app, roles, controls, bar::VOLUME_WIDTH, bar::RIGHT_GAP);
   let lines: Element<'_, Message> = if expanded_narrow(window) {
-    // Transport and line on their own row, buttons and panels below.
-    let right = right_column(app, roles, controls, bar::VOLUME_WIDTH, true);
-    let edges = row![buttons, right]
-      .spacing(bar::COLUMN_GAP)
-      .align_y(Vertical::Center)
-      .height(bar::PILL + tokens::css(8.0));
+    // Transport and line on their own row, views and volume below.
     column![
       container(center_column(app, roles, center)).center_x(Fill),
-      edges
+      row![right]
+        .align_y(Vertical::Center)
+        .height(bar::PILL + tokens::css(8.0))
     ]
     .into()
   } else {
     row![
-      buttons,
+      space().width(Length::FillPortion(1)),
       center_column(app, roles, center),
-      right_column(app, roles, controls, bar::VOLUME_WIDTH, true),
+      right,
     ]
     .spacing(bar::COLUMN_GAP)
     .align_y(Vertical::Center)
     .height(bar::ROW_HEIGHT)
     .into()
   };
-  let immersive = app.immersive_active();
-  let panel_alpha = app.immersive_panel_alpha();
-  container(column![meta, lines])
-    .padding(Padding {
-      right: bar::PADDING_X,
-      left: bar::PADDING_X,
-      ..Padding::ZERO
-    })
-    .width(Fill)
-    .style(move |_| bar_surface(roles, immersive, panel_alpha))
-    .into()
+  let lines = container(lines).padding([0.0, bar::PADDING_X]).width(Fill);
+  focusable(lines).on_context(menu).out_of_tab_order().into()
 }
 
 /// Progress bar `#squiggly-canvas`: wavy line up to the thumb,
@@ -1628,7 +1505,7 @@ pub(super) struct Scrubber {
   pub(super) progress: f32,
   /// Phase de l'onde en radians (`scrubPhase`, `App::wave_phase`).
   pub(super) phase: f32,
-  /// Wave (false under `body.no-wavy`, set by `body.perf`) or straight line.
+  /// Wave or straight line ([`App::wavy_progress_on`]).
   pub(super) wavy: bool,
   pub(super) primary: Color,
   pub(super) track: Color,
@@ -1993,36 +1870,6 @@ mod tests {
   }
 
   #[test]
-  fn the_player_bar_downloads_between_rename_and_share() {
-    assert_eq!(
-      current_commands(&track("ytmusic")),
-      [
-        TrackCommand::ToggleFavorite,
-        TrackCommand::BlockTrack,
-        TrackCommand::Rename,
-        TrackCommand::Download,
-        TrackCommand::Share
-      ]
-    );
-  }
-
-  #[test]
-  fn the_player_bar_hides_the_download_of_a_local_track() {
-    let commands = current_commands(&track("local"));
-    assert!(!commands.contains(&TrackCommand::Download));
-    assert_eq!(commands.len(), 4);
-  }
-
-  #[test]
-  fn the_player_bar_puts_dislike_right_after_the_heart() {
-    for platform in ["ytmusic", "local"] {
-      let commands = current_commands(&track(platform));
-      assert_eq!(commands[0], TrackCommand::ToggleFavorite);
-      assert_eq!(commands[1], TrackCommand::BlockTrack);
-    }
-  }
-
-  #[test]
   fn the_bar_is_96_css_pixels_high_and_its_columns_fill_the_measured_width() {
     // `layout.json`, `playbar.px.h`: 90.72 screen px.
     assert!((bar::HEIGHT - 90.72).abs() < 1e-3);
@@ -2034,141 +1881,86 @@ mod tests {
   /// Widths of a laptop screen, from 1366 x 768 at 150 % to a full HD one.
   const SCREENS: [f32; 5] = [911.0, 1024.0, 1280.0, 1366.0, 1920.0];
 
-  #[test]
-  fn the_title_and_the_volume_come_first_and_nothing_overlaps() {
-    for window in SCREENS {
-      let layout = bar_layout(
-        window,
-        Some(current_commands(&track("ytmusic"))),
-        true,
-        false,
-      );
-      let gaps = 2.0 * bar::PADDING_X + 2.0 * bar::COLUMN_GAP;
-      let used = gaps + layout.left + layout.center + layout.right;
-      assert!(used <= window + 1e-3, "{window}: {layout:?}");
-      let buttons = layout.actions.len() + usize::from(layout.more);
-      assert!(
-        layout.left + 1e-3 >= left_width(buttons),
-        "{window}: {layout:?}"
-      );
-      assert!(
-        right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
-        "{window}: {layout:?}"
-      );
-      assert!(layout.volume >= bar::VOLUME_MIN, "{window}: {layout:?}");
-      assert!(layout.center >= bar::CENTER_MIN, "{window}: {layout:?}");
-      let missing = layout.actions.len() < 5 || layout.controls.hides_button();
-      assert_eq!(layout.more, missing, "{window}: {layout:?}");
-    }
-    let wide = bar_layout(
-      1920.0,
-      Some(current_commands(&track("ytmusic"))),
-      true,
-      false,
+  const ALL: Controls = Controls {
+    bars: true,
+    sound: true,
+    jam: true,
+  };
+
+  /// The three columns side by side in a window `window` wide, none over another nor cut.
+  fn assert_fits(window: f32, layout: &BarLayout) {
+    let gaps = 2.0 * bar::PADDING_X + 2.0 * bar::COLUMN_GAP;
+    let used = gaps + layout.left + layout.center + layout.right;
+    assert!(used <= window + 1e-3, "{window}: {used} for {layout:?}");
+    let right = right_width(layout.controls, layout.volume, layout.gaps.1);
+    assert!(right <= layout.right + 1e-3, "{window}: {layout:?}");
+    assert!(
+      layout.left + 1e-3 >= left_width(0.0, layout.gaps.0),
+      "{window}: {layout:?}"
     );
-    assert_eq!(wide.actions.len(), 5);
-    assert!(!wide.more && wide.controls.bars && wide.controls.expand);
-    assert!(wide.controls.audio && wide.controls.jam);
-    assert_eq!(wide.volume, bar::VOLUME_WIDTH);
+  }
+
+  /// From the least window (`MIN_WIDTH`), the title, the heart, the dislike and every button of the right hold.
+  #[test]
+  fn every_button_fits_from_the_narrowest_window() {
+    let least = crate::window::MIN_WIDTH as f32;
+    for window in [least, 850.0].into_iter().chain(SCREENS) {
+      let layout = bar_layout(window, true, ALL);
+      assert_fits(window, &layout);
+      let shown = layout.controls;
+      assert!(shown.sound && shown.jam, "{window}: {layout:?}");
+      assert!(layout.text_room() + bar::META_PADDING_RIGHT >= bar::TITLE_MIN - 1e-3);
+      assert!(layout.center >= bar::CENTER_TIGHT, "{window}: {layout:?}");
+    }
+    let laptop = bar_layout(1280.0, true, ALL);
+    assert_eq!(laptop.left, laptop.right, "even columns");
+    assert_eq!(laptop.volume, bar::VOLUME_WIDTH);
+    assert!(laptop.text_room() + bar::META_PADDING_RIGHT >= bar::TITLE_ROOM);
+    let wide = bar_layout(1920.0, true, ALL);
+    assert!(wide.controls.bars);
     assert_eq!(wide.left, wide.right);
   }
 
+  /// The least window of a small screen at a large scale is narrower still.
   #[test]
-  fn the_narrowest_usual_window_still_has_no_overlap() {
-    let layout = bar_layout(
-      800.0,
-      Some(current_commands(&track("ytmusic"))),
-      true,
-      false,
-    );
-    assert!(
-      right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
-      "{layout:?}"
-    );
-    assert!(layout.left >= left_width(1) - bar::TITLE_ROOM, "{layout:?}");
+  fn under_the_least_window_the_sound_then_the_jam_go_to_the_menu() {
+    let layout = bar_layout(640.0, true, ALL);
+    assert_fits(640.0, &layout);
+    assert!(!layout.controls.sound, "{layout:?}");
   }
 
   #[test]
-  fn the_private_listening_mark_takes_its_place_without_overlap() {
+  fn without_a_track_sound_and_jam_have_their_button_on_every_screen() {
     for window in [800.0].into_iter().chain(SCREENS) {
-      for commands in [None, Some(current_commands(&track("ytmusic")))] {
-        let layout = bar_layout(window, commands, true, true);
-        assert!(layout.controls.private, "{window}: {layout:?}");
-        assert!(
-          right_width(layout.controls, layout.volume) <= layout.right + 1e-3,
-          "{window}: {layout:?}"
-        );
-      }
+      let layout = bar_layout(window, false, ALL);
+      let shown = layout.controls;
+      assert!(shown.sound && shown.jam, "{window}: {layout:?}");
+      assert!(layout.left >= 0.0, "{window}: {layout:?}");
     }
-  }
-
-  #[test]
-  fn without_a_track_no_button_is_lost_on_a_small_screen() {
-    for window in SCREENS {
-      let layout = bar_layout(window, None, false, false);
-      assert!(!layout.controls.hides_button(), "{window}: {layout:?}");
-      assert!(!layout.more && layout.left >= 0.0, "{window}: {layout:?}");
-    }
-  }
-
-  #[test]
-  fn the_track_buttons_leave_in_the_order_of_their_use() {
-    use TrackCommand::{BlockTrack, Download, Rename, Share, ToggleFavorite};
-    let commands = current_commands(&track("ytmusic"));
-    let shown = [
-      vec![],
-      vec![ToggleFavorite],
-      vec![ToggleFavorite, BlockTrack],
-      vec![ToggleFavorite, BlockTrack, Download],
-      // Display order, unchanged.
-      vec![ToggleFavorite, BlockTrack, Download, Share],
-    ];
-    for (count, expected) in shown.into_iter().enumerate() {
-      // Room for `count` buttons and the "..." one.
-      let room = left_width(count + 1) + 0.1;
-      let (actions, more) = visible_actions(room, commands.clone(), count == 4);
-      assert_eq!((actions, more), (expected, true), "{count}");
-    }
-    let (actions, more) = visible_actions(left_width(5), commands.clone(), false);
-    assert_eq!(
-      (actions, more),
-      (
-        vec![ToggleFavorite, BlockTrack, Rename, Download, Share],
-        false
-      )
-    );
-    let (actions, more) = visible_actions(left_width(6), commands.clone(), true);
-    assert_eq!((actions.len(), more), (5, true));
   }
 
   #[test]
   fn the_right_controls_leave_from_the_bars_to_the_jam() {
-    let mut shown = visible_controls(1000.0, false, true, false);
-    assert!(shown.bars && shown.expand && shown.audio && shown.jam);
+    let mut shown = fitting_controls(1000.0, ALL);
+    assert_eq!(shown, ALL);
     let mut left = Vec::new();
     while shown.jam {
-      let next = visible_controls(
-        right_width(shown, bar::VOLUME_WIDTH) - 1.0,
-        false,
-        true,
-        false,
-      );
-      left.push((next.bars, next.expand, next.audio, next.jam));
-      shown = next;
+      let room = right_width(shown, bar::VOLUME_WIDTH, bar::RIGHT_GAP) - 1.0;
+      shown = fitting_controls(room, ALL);
+      left.push((shown.bars, shown.sound, shown.jam));
     }
     assert_eq!(
       left,
       [
-        (false, true, true, true),
-        (false, false, true, true),
-        (false, false, false, true),
-        (false, false, false, false),
+        (false, true, true),
+        (false, false, true),
+        (false, false, false)
       ]
     );
   }
 
   #[test]
-  fn the_menu_of_the_current_track_offers_the_hidden_controls() {
+  fn the_menu_of_the_current_track_holds_what_has_no_button_in_the_bar() {
     let mut app = App::new(
       crate::window::PersistedWindowState::default(),
       crate::settings::NativeSettings::default(),
@@ -2184,15 +1976,23 @@ mod tests {
         .map(|item| item.label)
         .collect::<Vec<_>>()
     };
-    let extras = ["Expand player", "Audio settings", "Jam: listen together"];
-    app.window.resized(Size::new(1920.0, 1080.0));
-    let wide = labels(&mut app);
-    assert!(!extras.iter().any(|extra| wide.contains(&extra.to_string())));
-    app.window.resized(Size::new(911.0, 464.0));
-    let narrow = labels(&mut app);
-    assert_eq!(narrow[narrow.len() - 3..], extras);
+    for window in [Size::new(1920.0, 1080.0), Size::new(800.0, 540.0)] {
+      app.window.resized(window);
+      let items = labels(&mut app);
+      assert_eq!(items[0], "Expand player");
+      assert!(items.iter().all(|item| item != "Private listening"));
+      for command in ["Block track", "Download", "Share link"] {
+        assert!(
+          items.iter().any(|item| item == command),
+          "{command}: {items:?}"
+        );
+      }
+    }
+    app.window.resized(Size::new(640.0, 420.0));
+    assert_eq!(labels(&mut app)[..2], ["Expand player", "Sound"]);
+    // The expanded player is open: nothing left to reach.
     app.ui.expanded.open = true;
-    assert_eq!(labels(&mut app), wide);
+    assert!(labels(&mut app).iter().all(|item| item != "Expand player"));
   }
 
   #[test]

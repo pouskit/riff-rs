@@ -25,7 +25,7 @@ pub(crate) fn immersive_program(app: &App) -> ImmersiveProgram {
   ImmersiveProgram::from_layer(
     &app.visuals.immersive_bg,
     f32::from(app.settings.immersive.brightness) / 100.0,
-    app.theme_fade.body.value(app.now),
+    app.theme.theme.palette().background,
   )
 }
 

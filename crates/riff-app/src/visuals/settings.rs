@@ -223,10 +223,14 @@ pub struct VisualSettings {
   pub tvk: TvkStyle,
   pub bar_wave: bool,
   pub bar_viz_behind: bool,
+  /// Progress bar as a moving wave, in the style of Riff; a plain straight line otherwise.
+  pub wavy_progress: bool,
+  /// Cover of the playback bar as a turning shape with its ring; a still square otherwise.
+  pub animated_cover: bool,
   pub bg_url: String,
   pub bg_blur: u32,
-  pub banners: bool,
-  /// `riff_track_art`: banner and cover per track.
+  /// `riff_track_art`: cover per track. Riff no longer changes it: what was chosen before stays, banners included,
+  /// which nothing shows any more.
   pub track_art: Value,
   /// Keys written by another version: kept as is on write.
   #[serde(flatten)]
@@ -248,9 +252,10 @@ impl Default for VisualSettings {
       tvk: TvkStyle::default(),
       bar_wave: false,
       bar_viz_behind: true,
+      wavy_progress: false,
+      animated_cover: false,
       bg_url: String::new(),
       bg_blur: 0,
-      banners: true,
       track_art: Value::Object(serde_json::Map::new()),
       extra: serde_json::Map::new(),
     }
@@ -267,24 +272,6 @@ fn parse_int(raw: &str) -> Option<u32> {
     .ok()
 }
 
-/// Banner effects of a track (`bannerCustomFx`, `bannerBlur`, `bannerOpacity`, `bannerFade`, then `bannerFx`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TrackFx {
-  pub enabled: bool,
-  pub blur: u32,
-  pub opacity: u32,
-  pub fade: u32,
-}
-
-impl TrackFx {
-  /// Riff values when a key is missing.
-  pub const DEFAULT: Self = Self {
-    enabled: false,
-    blur: 3,
-    opacity: 100,
-    fade: 100,
-  };
-}
 /// Width accepted for an imported right panel, in CSS pixels.
 const PANEL_WIDTH_RANGE: (f32, f32) = (240.0, 800.0);
 
@@ -317,9 +304,11 @@ impl VisualSettings {
       tvk: text("riff_tvk").map_or_else(TvkStyle::default, TvkStyle::parse),
       bar_wave: text("riff_bar_wave") == Some("1"),
       bar_viz_behind: text("riff_bar_viz_pos").is_none_or(|pos| pos == "behind"),
+      // Always there in Riff: the styles of this app are the plain ones until chosen.
+      wavy_progress: defaults.wavy_progress,
+      animated_cover: defaults.animated_cover,
       bg_url: owned("riff_bg_url", ""),
       bg_blur: int("riff_bg_blur", 0, 100),
-      banners: adv("banners", true),
       track_art: text("riff_track_art")
         .and_then(|raw| serde_json::from_str(raw).ok())
         .map(|mut art| {
@@ -338,42 +327,6 @@ impl VisualSettings {
       .right_panel_width
       .clamp(PANEL_WIDTH_RANGE.0, PANEL_WIDTH_RANGE.1);
     self.bg_blur = self.bg_blur.min(100);
-  }
-
-  /// The track has a custom banner or cover in `riff_track_art`.
-  #[must_use]
-  pub fn track_banner(&self, canonical_id: &str) -> Option<&str> {
-    self
-      .track_art
-      .get(canonical_id)?
-      .get("banner")?
-      .as_str()
-      .filter(|url| !url.is_empty())
-  }
-
-  /// Track banner effects, read like `updateRightPanelBanner`: flat keys first, then `bannerFx`.
-  #[must_use]
-  pub fn track_fx(&self, canonical_id: &str) -> TrackFx {
-    let Some(entry) = self.track_art.get(canonical_id) else {
-      return TrackFx::DEFAULT;
-    };
-    let nested = entry.get("bannerFx");
-    let number = |flat: &str, inner: &str, default: u32, max: u32| {
-      entry
-        .get(flat)
-        .or_else(|| nested.and_then(|fx| fx.get(inner)))
-        .and_then(Value::as_f64)
-        .map_or(default, |value| {
-          value.round().clamp(0.0, f64::from(max)) as u32
-        })
-    };
-    let flag = |value: Option<&Value>| value.and_then(Value::as_bool).unwrap_or(false);
-    TrackFx {
-      enabled: flag(entry.get("bannerCustomFx")) || flag(nested.and_then(|fx| fx.get("enabled"))),
-      blur: number("bannerBlur", "blur", 3, 20),
-      opacity: number("bannerOpacity", "opacity", 100, 100),
-      fade: number("bannerFade", "fade", 100, 100),
-    }
   }
 
   /// A background replaces the flat fill.
@@ -450,8 +403,7 @@ mod tests {
     assert_eq!(settings.bg_blur, 8);
     assert_eq!(settings.bg_url, "file:///a.png");
     assert_eq!(settings.right_panel_width, 400.0);
-    assert_eq!(settings.track_banner("id1"), Some("x.png"));
-    assert_eq!(settings.track_banner("other"), None);
+    assert_eq!(settings.track_art, json!({ "id1": { "banner": "x.png" } }));
   }
 
   #[test]

@@ -1,7 +1,6 @@
 //! Operations on user data, without I/O.
 
 use crate::i18n::I18n;
-use crate::track_sort;
 use crate::user_data::{
   BlockedTrack, ChosenVideo, FavoriteArtist, MAX_CHOSEN_VIDEOS, MAX_LOCAL_FOLDERS, MbidState,
   NewRelease, Playlist, RecentRating, SavedAlbum, SearchEntry, Track, UserData, YTM_RECENT_MAX,
@@ -23,7 +22,6 @@ const HISTORY_MAX: usize = 100;
 const SEARCH_HISTORY_MAX: usize = 25;
 /// Tracks of the library shown in place of an artist page.
 const ARTIST_KNOWN_MAX: usize = 100;
-const SIDEBAR_PINS_MAX: usize = 50;
 const WAVE_SKIPS_MAX: usize = 200;
 /// How long a `For you` skip or a mix dislike keeps its tracks (and, after three skips, the artist) away.
 const PENALTY_MS: i64 = 30 * DAY_MS;
@@ -436,7 +434,6 @@ pub struct DeletedPlaylist {
   removed: Vec<(usize, Playlist)>,
   /// Folder of the sidebar and rank in it.
   folder: Option<(String, usize)>,
-  pins: Option<Value>,
   shuffled: bool,
 }
 
@@ -755,38 +752,6 @@ impl UserData {
     }
   }
 
-  /// Renames a track everywhere (`btnConfirmRenameTrack`).
-  pub fn rename_track(&mut self, track: &Track, title: &str, artist: &str, now_ms: i64) {
-    let title = if title.trim().is_empty() {
-      "Untitled track"
-    } else {
-      title.trim()
-    };
-    let artist = if artist.trim().is_empty() {
-      "Unknown artist"
-    } else {
-      artist.trim()
-    };
-    let id = track.canonical_id(&self.platform);
-    self.track_renames.insert(
-      id,
-      json!({ "title": title, "artist": artist, "updatedAt": now_ms }),
-    );
-    let platform = self.platform.clone();
-    let lists = [&mut self.history, &mut self.favorites]
-      .into_iter()
-      .chain(self.playlists.iter_mut().map(|list| &mut list.tracks));
-    for list in lists {
-      for entry in list
-        .iter_mut()
-        .filter(|entry| entry.is_same(track, &platform))
-      {
-        entry.title = Some(title.to_string());
-        entry.artist = Some(artist.to_string());
-      }
-    }
-  }
-
   /// The video chosen for this track, as the table of choices has it.
   #[must_use]
   pub fn chosen_in_table(&self, track: &Track) -> Option<&str> {
@@ -812,7 +777,6 @@ impl UserData {
         .favorites
         .iter()
         .chain(self.playlists.iter().flat_map(|list| &list.tracks))
-        .chain(&self.sidebar_pinned_tracks)
         .chain(&self.history)
         .filter(|entry| entry.saved_video().is_some())
         .find(|entry| entry.is_same(track, &self.platform))
@@ -850,14 +814,10 @@ impl UserData {
   }
 
   fn all_copies_mut(&mut self) -> impl Iterator<Item = &mut Track> {
-    [
-      &mut self.history,
-      &mut self.favorites,
-      &mut self.sidebar_pinned_tracks,
-    ]
-    .into_iter()
-    .chain(self.playlists.iter_mut().map(|list| &mut list.tracks))
-    .flatten()
+    [&mut self.history, &mut self.favorites]
+      .into_iter()
+      .chain(self.playlists.iter_mut().map(|list| &mut list.tracks))
+      .flatten()
   }
 
   /// `isArtistBlocked`.
@@ -1005,87 +965,6 @@ impl UserData {
     true
   }
 
-  /// Pinned ids of a scope.
-  #[must_use]
-  pub fn pinned_ids(&self, scope: &str) -> Vec<&str> {
-    self
-      .pinned_tracks
-      .get(scope)
-      .and_then(Value::as_array)
-      .map_or_else(Vec::new, |ids| {
-        ids.iter().filter_map(Value::as_str).collect()
-      })
-  }
-
-  #[must_use]
-  pub fn is_pinned(&self, scope: &str, track: &Track) -> bool {
-    let id = track.canonical_id(&self.platform);
-    self.pinned_ids(scope).contains(&id.as_str())
-  }
-
-  /// `togglePinTrack`. Returns `true` if the track is now pinned.
-  pub fn toggle_pin(&mut self, scope: &str, track: &Track) -> bool {
-    let id = track.canonical_id(&self.platform);
-    let mut ids: Vec<String> = self
-      .pinned_ids(scope)
-      .into_iter()
-      .map(str::to_string)
-      .collect();
-    let pinned = if let Some(at) = ids.iter().position(|pinned| *pinned == id) {
-      ids.remove(at);
-      false
-    } else {
-      ids.push(id);
-      true
-    };
-    if ids.is_empty() {
-      self.pinned_tracks.remove(scope);
-    } else {
-      self.pinned_tracks.insert(scope.to_string(), json!(ids));
-    }
-    pinned
-  }
-
-  /// Display order of a list: sort, then pinned first (`sortTracksFor`).
-  #[must_use]
-  pub fn display_order(
-    &self,
-    tracks: &[Track],
-    mode: crate::user_data::SortMode,
-    scope: &str,
-  ) -> Vec<usize> {
-    let mut order = track_sort::sorted_indices(tracks, mode);
-    track_sort::float_pinned(&mut order, tracks, &self.pinned_ids(scope), &self.platform);
-    order
-  }
-
-  #[must_use]
-  pub fn is_pinned_to_sidebar(&self, track: &Track) -> bool {
-    self
-      .sidebar_pinned_tracks
-      .iter()
-      .any(|pinned| pinned.is_same(track, &self.platform))
-  }
-
-  /// `togglePinTrackToSidebar`. Returns `true` if the track is now pinned.
-  pub fn toggle_sidebar_pin(&mut self, track: &Track) -> bool {
-    let platform = self.platform.clone();
-    if self.is_pinned_to_sidebar(track) {
-      self
-        .sidebar_pinned_tracks
-        .retain(|pinned| !pinned.is_same(track, &platform));
-      return false;
-    }
-    let mut pinned = track.clone();
-    if pinned.platform.as_deref().unwrap_or("").is_empty() {
-      pinned.platform = Some(platform);
-    }
-    pinned.thumbnail = track.thumb_url().or(pinned.thumbnail);
-    self.sidebar_pinned_tracks.insert(0, pinned);
-    self.sidebar_pinned_tracks.truncate(SIDEBAR_PINS_MAX);
-    true
-  }
-
   /// `createPlaylist`. Returns the id, `None` if the name is empty.
   pub fn create_playlist(
     &mut self,
@@ -1157,26 +1036,24 @@ impl UserData {
     non_blank(self.liked_cover.as_deref())
   }
 
-  /// Deletes a playlist and its pins. Returns what [`UserData::restore_playlist`] gives back; `None`: no such playlist.
+  /// Deletes a playlist. Returns what [`UserData::restore_playlist`] gives back; `None`: no such playlist.
   pub fn delete_playlist(&mut self, id: &str) -> Option<DeletedPlaylist> {
     let removed = take_where(&mut self.playlists, |playlist| {
       playlist.id.as_deref() == Some(id)
     });
     let folder = self.take_from_folder(id);
     let scope = format!("pl:{id}");
-    let pins = self.pinned_tracks.remove(&scope);
     let shuffled = self.shuffle_on(&scope);
     self.shuffle_lists.retain(|entry| *entry != scope);
     (!removed.is_empty()).then_some(DeletedPlaylist {
       id: id.to_string(),
       removed,
       folder,
-      pins,
       shuffled,
     })
   }
 
-  /// Puts a deleted playlist back at its rank, with its pins and its shuffle, unless its id is taken again.
+  /// Puts a deleted playlist back at its rank, with its shuffle, unless its id is taken again.
   pub fn restore_playlist(&mut self, deleted: DeletedPlaylist) {
     if self.playlist(&deleted.id).is_some() {
       return;
@@ -1186,9 +1063,6 @@ impl UserData {
       self.put_in_folder(&deleted.id, folder);
     }
     let scope = format!("pl:{}", deleted.id);
-    if let Some(pins) = deleted.pins {
-      self.pinned_tracks.insert(scope.clone(), pins);
-    }
     if deleted.shuffled {
       self.set_shuffle_scope(&scope, true);
     }
@@ -2550,7 +2424,6 @@ mod tests {
   }
 
   use super::*;
-  use crate::user_data::SortMode;
 
   const NOW: i64 = 1_800_000_000_000;
 
@@ -2618,21 +2491,18 @@ mod tests {
     assert_eq!(data.history[0].played_at, Some(NOW + 1));
   }
 
+  /// Riff no longer renames: the names given by an older version stay.
   #[test]
-  fn a_rename_applies_everywhere_and_to_future_tracks() {
+  fn a_track_renamed_by_an_older_version_keeps_its_name() {
     let mut data = data();
-    let original = track("a", "Old artist", "Old title");
-    data.favorites.push(original.clone());
-    data.history.push(original.clone());
-    data.create_playlist("P", vec![original.clone()], NOW, 1);
-    data.rename_track(&original, " New ", "", NOW);
-    assert_eq!(data.favorites[0].title.as_deref(), Some("New"));
-    assert_eq!(data.favorites[0].artist.as_deref(), Some("Unknown artist"));
-    assert_eq!(data.history[0].title.as_deref(), Some("New"));
-    assert_eq!(data.playlists[0].tracks[0].title.as_deref(), Some("New"));
-    let mut fresh = original;
+    data.track_renames.insert(
+      "ytmusic:a".into(),
+      json!({ "title": "New", "artist": "Other", "updatedAt": NOW }),
+    );
+    let mut fresh = track("a", "Old artist", "Old title");
     data.apply_rename(&mut fresh);
     assert_eq!(fresh.title.as_deref(), Some("New"));
+    assert_eq!(fresh.artist.as_deref(), Some("Other"));
   }
 
   #[test]
@@ -2770,40 +2640,6 @@ mod tests {
   }
 
   #[test]
-  fn pins_float_in_the_display_order() {
-    let mut data = data();
-    let list = [
-      track("a", "A", "A"),
-      track("b", "B", "B"),
-      track("c", "C", "C"),
-    ];
-    assert!(data.toggle_pin(FAVORITES_SCOPE, &list[2]));
-    assert_eq!(
-      data.display_order(&list, SortMode::Manual, FAVORITES_SCOPE),
-      [2, 0, 1]
-    );
-    assert_eq!(
-      data.display_order(&list, SortMode::Manual, "pl:x"),
-      [0, 1, 2]
-    );
-    assert!(data.is_pinned(FAVORITES_SCOPE, &list[2]));
-    assert!(!data.toggle_pin(FAVORITES_SCOPE, &list[2]));
-    assert!(data.pinned_tracks.is_empty());
-  }
-
-  #[test]
-  fn sidebar_pins_go_first_and_stay_bounded() {
-    let mut data = data();
-    for index in 0..60 {
-      assert!(data.toggle_sidebar_pin(&track(&format!("t{index}"), "A", "T")));
-    }
-    assert_eq!(data.sidebar_pinned_tracks.len(), 50);
-    assert_eq!(data.sidebar_pinned_tracks[0].id.as_deref(), Some("t59"));
-    assert!(!data.toggle_sidebar_pin(&track("t59", "A", "T")));
-    assert!(!data.is_pinned_to_sidebar(&track("t59", "A", "T")));
-  }
-
-  #[test]
   fn a_playlist_needs_a_name_and_gets_dated_tracks() {
     let mut data = data();
     assert_eq!(data.create_playlist("  ", Vec::new(), NOW, 1), None);
@@ -2857,16 +2693,6 @@ mod tests {
     assert_eq!(tracks[1].platform.as_deref(), Some("soundcloud"));
     assert_eq!(tracks[1].url, soundcloud.url);
     assert_eq!(tracks[1].id.as_deref(), Some("123456789"));
-  }
-
-  #[test]
-  fn deleting_a_playlist_removes_its_pins() {
-    let mut data = data();
-    let id = data.create_playlist("P", Vec::new(), NOW, 1).unwrap();
-    data.toggle_pin(&format!("pl:{id}"), &track("a", "A", "A"));
-    data.delete_playlist(&id);
-    assert!(data.playlists.is_empty());
-    assert!(data.pinned_tracks.is_empty());
   }
 
   #[test]

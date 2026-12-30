@@ -248,6 +248,71 @@ fn apply_surfaces(scheme: &mut Scheme, dark: bool, brightness: u8) {
   }
 }
 
+/// Every role of a scheme between `from` and `to`, at the share `progress` of the path.
+#[must_use]
+pub fn between(from: &Scheme, to: &Scheme, progress: f32) -> Scheme {
+  let step = |a: Rgb, b: Rgb| {
+    let [r, g, b, _] = crate::motion::mix_color(color(a), color(b), progress).into_rgba8();
+    Rgb::new(r, g, b)
+  };
+  macro_rules! roles {
+    ($($role:ident),+ $(,)?) => {
+      Scheme { $($role: step(from.$role, to.$role)),+ }
+    };
+  }
+  roles!(
+    primary,
+    on_primary,
+    primary_container,
+    on_primary_container,
+    inverse_primary,
+    primary_fixed,
+    primary_fixed_dim,
+    on_primary_fixed,
+    on_primary_fixed_variant,
+    secondary,
+    on_secondary,
+    secondary_container,
+    on_secondary_container,
+    secondary_fixed,
+    secondary_fixed_dim,
+    on_secondary_fixed,
+    on_secondary_fixed_variant,
+    tertiary,
+    on_tertiary,
+    tertiary_container,
+    on_tertiary_container,
+    tertiary_fixed,
+    tertiary_fixed_dim,
+    on_tertiary_fixed,
+    on_tertiary_fixed_variant,
+    error,
+    on_error,
+    error_container,
+    on_error_container,
+    surface_dim,
+    surface,
+    surface_tint,
+    surface_bright,
+    surface_container_lowest,
+    surface_container_low,
+    surface_container,
+    surface_container_high,
+    surface_container_highest,
+    on_surface,
+    on_surface_variant,
+    outline,
+    outline_variant,
+    inverse_surface,
+    inverse_on_surface,
+    surface_variant,
+    background,
+    on_background,
+    shadow,
+    scrim,
+  )
+}
+
 /// iced theme: each base widget reads the M3 roles through `extended_palette`.
 #[must_use]
 pub fn to_iced_theme(name: String, scheme: &Scheme, dark: bool) -> Theme {

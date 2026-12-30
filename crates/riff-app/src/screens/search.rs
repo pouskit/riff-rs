@@ -4,9 +4,7 @@
 //! pixels CSS convertis par [`tokens::css`] ; voir [`tokens::search_results`].
 
 use super::common::{action_pill, fade_veil, list_context, track_row};
-use super::home::{
-  Roles, fade_strip, flat, loaded, page_scroll_style, play_button, primary_pill_style, text_fade,
-};
+use super::home::{Roles, flat, loaded, page_scroll_style, play_button, primary_pill_style};
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
 use crate::i18n::I18n;
@@ -17,14 +15,14 @@ use crate::theme::tokens::search_results as metrics;
 use crate::theme::{fonts, icons, tokens};
 use crate::ui::{
   ArtistHit, ListCommand, ListId, ListRef, ROW_HEIGHT, SearchFilter, SearchNext, SearchPage,
-  SearchTop, UiMessage,
+  SearchTop, TrackCommand, UiMessage,
 };
-use crate::ui_ids::named;
+use crate::ui_ids::{named, named_key};
 use crate::user_data::{SavedAlbum, Track};
 use crate::visuals::spinner;
 use crate::widgets::focus::focusable;
+use crate::widgets::paged_row::Cards;
 use crate::widgets::view_transition::view_transition;
-use crate::widgets::wheel::horizontal_wheel;
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::{LineHeight, Wrapping};
@@ -43,11 +41,6 @@ const TABS: [(&str, SearchFilter); 6] = [
   ("Artists", SearchFilter::Artists),
   ("Playlists", SearchFilter::Playlists),
 ];
-
-/// Track rows beside the card of the best result.
-const TOP_ROWS: usize = 4;
-/// Height of that card: the rows without the gap under the last one.
-const TOP_HEIGHT: f32 = TOP_ROWS as f32 * ROW_HEIGHT - tokens::track_row::LIST_GAP;
 
 fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
@@ -68,22 +61,11 @@ fn sectioned(app: &App) -> bool {
   !app.ui.search.plain && app.ui.search.shown() == SearchFilter::All
 }
 
-/// Rows beside the card of the best result. A track on the card is the first of the page.
+/// Rows of the response, in one list under the card. A track on the card is the first of the page: not listed twice.
 #[must_use]
-pub fn beside(page: &SearchPage) -> Range<usize> {
+pub fn listed(page: &SearchPage) -> Range<usize> {
   let first = usize::from(matches!(page.top, Some(SearchTop::Track { .. })));
-  first.min(page.head)..(first + TOP_ROWS).min(page.head)
-}
-
-/// Rows of the response under the card, or all of them without one.
-#[must_use]
-pub fn below(page: &SearchPage) -> Range<usize> {
-  let start = if page.top.is_some() {
-    beside(page).end
-  } else {
-    0
-  };
-  start..page.head
+  first.min(page.head)..page.head
 }
 
 /// Card rows of the All tab, in order.
@@ -114,11 +96,11 @@ pub fn list_top(app: &App) -> f32 {
   }
   let page = app.ui.search.page();
   if page.top.is_some() {
-    top += metrics::TITLE_HEIGHT + TOP_ROWS as f32 * ROW_HEIGHT;
+    top += metrics::TITLE_HEIGHT + metrics::TOP_HEIGHT + metrics::SECTION_MARGIN;
   }
-  top += below(page).len() as f32 * ROW_HEIGHT;
-  if page.top.is_some() || page.head > 0 {
-    top += metrics::SECTION_MARGIN;
+  let rows = listed(page).len();
+  if rows > 0 {
+    top += metrics::TITLE_HEIGHT + rows as f32 * ROW_HEIGHT + metrics::SECTION_MARGIN;
   }
   top += strips(app).count() as f32 * metrics::ALBUMS_HEIGHT;
   if has_more_songs(page) {
@@ -431,18 +413,19 @@ pub fn strip_window(count: usize, offset: f32, width: f32) -> (std::ops::Range<u
   )
 }
 
-/// `.search-albums-row`: horizontal scrolling with no bar, edge fade beyond 4 px (`updateRowFade`).
+/// `.search-albums-row`: the row of cards of the home ([`super::home::paged_cards`]) for a long list. `key` names it.
 /// Only the cards near the visible part are built: `cards` receives their absolute indices.
 pub(super) fn albums_strip<'a>(
-  app: &App,
+  app: &'a App,
   roles: Roles,
+  key: impl Into<String>,
   count: usize,
   offset: f32,
   on_scroll: impl Fn(f32) -> Message + Copy + 'a,
   cards: impl Fn(std::ops::Range<usize>) -> Vec<Element<'a, Message>> + 'a,
 ) -> Element<'a, Message> {
+  let key = key.into();
   let height = metrics::ROW_PADDING_TOP + metrics::CARD_HEIGHT + metrics::ROW_PADDING_BOTTOM;
-  let fade = text_fade(app, roles);
   responsive(move |size: Size| {
     let (range, lead, trail) = strip_window(count, offset, size.width);
     let cards = Row::with_children(cards(range)).spacing(metrics::ROW_GAP);
@@ -450,56 +433,51 @@ pub(super) fn albums_strip<'a>(
       .push(space().width(lead))
       .push(cards)
       .push(space().width(trail));
-    let scroller = scrollable(cards)
-      .direction(Direction::Horizontal(
-        Scrollbar::new().width(0).scroller_width(0).margin(0),
-      ))
-      .style(move |_, status| page_scroll_style(roles, status))
-      .on_scroll(move |viewport| on_scroll(viewport.absolute_offset().x))
-      .width(Fill)
-      .height(height);
-    let scroller: Element<'a, Message> = horizontal_wheel(scroller).into();
-    let Some(page) = fade else {
-      return scroller;
+    let spec = Cards {
+      pitch: metrics::CARD_WIDTH + metrics::ROW_GAP,
+      gap: metrics::ROW_GAP,
+      middle: metrics::ROW_PADDING_TOP + metrics::CARD_WIDTH / 2.0,
+      inset: tokens::home::ARROW_INSET,
     };
-    let content =
-      count as f32 * metrics::CARD_WIDTH + count.saturating_sub(1) as f32 * metrics::ROW_GAP;
-    let max = (content - size.width).max(0.0);
-    let left = max > 0.0 && offset > metrics::ROW_FADE_THRESHOLD;
-    let right = max > 0.0 && offset < max - metrics::ROW_FADE_THRESHOLD;
-    let mut layers = stack![scroller].width(Fill).height(height);
-    if left {
-      layers = layers.push(
-        container(fade_strip(page, false, metrics::ROW_FADE))
-          .width(Fill)
-          .height(Fill)
-          .align_x(Horizontal::Left),
-      );
-    }
-    if right {
-      layers = layers.push(
-        container(fade_strip(page, true, metrics::ROW_FADE))
-          .width(Fill)
-          .height(Fill)
-          .align_x(Horizontal::Right),
-      );
-    }
-    layers.into()
+    super::home::paged_cards(app, roles, (&key, None), cards, (height, spec), on_scroll)
   })
   .width(Fill)
   .height(height)
   .into()
 }
 
-fn title<'a>(app: &App, roles: Roles, label: &str) -> Element<'a, Message> {
-  container(line(
-    app.i18n.t(label),
-    metrics::H3_TEXT,
-    fonts::BOLD,
-    roles.on_surface,
-  ))
-  .height(metrics::TITLE_HEIGHT)
-  .into()
+/// Title of a section, as high as its text, with "Show all" on the right when a tab holds the rest.
+fn heading<'a>(
+  app: &App,
+  roles: Roles,
+  label: &str,
+  all: Option<SearchFilter>,
+) -> Element<'a, Message> {
+  let mut out = Row::new().align_y(Vertical::Center).push(
+    container(line(
+      app.i18n.t(label),
+      metrics::H3_TEXT,
+      fonts::BOLD,
+      roles.on_surface,
+    ))
+    .width(Fill),
+  );
+  if let Some(filter) = all {
+    let link = super::artist::toggle(app, roles, "Show all", UiMessage::SetSearchFilter(filter));
+    out = out.push(named_key("search-all", &filter, link));
+  }
+  out.height(metrics::H3_TEXT * tokens::home::H2_LINE).into()
+}
+
+fn title<'a>(
+  app: &App,
+  roles: Roles,
+  label: &str,
+  all: Option<SearchFilter>,
+) -> Element<'a, Message> {
+  container(heading(app, roles, label, all))
+    .height(metrics::TITLE_HEIGHT)
+    .into()
 }
 
 /// `.search-albums-section`: title then a horizontal row of cards.
@@ -516,6 +494,7 @@ fn strip_section<'a>(app: &'a App, roles: Roles, kind: SearchFilter) -> Element<
   let cards = albums_strip(
     app,
     roles,
+    format!("{kind:?}"),
     count,
     offset,
     move |offset| ui(UiMessage::SearchStripScrolled(kind, offset)),
@@ -533,18 +512,16 @@ fn strip_section<'a>(app: &'a App, roles: Roles, kind: SearchFilter) -> Element<
     },
   );
   column![
-    line(
-      app.i18n.t(label),
-      metrics::H3_TEXT,
-      fonts::BOLD,
-      roles.on_surface
-    ),
+    heading(app, roles, label, Some(kind)),
     cards,
     space().height(metrics::SECTION_MARGIN),
   ]
   .width(Fill)
   .into()
 }
+
+/// Button of the card that opens the page of an artist, an album or a playlist.
+const VIEW_PAGE: &str = "View page";
 
 /// What the card of the best result shows and does.
 struct Top {
@@ -554,6 +531,8 @@ struct Top {
   sub: String,
   open: Message,
   play: Option<Message>,
+  /// Second button: label, icon and message.
+  other: (&'static str, &'static str, Message),
   context: Option<Box<dyn Fn(Point) -> Message>>,
 }
 
@@ -580,6 +559,15 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
         ),
         open: first.clone(),
         play: Some(first),
+        other: (
+          "Radio",
+          icons::RADIO,
+          ui(UiMessage::RowCommand(
+            ListId::Search,
+            0,
+            TrackCommand::StartRadio,
+          )),
+        ),
         context: Some(Box::new(|position| {
           ui(UiMessage::RowMenu(ListId::Search, 0, position))
         })),
@@ -592,12 +580,14 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
           .t("{n} listeners")
           .replace("{n}", &app.i18n.number(artist.fans))
       });
+      let open = ui(UiMessage::OpenSearchArtist(Box::new(artist.clone())));
       Top {
         cover: artist.avatar.clone(),
         round: true,
         title: artist.name.clone(),
         sub: kind_and("Artist", audience.as_deref().unwrap_or("")),
-        open: ui(UiMessage::OpenSearchArtist(Box::new(artist.clone()))),
+        open: open.clone(),
+        other: (VIEW_PAGE, icons::SECTION_ARTISTS, open),
         // The songs of the artist come first in the response.
         play: (!page.tracks.is_empty()).then_some(first),
         context: None,
@@ -605,6 +595,7 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
     }
     SearchTop::List(list) => {
       let reference = ListRef::Album(list.clone());
+      let open = ui(UiMessage::OpenAlbum(list.clone()));
       Top {
         cover: list.cover.clone(),
         round: false,
@@ -616,7 +607,8 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
           list.kind.as_deref().unwrap_or("Album"),
           app.i18n.name(list.artist.as_deref().unwrap_or("")),
         ),
-        open: ui(UiMessage::OpenAlbum(list.clone())),
+        open: open.clone(),
+        other: (VIEW_PAGE, icons::ALBUM, open),
         play: Some(ui(UiMessage::List(
           Box::new(reference.clone()),
           ListCommand::Play,
@@ -627,7 +619,8 @@ fn top_content(app: &App, page: &SearchPage) -> Option<Top> {
   })
 }
 
-/// Big card of the best result: cover, title, "Song • Daft Punk" and "Play".
+/// Card of the best result, as wide as the page: cover, title, "Song • Daft Punk", then its buttons. A narrow page
+/// keeps "Play" only: a click on the card does the same as the other one, or its context menu offers it.
 fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message> {
   let Top {
     cover,
@@ -636,6 +629,7 @@ fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message
     sub,
     open,
     play,
+    other,
     context,
   } = content;
   let side = metrics::TOP_COVER;
@@ -651,21 +645,58 @@ fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message
     responsive(move |room| line(ellipsize(&label, size, font, room.width), size, font, color))
       .height(size * tokens::home::H2_LINE)
   };
-  let pill = action_pill(roles, app.i18n.t("Play"), icons::PL_PLAY, true, play);
-  let body = column![
-    cover,
-    space().height(metrics::TOP_GAP),
+  let text = column![
     clipped(title, metrics::TOP_TEXT, fonts::BOLD, roles.on_surface),
     clipped(sub, metrics::TOP_SUB_TEXT, fonts::UI, roles.variant),
-    space().height(Fill),
-    named("search-top-play", pill),
   ]
+  .width(Fill);
+  let play_label = app.i18n.t("Play");
+  let (other_label, other_icon, other_message) = other;
+  let other_label = app.i18n.t(other_label);
+  let pills = responsive(move |room| {
+    let play = action_pill(
+      roles,
+      play_label.clone(),
+      icons::PL_PLAY,
+      true,
+      play.clone(),
+    );
+    let other = (room.width >= metrics::TOP_PILLS_WIDTH).then(|| {
+      named(
+        "search-top-other",
+        action_pill(
+          roles,
+          other_label.clone(),
+          other_icon,
+          false,
+          Some(other_message.clone()),
+        ),
+      )
+    });
+    container(
+      Row::new()
+        .push(named("search-top-play", play))
+        .push(other)
+        .spacing(metrics::TOP_PILLS_GAP),
+    )
+    .align_right(Fill)
+    .center_y(Fill)
+    .into()
+  })
+  .width(FillPortion(2));
+  let body = row![
+    cover,
+    container(text).width(FillPortion(3)).center_y(Fill),
+    pills
+  ]
+  .spacing(metrics::TOP_GAP)
+  .align_y(Vertical::Center)
   .width(Fill)
   .height(Fill);
   let entry = button(body)
     .padding(metrics::TOP_PADDING)
     .width(Fill)
-    .height(TOP_HEIGHT)
+    .height(metrics::TOP_HEIGHT)
     .style(move |_, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
       button::Style {
@@ -697,26 +728,22 @@ fn top_card<'a>(app: &'a App, roles: Roles, content: Top) -> Element<'a, Message
   .into()
 }
 
-/// The card and its rows, then the rows that do not fit beside it.
+/// The card, then the rows of the response in one list.
 fn best_results<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   let page = app.ui.search.page();
-  let rows = |range: Range<usize>| {
-    Column::with_children(range.map(|index| track_row(app, ListId::Search, index))).width(Fill)
-  };
   let mut out = Column::new().width(Fill);
   if let Some(content) = top_content(app, page) {
-    out = out.push(title(app, roles, "Top result")).push(
-      row![
-        container(top_card(app, roles, content)).width(FillPortion(2)),
-        container(rows(beside(page))).width(FillPortion(3)),
-      ]
-      .spacing(metrics::TOP_COLUMN_GAP)
-      .height(TOP_ROWS as f32 * ROW_HEIGHT),
-    );
+    out = out
+      .push(title(app, roles, "Top result", None))
+      .push(top_card(app, roles, content))
+      .push(space().height(metrics::SECTION_MARGIN));
   }
-  out = out.push(rows(below(page)));
-  if page.top.is_some() || page.head > 0 {
-    out = out.push(space().height(metrics::SECTION_MARGIN));
+  let rows = listed(page);
+  if !rows.is_empty() {
+    out = out
+      .push(title(app, roles, "Songs", Some(SearchFilter::Songs)))
+      .extend(rows.map(|index| track_row(app, ListId::Search, index)))
+      .push(space().height(metrics::SECTION_MARGIN));
   }
   out.into()
 }
@@ -988,7 +1015,9 @@ fn results<'a>(
         .push(best_results(app, roles))
         .extend(strips(app).map(|kind| strip_section(app, roles, kind)));
       if has_more_songs(page) {
-        found = found.push(title(app, roles, "More songs")).push(list(app));
+        found = found
+          .push(title(app, roles, "More songs", None))
+          .push(list(app));
       }
       // The card and the strips stay stops of Tab.
       out = out.push(crate::list_keys::keyed(app, ListId::Search, found).keep_stops());
@@ -1123,17 +1152,17 @@ mod tests {
   }
 
   #[test]
-  fn a_track_on_the_card_is_the_first_row_and_the_next_four_stand_beside_it() {
+  fn every_row_of_the_response_is_in_one_list_but_the_track_of_the_card() {
     let track = Some(SearchTop::Track { video: false });
     let artist = Some(SearchTop::Artist(ArtistHit::default()));
-    for (page, side, under) in [
-      (page(10, 10, track.clone()), 1..5, 5..10),
-      (page(10, 10, artist), 0..4, 4..10),
-      (page(10, 10, None), 0..4, 0..10),
-      (page(2, 2, track), 1..2, 2..2),
+    for (page, rows) in [
+      (page(10, 10, track.clone()), 1..10),
+      (page(10, 10, artist), 0..10),
+      (page(10, 10, None), 0..10),
+      (page(1, 1, track.clone()), 1..1),
+      (page(0, 0, track), 0..0),
     ] {
-      assert_eq!(beside(&page), side);
-      assert_eq!(below(&page), under);
+      assert_eq!(listed(&page), rows);
     }
   }
 
@@ -1145,7 +1174,10 @@ mod tests {
     all.artists = vec![ArtistHit::default()];
     let above = base()
       + metrics::TITLE_HEIGHT
-      // The card with its four rows, then the four that are left.
+      + metrics::TOP_HEIGHT
+      + metrics::SECTION_MARGIN
+      // The track of the card is not listed again.
+      + metrics::TITLE_HEIGHT
       + 8.0 * ROW_HEIGHT
       + metrics::SECTION_MARGIN
       + 2.0 * metrics::ALBUMS_HEIGHT

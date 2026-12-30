@@ -4,6 +4,7 @@ use crate::backend::{Backend, LOCAL_BASE_URL, local_url};
 use iced::widget::image::Handle;
 use image::imageops::FilterType;
 use riff_core::net::allowlist::is_cover_host;
+use riff_core::util::cover_candidates;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,6 +25,19 @@ const RETRY_DELAYS: [Duration; 3] = [
 pub const SIZE_ROW: u32 = 96;
 pub const SIZE_CARD: u32 = 320;
 pub const SIZE_HERO: u32 = 560;
+/// Banner of an artist page, across the whole page.
+pub const SIZE_BANNER: u32 = 1920;
+/// Sides of the cover of the expanded player, the best image there is, cut to a square at the size it is drawn: see
+/// [`full_size`]. No other view uses them.
+pub const FULL_SIZES: [u32; 4] = [480, 720, 960, 1200];
+
+/// Size of [`FULL_SIZES`] for a cover drawn on `side` physical pixels.
+#[must_use]
+pub fn full_size(side: f32) -> u32 {
+  let [.., largest] = FULL_SIZES;
+  let fits = |size: &u32| *size as f32 >= side;
+  FULL_SIZES.into_iter().find(fits).unwrap_or(largest)
+}
 
 /// Image at the given size.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -202,6 +216,21 @@ impl ImageCache {
     }
   }
 
+  /// Frees every large cover ([`FULL_SIZES`]) that is not in `keep`.
+  pub fn release_full(&mut self, keep: &[ImageKey]) {
+    for size in FULL_SIZES {
+      self.release_size(size, keep);
+    }
+  }
+
+  /// The large cover at `url`: at the size `wanted`, else at another one still in memory.
+  #[must_use]
+  pub fn full(&self, url: &str, wanted: u32) -> Option<&Handle> {
+    std::iter::once(wanted)
+      .chain(FULL_SIZES.into_iter().rev())
+      .find_map(|size| self.get(&ImageKey::new(url, size)))
+  }
+
   /// The last try to load `key` failed.
   #[must_use]
   pub fn has_failed(&self, key: &ImageKey) -> bool {
@@ -231,23 +260,50 @@ impl ImageCache {
   }
 }
 
-/// Decodes and shrinks to at most `size` pixels. Slow computation: run it off the UI thread.
+/// Decodes and shrinks to `size` pixels. A picture up to 16:9 is shown cut to a square: `size` is its smaller side, so
+/// that this square stays sharp. A wider one has at most `size` pixels. Slow computation: run it off the UI thread.
 ///
 /// # Errors
 /// Image illisible.
 pub fn decode(bytes: &[u8], size: u32) -> Result<Decoded, image::ImageError> {
   let image = read_image(bytes)?;
-  let image = if image.width() > size || image.height() > size {
-    image.resize(size, size, FilterType::Triangle)
+  if FULL_SIZES.contains(&size) {
+    return Ok(raw(square(image, size)));
+  }
+  let (width, height) = (image.width(), image.height());
+  let (short, long) = (width.min(height), width.max(height));
+  let side = if long * 9 <= short * 16 + 16 {
+    short
+  } else {
+    long
+  };
+  Ok(raw(if side > size {
+    let scaled = |length: u32| (length * size).div_ceil(side).max(1);
+    image.resize(scaled(width), scaled(height), FilterType::Triangle)
   } else {
     image
-  };
+  }))
+}
+
+/// The middle square of `image`, at most `side` pixels wide.
+fn square(image: image::DynamicImage, side: u32) -> image::DynamicImage {
+  let short = image.width().min(image.height());
+  let (x, y) = ((image.width() - short) / 2, (image.height() - short) / 2);
+  let cut = image.crop_imm(x, y, short, short);
+  if short > side {
+    cut.resize_exact(side, side, FilterType::Lanczos3)
+  } else {
+    cut
+  }
+}
+
+fn raw(image: image::DynamicImage) -> Decoded {
   let rgba = image.into_rgba8();
-  Ok(Decoded {
+  Decoded {
     width: rgba.width(),
     height: rgba.height(),
     rgba: rgba.into_raw(),
-  })
+  }
 }
 
 /// Decodes a cover: its size and memory are bounded, a tiny file may announce a huge image.
@@ -261,7 +317,46 @@ pub fn read_image(bytes: &[u8]) -> Result<image::DynamicImage, image::ImageError
   limits.max_image_height = Some(4096);
   limits.max_alloc = Some(64 * 1024 * 1024);
   reader.limits(limits);
-  reader.decode()
+  Ok(without_black_bars(reader.decode()?))
+}
+
+/// Black that JPEG noise may lighten.
+const BLACK_MAX: u8 = 24;
+/// Left and right bars may differ by this share of the width.
+const BAR_ASYMMETRY: u32 = 50;
+
+/// YouTube pads its 4:3 thumbnails (`hqdefault.jpg`) with a black band of 1/8 of the height above and below the 16:9
+/// picture, which may itself hold black bars left and right. Every other shape, square covers first, stays as it is.
+fn without_black_bars(image: image::DynamicImage) -> image::DynamicImage {
+  use image::GenericImageView;
+  let (width, height) = image.dimensions();
+  let black = |x: u32, y: u32| image.get_pixel(x, y).0[..3].iter().all(|c| *c <= BLACK_MAX);
+  let (top, height) = if width >= 64 && width * 3 == height * 4 {
+    let band = height / 8;
+    // The rows next to the picture carry its JPEG blocks: they are cut but not judged.
+    let judged = band - band / 5;
+    let bands = (0..judged).chain(height - judged..height);
+    if !bands.clone().all(|y| (0..width).all(|x| black(x, y))) {
+      return image;
+    }
+    (band, height - 2 * band)
+  } else if width >= 64 && (width * 9).abs_diff(height * 16) <= 16 {
+    (0, height)
+  } else {
+    return image;
+  };
+  let column = |x: &u32| (top..top + height).all(|y| black(*x, y));
+  let left = (0..width / 2).take_while(column).count() as u32;
+  let right = (width / 2..width).rev().take_while(column).count() as u32;
+  let bar = if left.abs_diff(right) <= width / BAR_ASYMMETRY && left.max(right) < width * 2 / 5 {
+    left.max(right)
+  } else {
+    0
+  };
+  if (top, bar) == (0, 0) {
+    return image;
+  }
+  image.crop_imm(bar, top, width - 2 * bar, height)
 }
 
 fn proxied(url: &str) -> String {
@@ -269,16 +364,6 @@ fn proxied(url: &str) -> String {
     .append_pair("url", url)
     .finish();
   format!("{LOCAL_BASE_URL}/api/image-proxy?{query}")
-}
-
-/// A cover shown only if it is already on the disk: nothing is asked for it. Empty for what is not a web address.
-#[must_use]
-pub fn on_disk(url: &str) -> String {
-  if url.starts_with("http://") || url.starts_with("https://") {
-    format!("{}&disk=1", proxied(url))
-  } else {
-    String::new()
-  }
 }
 
 /// Where to read a cover's bytes from.
@@ -614,17 +699,52 @@ pub async fn fetch_bytes(backend: &Arc<Backend>, url: &str) -> Result<Vec<u8>, S
   }
 }
 
-/// Loads and decodes a cover.
+/// Loads and decodes a cover. A large one is asked at the best size its server has, then at the next ones.
 ///
 /// # Errors
 /// Reading or decoding failed.
 pub async fn load(backend: Arc<Backend>, key: ImageKey) -> Result<Decoded, String> {
-  let bytes = fetch_bytes(&backend, &key.url).await?;
-  let size = key.size;
-  tokio::task::spawn_blocking(move || decode(&bytes, size))
-    .await
-    .map_err(|err| err.to_string())?
-    .map_err(|err| err.to_string())
+  let urls = if FULL_SIZES.contains(&key.size) {
+    cover_candidates(&key.url)
+  } else {
+    vec![key.url]
+  };
+  first_readable(urls, key.size, |url| {
+    let backend = Arc::clone(&backend);
+    async move { fetch_bytes(&backend, &url).await }
+  })
+  .await
+}
+
+/// Smaller than this, what YouTube sends in place of a size it does not have (120 x 90).
+const LEAST_FULL: u32 = 100;
+
+/// The first of `urls` that arrives and decodes at `size`, else the last error.
+async fn first_readable<Bytes>(
+  urls: Vec<String>,
+  size: u32,
+  fetch: impl Fn(String) -> Bytes,
+) -> Result<Decoded, String>
+where
+  Bytes: Future<Output = Result<Vec<u8>, String>>,
+{
+  let mut last = Err("no address for this cover".to_string());
+  let count = urls.len();
+  for (rank, url) in urls.into_iter().enumerate() {
+    last = match fetch(url).await {
+      Ok(bytes) => tokio::task::spawn_blocking(move || decode(&bytes, size))
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string()),
+      Err(reason) => Err(reason),
+    };
+    let is_last = rank + 1 == count;
+    match &last {
+      Ok(found) if is_last || found.height >= LEAST_FULL => break,
+      _ => {}
+    }
+  }
+  last
 }
 
 #[cfg(test)]
@@ -832,12 +952,133 @@ mod tests {
     image::RgbaImage::new(400, 200)
       .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
       .unwrap();
+    // Wider than 16:9: never cut to a square.
     let small = decode(&png, SIZE_ROW).unwrap();
     assert_eq!((small.width, small.height), (96, 48));
     assert_eq!(small.rgba.len(), 96 * 48 * 4);
     let kept = decode(&png, SIZE_HERO).unwrap();
     assert_eq!((kept.width, kept.height), (400, 200));
     assert!(decode(b"not an image", SIZE_ROW).is_err());
+  }
+
+  /// The square cut from a video picture keeps every pixel its place in a list or on a card needs.
+  #[test]
+  fn a_video_picture_is_shrunk_by_its_height_and_a_large_cover_is_its_square() {
+    let jpeg = padded((1280, 720), (0, 0, 1280, 720));
+    let of = |size| {
+      let decoded = decode(&jpeg, size).unwrap();
+      assert_eq!(
+        decoded.rgba.len(),
+        (decoded.width * decoded.height * 4) as usize
+      );
+      (decoded.width, decoded.height)
+    };
+    assert_eq!(of(SIZE_ROW), (171, 96));
+    assert_eq!(of(SIZE_CARD), (569, 320));
+    assert_eq!(of(480), (480, 480));
+    assert_eq!(of(720), (720, 720));
+    assert_eq!(of(1200), (720, 720), "never enlarged");
+    let square = padded((1400, 1400), (0, 0, 1400, 1400));
+    let large = decode(&square, 1200).unwrap();
+    assert_eq!((large.width, large.height), (1200, 1200));
+  }
+
+  #[test]
+  fn the_large_size_covers_the_pixels_drawn() {
+    for (side, size) in [(200.0, 480), (480.0, 480), (680.5, 720), (1900.0, 1200)] {
+      assert_eq!(full_size(side), size, "{side}");
+    }
+  }
+
+  /// `maxresdefault.jpg` does not exist for every video: the next size is taken, down to the one the track came with.
+  #[test]
+  fn a_missing_large_cover_falls_back_on_the_next_one() {
+    use std::sync::Mutex;
+    let urls = cover_candidates("https://i.ytimg.com/vi/x/hqdefault.jpg");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let load = |found: Vec<(&'static str, (u32, u32))>| {
+      let asked = Mutex::new(Vec::new());
+      let result = runtime.block_on(first_readable(urls.clone(), 720, |url: String| {
+        let name = url.rsplit('/').next().unwrap_or_default().to_string();
+        let reply = found
+          .iter()
+          .find(|(known, _)| *known == name)
+          .map(|&(_, size)| padded(size, (0, 0, size.0, size.1)));
+        asked.lock().unwrap().push(name);
+        std::future::ready(reply.ok_or_else(|| "404".to_string()))
+      }));
+      (
+        result.map(|cover| cover.height),
+        asked.into_inner().unwrap(),
+      )
+    };
+    let (max, sd, hq) = ("maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg");
+    let picture = (480, 270);
+    assert_eq!(
+      load(vec![(max, (1280, 720)), (hq, picture)]),
+      (Ok(720), vec![max.to_string()]),
+      "the best one ends the search"
+    );
+    let all = [max, sd, hq].map(str::to_string).to_vec();
+    assert_eq!(load(vec![(hq, picture)]), (Ok(270), all.clone()));
+    // The grey picture sent with some errors is no cover.
+    assert_eq!(
+      load(vec![(max, (120, 90)), (hq, picture)]),
+      (Ok(270), all.clone())
+    );
+    assert_eq!(load(Vec::new()), (Err("404".to_string()), all));
+  }
+
+  /// A cover of `size` whose picture fills only `inner` (x, y, width, height), black around it.
+  fn padded(size: (u32, u32), inner: (u32, u32, u32, u32)) -> Vec<u8> {
+    let (x, y, width, height) = inner;
+    let image = image::RgbImage::from_fn(size.0, size.1, |px, py| {
+      let inside = (x..x + width).contains(&px) && (y..y + height).contains(&py);
+      image::Rgb(if inside { [200, 90, 40] } else { [0, 0, 0] })
+    });
+    let mut jpeg = Vec::new();
+    image::DynamicImage::ImageRgb8(image)
+      .write_to(
+        &mut std::io::Cursor::new(&mut jpeg),
+        image::ImageFormat::Jpeg,
+      )
+      .unwrap();
+    jpeg
+  }
+
+  #[test]
+  fn the_black_bars_of_youtube_thumbnails_are_cut() {
+    let size = |bytes: &[u8]| {
+      let image = read_image(bytes).unwrap();
+      (image.width(), image.height())
+    };
+    // `hqdefault.jpg`, `sddefault.jpg`, then a square cover inside each of the two shapes.
+    assert_eq!(size(&padded((480, 360), (0, 45, 480, 270))), (480, 270));
+    assert_eq!(size(&padded((640, 480), (0, 60, 640, 360))), (640, 360));
+    let (width, height) = size(&padded((480, 360), (105, 45, 270, 270)));
+    assert!((262..=274).contains(&width) && height == 270, "{width}");
+    let (width, _) = size(&padded((1280, 720), (280, 0, 720, 720)));
+    assert!((712..=728).contains(&width), "{width}");
+  }
+
+  #[test]
+  fn a_cover_without_youtube_bars_is_kept_whole() {
+    let size = |bytes: &[u8]| {
+      let image = read_image(bytes).unwrap();
+      (image.width(), image.height())
+    };
+    // Square, even black on every side; 4:3 without bands; 16:9 black on one side only; all black.
+    for (whole, inner) in [
+      ((544, 544), (0, 0, 544, 544)),
+      ((544, 544), (0, 68, 544, 408)),
+      ((544, 544), (100, 0, 344, 544)),
+      ((480, 360), (0, 0, 480, 360)),
+      ((480, 360), (0, 45, 480, 315)),
+      ((1280, 720), (280, 0, 1000, 720)),
+      ((1280, 720), (0, 0, 0, 0)),
+    ] {
+      assert_eq!(size(&padded(whole, inner)), whole, "{inner:?}");
+    }
   }
 
   #[test]

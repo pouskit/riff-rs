@@ -3,7 +3,9 @@
 use crate::app::{App, Effect, Message};
 use crate::languages::LANGUAGES;
 use crate::prefs_visual::{VisualBool, VisualChoice, VisualInt};
-use crate::settings::{DEFAULT_HOME_ORDER, DiscordStatus, ThemeMode, UI_SCALE_RANGE};
+use crate::settings::{
+  DEFAULT_HOME_ORDER, DEFAULT_UI_SCALE, DiscordStatus, ThemeMode, UI_SCALE_RANGE,
+};
 use crate::system::wallpaper::{OutputMode, TransitionAnchor, TransitionEasing};
 use crate::theme::fonts::UiFont;
 use crate::theme::{ActiveTheme, ThemeSource};
@@ -14,6 +16,8 @@ const TONE_RANGE: (i32, i32) = (0, 100);
 const CROSSFADE_RANGE: (i32, i32) = (0, 12);
 /// Scale for which the native UI sizes were written: Riff default.
 const REFERENCE_SCALE: f32 = 105.0;
+/// Step of the UI scale, in percent: its slider, the keys and the wheel.
+pub(crate) const UI_SCALE_STEP: i32 = 5;
 /// Home section "For you": its songs, its radio and the button of the discovery mode.
 pub(crate) const FOR_YOU: &str = "sp-made-sec";
 pub(crate) const DAILY_MIXES: &str = "sp-songs-sec";
@@ -26,7 +30,9 @@ const WAVE_SECTIONS: [&str; 4] = [NOW_SECTION, FOR_YOU, DAILY_MIXES, TRENDING];
 /// Categories of the settings page, in navigation order. Each setting lives in the category of the feature it controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
+  General,
   Appearance,
+  HomeLayout,
   Playback,
   Lyrics,
   Integrations,
@@ -38,8 +44,10 @@ pub enum Category {
 }
 
 impl Category {
-  pub const ALL: [Self; 9] = [
+  pub const ALL: [Self; 11] = [
+    Self::General,
     Self::Appearance,
+    Self::HomeLayout,
     Self::Playback,
     Self::Lyrics,
     Self::Integrations,
@@ -54,7 +62,9 @@ impl Category {
   #[must_use]
   pub const fn key(self) -> &'static str {
     match self {
+      Self::General => "general",
       Self::Appearance => "appearance",
+      Self::HomeLayout => "home-layout",
       Self::Playback => "playback",
       Self::Lyrics => "lyrics",
       Self::Integrations => "integrations",
@@ -69,7 +79,9 @@ impl Category {
   #[must_use]
   pub const fn label(self) -> &'static str {
     match self {
+      Self::General => "General",
       Self::Appearance => "Appearance",
+      Self::HomeLayout => "Home and sidebar",
       Self::Playback => "Playback",
       Self::Lyrics => "Lyrics",
       Self::Integrations => "Integrations",
@@ -81,18 +93,19 @@ impl Category {
     }
   }
 
-  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: `appearance`.
+  /// Page of a saved `settings_cat`: a merged page opens the one that absorbed it. Unknown value: the first page.
   #[must_use]
   pub fn parse(value: &str) -> Self {
     let value = match value {
       "tracks" => "playback",
+      "home" => "home-layout",
+      "theme" | "banners" | "custom-themes" => "appearance",
       other => other,
     };
-    // The five pages merged into the first one are unknown values too.
     Self::ALL
       .into_iter()
       .find(|category| category.key() == value)
-      .unwrap_or(Self::Appearance)
+      .unwrap_or(Self::General)
   }
 }
 
@@ -107,10 +120,8 @@ pub enum BoolKey {
   Normalize,
   TrayOnClose,
   MediaSession,
-  PrivateListening,
   DiscordRpc,
   DiscordPaused,
-  UpdateCheck,
   ReleaseCheck,
   SearchSuggestions,
   WallpaperSync,
@@ -158,7 +169,6 @@ pub enum Panel {
   SidebarOrder,
   Blocked,
   NativeThemes,
-  BannerMedia,
   BackgroundMedia,
   Plugins,
   Version,
@@ -180,7 +190,6 @@ pub enum Panel {
   Shortcuts,
   /// `Jam servers`, unfolding to the two addresses.
   JamServers,
-  MiniWindow,
 }
 
 /// Control of a setting.
@@ -223,9 +232,6 @@ const fn entry(
     control,
   }
 }
-
-/// What private listening leaves out, said beside its switch.
-pub const PRIVATE_HINT: &str = "What you play stays out of your history, your statistics and your habits, and is not sent to Last.fm or Discord.";
 
 /// YouTube playback connection.
 pub const YOUTUBE_HINT: &str =
@@ -283,61 +289,44 @@ const DISCORD_STATUSES: &[(&str, &str)] = &[
 
 /// The whole catalog, in page order.
 pub const ENTRIES: &[Entry] = &[
-  // Appearance, under the subtitles of [`subtitle`]: window and motion, colors, images, then theme files.
+  // General: language, size and font of the texts, then what the window does.
   entry(
-    Category::Appearance,
+    Category::General,
     "Interface language",
     LANGUAGE_HINT,
     Control::Languages(TextKey::UiLang),
   ),
   entry(
-    Category::Appearance,
+    Category::General,
+    "UI scale",
+    "Also with Ctrl and +, − or the mouse wheel. Ctrl + 0 goes back to the default size.",
+    Control::Slider(IntKey::UiScale),
+  ),
+  entry(
+    Category::General,
     "Interface font",
     "Restart Riff to apply",
     Control::Choice(TextKey::UiFont, UI_FONTS),
   ),
   entry(
-    Category::Appearance,
-    "UI scale",
-    "",
-    Control::Slider(IntKey::UiScale),
-  ),
-  entry(
-    Category::Appearance,
-    "Visualizer",
-    "In the playback bar: small on the right, or wide behind it",
-    Control::VisualChoice(VisualChoice::BarViz),
-  ),
-  entry(
-    Category::Appearance,
-    "Performance mode",
-    "Disables visualizers and blur effects, limits animations to 30 FPS",
-    Control::Toggle(BoolKey::PerfMode),
-  ),
-  entry(
-    Category::Appearance,
-    "Reduce motion",
-    "Replace spring animations with simple fades",
-    Control::Toggle(BoolKey::ReduceMotion),
-  ),
-  entry(
-    Category::Appearance,
+    Category::General,
     "Minimize to tray on close",
     "Keep running in background when window is closed",
     Control::Toggle(BoolKey::TrayOnClose),
   ),
   entry(
-    Category::Appearance,
-    "Compact window",
-    "",
-    Control::Panel(Panel::MiniWindow),
+    Category::General,
+    "Performance mode",
+    "Disables visualizers and blur effects, limits animations to 30 FPS",
+    Control::Toggle(BoolKey::PerfMode),
   ),
   entry(
-    Category::Appearance,
-    "Customize sidebar & home layout",
-    "Drag to reorder the sidebar and the home page, and show or hide its sections",
-    Control::Panel(Panel::SidebarOrder),
+    Category::General,
+    "Reduce motion",
+    "Replace spring animations with simple fades",
+    Control::Toggle(BoolKey::ReduceMotion),
   ),
+  // Appearance, under the subtitles of [`subtitle`]: colors, images, the playback bar, then theme files.
   entry(
     Category::Appearance,
     "Theme mode",
@@ -350,13 +339,13 @@ pub const ENTRIES: &[Entry] = &[
     "Syncs the Windows desktop wallpaper with the album art of the song playing",
     Control::Toggle(BoolKey::WallpaperSync),
   ),
+  entry(Category::Appearance, "Accent color", "", Control::Accent),
   entry(
     Category::Appearance,
     "Palette style",
     "",
     Control::Choice(TextKey::PaletteStyle, PALETTES),
   ),
-  entry(Category::Appearance, "Accent color", "", Control::Accent),
   entry(
     Category::Appearance,
     "Intensity",
@@ -368,12 +357,6 @@ pub const ENTRIES: &[Entry] = &[
     "Brightness",
     "",
     Control::Slider(IntKey::Brightness),
-  ),
-  entry(
-    Category::Appearance,
-    "Enable banners",
-    "Show the banner chosen for a track in the right column",
-    Control::VisualToggle(VisualBool::Banners),
   ),
   entry(
     Category::Appearance,
@@ -389,9 +372,33 @@ pub const ENTRIES: &[Entry] = &[
   ),
   entry(
     Category::Appearance,
+    "Progress bar",
+    "A plain line, or a wave that moves with the music",
+    Control::VisualChoice(VisualChoice::BarProgress),
+  ),
+  entry(
+    Category::Appearance,
+    "Cover",
+    "A still square, or a turning shape with a ring",
+    Control::VisualChoice(VisualChoice::BarCover),
+  ),
+  entry(
+    Category::Appearance,
+    "Visualizer",
+    "In the playback bar: small on the right, or wide behind it",
+    Control::VisualChoice(VisualChoice::BarViz),
+  ),
+  entry(
+    Category::Appearance,
     "Native themes",
     "",
     Control::Panel(Panel::NativeThemes),
+  ),
+  entry(
+    Category::HomeLayout,
+    "Customize sidebar & home layout",
+    "Drag to reorder the sidebar and the home page, and show or hide its sections",
+    Control::Panel(Panel::SidebarOrder),
   ),
   // Playback: what plays next, the sound, then what the lists show and skip.
   entry(
@@ -472,12 +479,6 @@ pub const ENTRIES: &[Entry] = &[
     "Lyrics translation",
     LYRICS_TRANSLATION_HINT,
     Control::Languages(TextKey::TrLang),
-  ),
-  entry(
-    Category::Integrations,
-    "Private listening",
-    PRIVATE_HINT,
-    Control::Toggle(BoolKey::PrivateListening),
   ),
   entry(
     Category::Integrations,
@@ -614,12 +615,6 @@ pub const ENTRIES: &[Entry] = &[
     Control::Panel(Panel::Diagnostics),
   ),
   entry(
-    Category::About,
-    "Update check",
-    "Adds a button that asks GitHub for the latest release. Nothing is sent and nothing is checked on its own.",
-    Control::Toggle(BoolKey::UpdateCheck),
-  ),
-  entry(
     Category::Plugins,
     "Plugins",
     "",
@@ -657,19 +652,37 @@ pub const ENTRIES: &[Entry] = &[
   ),
 ];
 
-/// Subtitle drawn above the row of `entry`: Appearance gathers four former pages.
+/// Subtitle drawn above the row of `entry`, the first one of its group.
 #[must_use]
 pub fn subtitle(entry: &Entry) -> Option<&'static str> {
   match entry.label {
-    "Interface language" => Some("Interface"),
     "Theme mode" => Some("Theme"),
-    "Enable banners" => Some("Banners"),
+    "Background image" => Some("Images"),
+    "Progress bar" => Some("Playback bar"),
     _ => None,
   }
 }
 
 /// Words that find an entry besides its label, in English and French: the names of the settings merged into it.
 const KEYWORDS: &[(&str, &str)] = &[
+  (
+    "UI scale",
+    "text size zoom bigger smaller · texte taille zoom agrandir rapetisser",
+  ),
+  ("Interface font", "text letters · texte lettres"),
+  ("Reduce motion", "animations · animations"),
+  (
+    "Minimize to tray on close",
+    "background notification area · arrière-plan zone de notification",
+  ),
+  (
+    "Progress bar",
+    "playback bar playbar line wave wavy straight · barre de lecture ligne vague ondulée droite",
+  ),
+  (
+    "Cover",
+    "playback bar playbar shape ring animated artwork · barre de lecture pochette forme anneau animée",
+  ),
   (
     "Visualizer",
     "bar visualizer position wave playbar · visualiseur barre de lecture position onde",
@@ -679,11 +692,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     "dark light auto immersive · sombre clair immersif",
   ),
   ("Accent color", "theme · couleur thème"),
-  ("Enable banners", "banner images · bannière images"),
-  (
-    "Background image",
-    "banners media wallpaper · bannières fond média",
-  ),
+  ("Background image", "media wallpaper · fond média"),
   (
     "Native themes",
     "custom themes json · thèmes personnalisés natifs",
@@ -694,14 +703,10 @@ const KEYWORDS: &[(&str, &str)] = &[
   ),
   (
     "Audio settings",
-    "equalizer sound preset output · égaliseur son préréglage sortie",
+    "equalizer sound preset output effects reverb slowed nightcore speed pitch sleep timer · égaliseur son préréglage sortie effets réverbération ralenti vitesse hauteur minuteur veille",
   ),
   ("Show explicit tag [E] on tracks", "tracks · morceaux"),
   ("Blocked artists & tracks", "tracks · morceaux bloqués"),
-  (
-    "Private listening",
-    "incognito privacy history statistics habits · incognito vie privée historique statistiques habitudes",
-  ),
   ("Interface language", "translation · traduction"),
   (
     "Lyrics translation",
@@ -818,6 +823,8 @@ pub enum SettingsMessage {
   SetInt(IntKey, i32),
   /// Slider release: write.
   CommitInt,
+  /// Ctrl and `+`, `-` or the wheel: one step larger (1) or smaller (-1). Ctrl + 0: the default size (0).
+  Zoom(i32),
   SetText(TextKey, String),
   AccentInput(String),
   /// `+` button of the accent swatches.
@@ -889,10 +896,8 @@ impl App {
       BoolKey::Normalize => self.data.normalize,
       BoolKey::TrayOnClose => settings.tray_on_close,
       BoolKey::MediaSession => settings.media_session,
-      BoolKey::PrivateListening => settings.private_listening,
       BoolKey::DiscordRpc => settings.discord_rpc,
       BoolKey::DiscordPaused => settings.discord_paused,
-      BoolKey::UpdateCheck => settings.update_check,
       BoolKey::ReleaseCheck => settings.release_check,
       BoolKey::SearchSuggestions => settings.search_suggestions == Some(true),
       BoolKey::WallpaperSync => settings.wallpaper_sync.enabled,
@@ -947,10 +952,10 @@ impl App {
     if self.settings.native_theme.is_some() {
       return;
     }
-    self.theme = match (&self.theme.source, self.follows_cover()) {
+    self.set_theme(match (&self.theme.source, self.follows_cover()) {
       (ThemeSource::Cover(source), true) => ActiveTheme::from_cover(*source, &self.settings),
       _ => ActiveTheme::from_accent(&self.settings),
-    };
+    });
   }
 
   pub(crate) fn save_settings(&self) -> Vec<Effect> {
@@ -962,10 +967,8 @@ impl App {
     match key {
       BoolKey::TrayOnClose => settings.tray_on_close = value,
       BoolKey::MediaSession => settings.media_session = value,
-      BoolKey::PrivateListening => return self.set_private(value),
       BoolKey::DiscordRpc => settings.discord_rpc = value,
       BoolKey::DiscordPaused => settings.discord_paused = value,
-      BoolKey::UpdateCheck => settings.update_check = value,
       BoolKey::ReleaseCheck => {
         settings.release_check = value;
         let mut effects = self.save_settings();
@@ -1018,7 +1021,7 @@ impl App {
   fn set_int(&mut self, key: IntKey, value: i32) -> Vec<Effect> {
     let value = clamped(key, value);
     match key {
-      IntKey::UiScale => self.settings.ui_scale = value as u32,
+      IntKey::UiScale => return self.set_ui_scale(value as u32),
       IntKey::Brightness => {
         self.settings.theme_brightness = value as u8;
         self.refresh_theme();
@@ -1033,6 +1036,26 @@ impl App {
       }
     }
     Vec::new()
+  }
+
+  /// The window keeps its size on the screen: what changes is how much of the interface fits in it. iced tells
+  /// nothing of it, so the layout learns its new size here.
+  pub(crate) fn set_ui_scale(&mut self, percent: u32) -> Vec<Effect> {
+    let before = self.scale_factor();
+    self.settings.ui_scale = percent;
+    let after = self.scale_factor();
+    self.window.ui_scale = Some(after);
+    if (before - after).abs() < f32::EPSILON {
+      return Vec::new();
+    }
+    let mut effects = Vec::new();
+    if let Some(size) = self.window.layout_size() {
+      effects = self.update(Message::WindowResized(size * (before / after)));
+    }
+    if self.window.mini.is_none() {
+      effects.push(Effect::SetMinSize(self.window.minimum()));
+    }
+    effects
   }
 
   fn set_text(&mut self, key: TextKey, value: String) -> Vec<Effect> {
@@ -1186,6 +1209,20 @@ impl App {
       SettingsMessage::SetBool(key, value) => self.set_bool(key, value),
       SettingsMessage::HomeSection(id, shown) => self.show_home_section(&id, shown),
       SettingsMessage::SetInt(key, value) => self.set_int(key, value),
+      // The compact window has a fixed size: only its content would change.
+      SettingsMessage::Zoom(_) if self.window.mini.is_some() => Vec::new(),
+      SettingsMessage::Zoom(step) => {
+        let current = self.settings.ui_scale as i32;
+        let next = match step {
+          0 => DEFAULT_UI_SCALE as i32,
+          _ => current + step.signum() * UI_SCALE_STEP,
+        };
+        let mut effects = self.set_int(IntKey::UiScale, next);
+        if self.settings.ui_scale as i32 != current {
+          effects.extend(self.save_settings());
+        }
+        effects
+      }
       SettingsMessage::CommitInt => {
         let mut effects = self.save_settings();
         effects.push(self.data_changed());
@@ -1464,13 +1501,11 @@ mod tests {
       .any(|effect| matches!(effect, Effect::SaveSettings(_)))
   }
 
-  const ALL_BOOLS: [BoolKey; 15] = [
-    BoolKey::PrivateListening,
+  const ALL_BOOLS: [BoolKey; 13] = [
     BoolKey::TrayOnClose,
     BoolKey::MediaSession,
     BoolKey::DiscordRpc,
     BoolKey::DiscordPaused,
-    BoolKey::UpdateCheck,
     BoolKey::ReleaseCheck,
     BoolKey::SearchSuggestions,
     BoolKey::WallpaperSync,
@@ -1637,6 +1672,34 @@ mod tests {
     assert!((app.scale_factor() - 1.2).abs() < 1e-5);
   }
 
+  #[test]
+  fn ctrl_plus_minus_and_zero_change_the_size_of_the_interface() {
+    let mut app = app();
+    app.update(Message::WindowResized(iced::Size::new(1920.0, 1080.0)));
+    let zoom = |app: &mut App, step| send(app, SettingsMessage::Zoom(step));
+    assert!(saved(&zoom(&mut app, 1)));
+    assert_eq!(app.settings.ui_scale, 110);
+    let width = app.window.layout_size().expect("a size").width;
+    assert!((width - 1920.0 * 105.0 / 110.0).abs() < 0.01, "{width}");
+    zoom(&mut app, -1);
+    assert!(saved(&zoom(&mut app, -1)));
+    assert_eq!(app.settings.ui_scale, 100);
+    assert!(saved(&zoom(&mut app, 0)));
+    assert_eq!(app.settings.ui_scale, 105);
+    assert!(zoom(&mut app, 0).is_empty(), "nothing to write");
+    for _ in 0..30 {
+      zoom(&mut app, 1);
+    }
+    assert_eq!(app.settings.ui_scale, 150);
+    assert!(
+      !saved(&zoom(&mut app, 1)),
+      "the largest size stays as it is"
+    );
+    app.update(Message::ToggleMiniMode);
+    assert!(zoom(&mut app, -1).is_empty(), "compact window");
+    assert_eq!(app.settings.ui_scale, 150);
+  }
+
   /// The first entry whose words contain `query`, in English.
   fn found(query: &str) -> Vec<&'static str> {
     matching(query, |label| label.to_string())
@@ -1687,7 +1750,6 @@ mod tests {
     assert_eq!(
       labels(Category::Integrations),
       [
-        "Private listening",
         "Discord RPC",
         "Discord status",
         "Show when paused",
@@ -1726,36 +1788,66 @@ mod tests {
   }
 
   #[test]
-  fn appearance_gathers_the_interface_theme_banners_home_and_theme_pages() {
+  fn general_appearance_and_home_are_three_short_pages() {
+    assert_eq!(
+      labels(Category::General),
+      [
+        "Interface language",
+        "UI scale",
+        "Interface font",
+        "Minimize to tray on close",
+        "Performance mode",
+        "Reduce motion",
+      ]
+    );
     assert_eq!(
       labels(Category::Appearance),
       [
-        "Interface language",
-        "Interface font",
-        "UI scale",
-        "Visualizer",
-        "Performance mode",
-        "Reduce motion",
-        "Minimize to tray on close",
-        "Compact window",
-        "Customize sidebar & home layout",
         "Theme mode",
         "Sync Windows wallpaper",
-        "Palette style",
         "Accent color",
+        "Palette style",
         "Intensity",
         "Brightness",
-        "Enable banners",
         "Background image",
         "Background blur",
+        "Progress bar",
+        "Cover",
+        "Visualizer",
         "Native themes",
       ]
     );
-    for former in ["interface", "theme", "banners", "home", "custom-themes"] {
-      assert_eq!(Category::parse(former), Category::Appearance, "{former}");
+    assert_eq!(
+      labels(Category::HomeLayout),
+      ["Customize sidebar & home layout"]
+    );
+    // Pages of older versions, as saved in `settings_cat`.
+    for (former, page) in [
+      ("interface", Category::General),
+      ("theme", Category::Appearance),
+      ("banners", Category::Appearance),
+      ("custom-themes", Category::Appearance),
+      ("home", Category::HomeLayout),
+    ] {
+      assert_eq!(Category::parse(former), page, "{former}");
     }
-    assert_eq!(Category::ALL.len(), 9);
-    assert_eq!(ENTRIES.len(), 63);
+    assert_eq!(Category::ALL.len(), 11);
+    assert_eq!(ENTRIES.len(), 61);
+  }
+
+  #[test]
+  fn everyday_words_find_their_setting() {
+    for (query, label) in [
+      ("texte", "UI scale"),
+      ("text", "UI scale"),
+      ("zoom", "UI scale"),
+      ("veille", "Audio settings"),
+      ("minuteur", "Audio settings"),
+      ("timer", "Audio settings"),
+      ("vitesse", "Audio settings"),
+    ] {
+      assert!(found(query).contains(&label), "{query}: {:?}", found(query));
+    }
   }
 
   #[test]
@@ -1763,18 +1855,19 @@ mod tests {
     for (query, label) in [
       ("bar visualizer position", "Visualizer"),
       ("barre", "Visualizer"),
+      ("vague", "Progress bar"),
+      ("pochette", "Cover"),
       ("home", "Customize sidebar & home layout"),
       ("accueil", "Customize sidebar & home layout"),
       ("my wave", "Customize sidebar & home layout"),
       ("immersive", "Theme mode"),
-      ("banner", "Enable banners"),
       ("wallpaper", "Sync Windows wallpaper"),
       ("background", "Background image"),
       ("custom themes", "Native themes"),
     ] {
       assert!(found(query).contains(&label), "{query}: {:?}", found(query));
     }
-    for query in ["titlebar", "title bar", "mesh", "engine", "hue"] {
+    for query in ["titlebar", "title bar", "mesh", "engine", "hue", "banner"] {
       assert_eq!(found(query), Vec::<&str>::new(), "{query}");
     }
   }
@@ -2098,9 +2191,8 @@ mod tests {
   }
 
   #[test]
-  fn the_motion_rows_sit_together_in_appearance() {
-    assert_followed_by(Category::Appearance, "Visualizer", "Performance mode");
-    assert_followed_by(Category::Appearance, "Performance mode", "Reduce motion");
+  fn the_motion_rows_sit_together_in_general() {
+    assert_followed_by(Category::General, "Performance mode", "Reduce motion");
   }
 
   #[test]
@@ -2145,7 +2237,7 @@ mod tests {
 
   #[test]
   fn the_interface_font_is_chosen_from_interface_and_waits_for_a_restart() {
-    let entry = in_category(Category::Appearance)
+    let entry = in_category(Category::General)
       .find(|entry| entry.label == "Interface font")
       .expect("font row");
     assert_eq!(entry.hint, "Restart Riff to apply");
@@ -2214,7 +2306,7 @@ mod tests {
 
   #[test]
   fn an_unknown_category_opens_the_first_one() {
-    assert_eq!(Category::parse("rose"), Category::Appearance);
+    assert_eq!(Category::parse("rose"), Category::General);
     assert_eq!(Category::parse("plugins"), Category::Plugins);
   }
 

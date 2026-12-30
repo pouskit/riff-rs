@@ -2,9 +2,9 @@
 //! The dimensions are in CSS pixels converted by [`tokens::css`];
 //! voir [`tokens::right_panel`].
 //!
-//! The only right column: cover, title and artist, the "Next up" and "Lyrics" tabs, then the rest of the queue
-//! ([`super::queue_panel`]) or the lines. Without a current track there is no column. The `.right-panel-header`
-//! commands only appear under the pointer (`.rp-controls-visible`).
+//! The only right column: three tabs and a cross, then the rest of the queue ([`super::queue_panel`]), the cover and
+//! the lines of the lyrics, or the Jam ([`super::jam_panel`]). Without a current track, only the last one. The sound
+//! settings have their own window ([`super::audio_window`]), and a tab in the expanded player. The commands of the lyrics only appear under the pointer (`.rp-controls-visible`).
 
 use super::chrome::tip;
 use super::lyrics::panel_lyrics;
@@ -25,10 +25,12 @@ use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self as advanced_text, Paragraph as _};
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Shaping};
-use iced::widget::{Column, Row, button, column, container, image, mouse_area, space, stack, text};
+use iced::widget::{
+  Column, Row, button, column, container, image, mouse_area, row, space, stack, text,
+};
 use iced::{
-  Background, Border, Color, ContentFit, Element, Fill, Font, Gradient, Length, Padding, Pixels,
-  Radians, Shadow, Size, Theme, Vector, border, gradient, mouse,
+  Background, Border, Color, ContentFit, Element, Fill, Font, Length, Padding, Pixels, Shadow,
+  Size, Theme, Vector, border, mouse,
 };
 use material_colors::color::Rgb;
 use std::cell::RefCell;
@@ -45,7 +47,6 @@ struct Roles {
   container: Color,
   high: Color,
   highest: Color,
-  low: Color,
   primary: Color,
   /// `--page-bg`.
   page: Color,
@@ -66,7 +67,6 @@ impl Roles {
       container: rgb(s.surface_container),
       high: rgb(s.surface_container_high),
       highest: rgb(s.surface_container_highest),
-      low: rgb(s.surface_container_low),
       primary: rgb(s.primary),
       page: rgb(s.surface_dim),
     }
@@ -261,10 +261,16 @@ fn artist_row<'a>(i18n: &I18n, raw: &str, size: f32, line: f32) -> Element<'a, M
     .into()
 }
 
-/// `.right-panel-artwork-box`: cover, title and artist centered. A low window shrinks the cover, then drops it.
-fn artwork<'a>(app: &'a App, roles: Roles, track: &Track, width_css: f32) -> Element<'a, Message> {
+/// `.right-panel-artwork-box`: cover, title and artist centered. A low window shrinks the cover, then drops it with its
+/// title, which the bar shows too: the commands of the lyrics would cover it.
+fn artwork<'a>(
+  app: &'a App,
+  roles: Roles,
+  track: &Track,
+  width_css: f32,
+) -> Option<Element<'a, Message>> {
   let window = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
-  let side = rp::fitted_cover_side(width_css, window);
+  let side = rp::fitted_cover_side(width_css, window)?;
   let title_height = rp::TITLE_TEXT * rp::TEXT_LINE;
   let artist_height = rp::ARTIST_TEXT * rp::TEXT_LINE;
   let available = tokens::css(width_css) - rp::PADDING_SIDE * 2.0;
@@ -298,51 +304,73 @@ fn artwork<'a>(app: &'a App, roles: Roles, track: &Track, width_css: f32) -> Ele
       ..Padding::ZERO
     })
     .clip(true);
-  let cover = side.map(|side| container(cover(app, roles, track, side)).center_x(Fill));
-  Column::new()
-    .push(cover)
-    .push(meta)
-    .spacing(rp::ARTWORK_GAP)
-    .width(Fill)
-    .into()
+  let cover = container(cover(app, roles, track, side)).center_x(Fill);
+  Some(
+    column![cover, meta]
+      .spacing(rp::ARTWORK_GAP)
+      .width(Fill)
+      .into(),
+  )
 }
 
-/// The two views of the column. The tab already shown does nothing: the cross and the bar buttons close.
-fn side_tabs<'a>(app: &App, shown: SidePanel) -> Element<'a, Message> {
+/// Views of the column, in the order of their tabs, and whether they need a track.
+const VIEWS: [(&str, SidePanel, &str, bool); 3] = [
+  ("side-tab-next", SidePanel::Next, "Next up", true),
+  ("side-tab-lyrics", SidePanel::Lyrics, "Lyrics", true),
+  ("side-tab-jam", SidePanel::Jam, "Jam", false),
+];
+
+/// The views of the column and its cross. The tab already shown does nothing: the cross and the bar buttons close.
+fn side_tabs<'a>(app: &App, c: Roles, shown: SidePanel) -> Element<'a, Message> {
   let roles = super::home::Roles::of(app);
-  let entry = |name: &'static str, view: SidePanel, label: String| {
-    let active = shown == view;
-    let message = if active {
-      Message::NoOp
-    } else {
-      Message::Ui(UiMessage::Side(view))
-    };
-    named(name, super::queue_panel::tab(roles, label, active, message))
-  };
-  let tabs = Row::new()
-    .push(entry(
-      "side-tab-next",
-      SidePanel::Next,
-      app.i18n.t("Next up"),
-    ))
-    .push(entry(
-      "side-tab-lyrics",
-      SidePanel::Lyrics,
-      app.i18n.t("Lyrics"),
-    ))
-    .spacing(tokens::sidebar::TABS_GAP);
-  container(tabs).center_x(Fill).into()
+  let playing = app.player.current.is_some();
+  let tabs = VIEWS
+    .into_iter()
+    .filter(|&(.., needs_track)| playing || !needs_track)
+    .map(|(name, view, label, _)| {
+      let active = shown == view;
+      let message = if active {
+        Message::NoOp
+      } else {
+        Message::Ui(UiMessage::Side(view))
+      };
+      named(
+        name,
+        super::queue_panel::tab(roles, app.i18n.t(label), active, message),
+      )
+    });
+  // A narrow column, or long names, take a second row rather than squeeze the last tab out.
+  let tabs = Row::with_children(tabs)
+    .wrap()
+    .vertical_spacing(tokens::sidebar::TABS_GAP);
+  container(
+    row![
+      container(tabs).width(Fill),
+      named("side-close", close_button(app, c))
+    ]
+    .align_y(Vertical::Top),
+  )
+  .padding([0.0, rp::TABS_INSET])
+  .into()
 }
 
-/// What stands under the tabs.
+/// What stands under the tabs of the column. Under the expanded player, which has the same views, nothing is built;
+/// while it rises, only the lyrics are gone, laid out for it.
 fn content<'a>(app: &'a App, shown: SidePanel) -> Element<'a, Message> {
-  if shown == SidePanel::Next {
-    // Under the expanded player, which has its own "Next up", nothing is built.
-    return if app.expanded_shown() && !app.ui.expanded.running(app.now) {
-      space().height(Fill).into()
-    } else {
-      super::queue_panel::list(app, super::home::Roles::of(app), false)
-    };
+  let covered = app.expanded_shown() && !app.ui.expanded.running(app.now);
+  if covered || (shown == SidePanel::Lyrics && app.expanded_open()) {
+    return space().height(Fill).into();
+  }
+  view_content(app, shown)
+}
+
+/// The view `shown`, in the column or in the expanded player.
+pub(super) fn view_content<'a>(app: &'a App, shown: SidePanel) -> Element<'a, Message> {
+  match shown {
+    SidePanel::Next => return super::queue_panel::list(app, super::home::Roles::of(app)),
+    SidePanel::Sound => return super::sound_panel::view(app),
+    SidePanel::Jam => return super::jam_panel::view(app),
+    SidePanel::Lyrics | SidePanel::Closed => {}
   }
   // `openTvKaraoke` moves `#lyrics-container` into `.tv-karaoke-content`: the panel keeps its cover and title, without lines.
   let lines: Element<'_, Message> = if app.lyrics.tvk_open {
@@ -359,74 +387,6 @@ fn content<'a>(app: &'a App, shown: SidePanel) -> Element<'a, Message> {
       ..Padding::ZERO
     })
     .into()
-}
-
-/// Opacity of `.right-panel-banner::after` at relative height `t`.
-fn veil_alpha(t: f32) -> f32 {
-  let stops = [(0.0, 0.15), (0.45, 0.55), (1.0, 0.75)];
-  stops
-    .windows(2)
-    .find(|pair| t <= pair[1].0)
-    .map_or(0.75, |pair| {
-      let (from, to) = (pair[0], pair[1]);
-      from.1 + (to.1 - from.1) * (t - from.0) / (to.0 - from.0)
-    })
-}
-
-/// Mask of `.right-panel-banner` at `t`: full up to 55 % of `fade`, zero at `fade`.
-fn banner_mask(t: f32, fade: f32) -> f32 {
-  let start = fade * 0.55;
-  if t <= start {
-    1.0
-  } else if t >= fade {
-    0.0
-  } else {
-    (fade - t) / (fade - start)
-  }
-}
-
-/// Banner (`#right-panel-banner`): blurred image, `surface-container-low` veil, the whole faded
-/// toward the panel by the mask. The fade masks the whole: a veil of the background color, whose
-/// opacity and hue follow the break points of the mask and the veil, gives the same result.
-fn banner<'a>(app: &'a App, roles: Roles) -> Option<Element<'a, Message>> {
-  let (_, opacity, fade) = app.banner_effects();
-  let fade = (fade as f32 / 100.0).clamp(0.0, 1.0);
-  if fade <= 0.0 {
-    return None;
-  }
-  let picture = super::backdrop::layer_image_rounded(
-    &app.visuals.banner,
-    ContentFit::Cover,
-    opacity as f32 / 100.0,
-    rp::RADIUS,
-  )?;
-  let panel = background(app);
-  let mut cuts = vec![0.0, 0.45, fade * 0.55, fade, 1.0_f32];
-  cuts.sort_by(f32::total_cmp);
-  cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-  let mut linear = gradient::Linear::new(Radians(std::f32::consts::PI));
-  for cut in cuts.into_iter().take(8) {
-    let mask = banner_mask(cut, fade);
-    let cover = veil_alpha(cut);
-    let alpha = 1.0 - mask * (1.0 - cover);
-    let mixed = |below: f32, above: f32| ((1.0 - mask) * below + mask * cover * above) / alpha;
-    let color = Color {
-      r: mixed(panel.r, roles.low.r),
-      g: mixed(panel.g, roles.low.g),
-      b: mixed(panel.b, roles.low.b),
-      a: alpha,
-    };
-    linear = linear.add_stop(cut, color);
-  }
-  let veil = container(space())
-    .width(Fill)
-    .height(Fill)
-    .style(move |_: &Theme| {
-      container::Style::default()
-        .background(Background::Gradient(Gradient::Linear(linear)))
-        .border(border::rounded(rp::RADIUS))
-    });
-  Some(stack![picture, veil].width(Fill).height(Fill).into())
 }
 
 /// Round button of `.lyrics-action-btn`: 32 px, white background at 12 %, `primary` on hover.
@@ -550,12 +510,14 @@ fn close_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   )
 }
 
-/// `.right-panel-header-actions`: floating pill at the top of the panel, centered.
-fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Message> {
+/// Commands of the lyrics: edit, sync, translate, full screen, word or line, image.
+pub(super) fn lyrics_actions<'a>(app: &'a App) -> Row<'a, Message> {
+  let roles = Roles::of(app);
   let lyric = Message::Lyrics;
-  let mut actions = Row::new().spacing(rp::HEADER_GAP).align_y(Vertical::Center);
-  if shown == SidePanel::Lyrics {
-    actions = actions.push(named(
+  let mut actions = Row::new()
+    .spacing(rp::HEADER_GAP)
+    .align_y(Vertical::Center)
+    .push(named(
       "lyrics-edit",
       action_button(
         app,
@@ -564,8 +526,8 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
         "Edit lyrics",
         lyric(LyricsMessage::OpenEditor),
       ),
-    ));
-    actions = actions.push(named(
+    ))
+    .push(named(
       "lyrics-sync",
       action_button(
         app,
@@ -575,8 +537,7 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
         lyric(LyricsMessage::OpenSync),
       ),
     ));
-  }
-  if shown == SidePanel::Lyrics && app.translation_available() {
+  if app.translation_available() {
     actions = actions.push(named(
       "lyrics-translate",
       action_button(
@@ -588,7 +549,7 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
       ),
     ));
   }
-  if shown == SidePanel::Lyrics && app.lyrics.is_synced() {
+  if app.lyrics.is_synced() {
     actions = actions
       .push(named(
         "lyrics-fullscreen",
@@ -602,21 +563,22 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
       ))
       .push(mode_button(app, roles));
   }
-  if shown == SidePanel::Lyrics {
-    actions = actions.push(named(
-      "lyrics-share",
-      action_button(
-        app,
-        roles,
-        icons::SHARE,
-        "Create an image",
-        Message::Share(ShareMessage::Open),
-      ),
-    ));
-  }
-  let actions = actions.push(named("side-close", close_button(app, roles)));
+  actions.push(named(
+    "lyrics-share",
+    action_button(
+      app,
+      roles,
+      icons::SHARE,
+      "Create an image",
+      Message::Share(ShareMessage::Open),
+    ),
+  ))
+}
+
+/// `.right-panel-header-actions`: commands of the lyrics, in a floating pill over the top of the cover, centered.
+fn header<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   // A narrow column takes the buttons on two rows rather than squeeze the last ones out.
-  let actions = actions
+  let actions = lyrics_actions(app)
     .wrap()
     .vertical_spacing(rp::HEADER_GAP)
     .align_x(Horizontal::Center);
@@ -633,7 +595,7 @@ fn header<'a>(app: &'a App, roles: Roles, shown: SidePanel) -> Element<'a, Messa
     .width(Fill)
     .align_x(Horizontal::Center)
     .padding(Padding {
-      top: rp::HEADER_INSET,
+      top: rp::HEADER_TOP,
       left: rp::HEADER_INSET,
       right: rp::HEADER_INSET,
       bottom: 0.0,
@@ -650,15 +612,19 @@ pub fn hidden<'a>() -> Element<'a, Message> {
 /// Panneau de droite.
 #[must_use]
 pub fn panel(app: &App) -> Element<'_, Message> {
-  let Some(track) = app.player.current.as_ref() else {
-    return hidden();
-  };
   let shown = app.side_shown();
+  if shown == SidePanel::Closed {
+    return hidden();
+  }
+  // The cover is that of the bar, larger: it goes with the lyrics, the other views need the height.
+  let lyrics = (shown == SidePanel::Lyrics)
+    .then_some(app.player.current.as_ref())
+    .flatten();
   let roles = Roles::of(app);
   let width_css = app.settings.visual.right_panel_width;
   let body = Column::new()
-    .push(artwork(app, roles, track, width_css))
-    .push(side_tabs(app, shown))
+    .push(side_tabs(app, roles, shown))
+    .push(lyrics.and_then(|track| artwork(app, roles, track, width_css)))
     .push(content(app, shown))
     .spacing(rp::GAP)
     .height(Fill);
@@ -668,12 +634,9 @@ pub fn panel(app: &App) -> Element<'_, Message> {
     ..Padding::ZERO
   });
   let mut layers = stack![].width(Fill).height(Fill);
-  if let Some(picture) = banner(app, roles) {
-    layers = layers.push(picture);
-  }
   layers = layers.push(content);
-  if app.ui.panel_controls.visible {
-    layers = layers.push(header(app, roles, shown));
+  if lyrics.is_some() && app.ui.panel_controls.visible {
+    layers = layers.push(header(app, roles));
   }
   let immersive = app.immersive_active();
   let floats = app.panel_floats();
@@ -723,7 +686,7 @@ pub fn panel(app: &App) -> Element<'_, Message> {
       })
     }
   });
-  container(surface)
+  container(named("side-panel", surface))
     .height(Fill)
     .width(Length::Shrink)
     .padding(Padding {
@@ -748,9 +711,12 @@ mod tests {
   fn the_content_zone_starts_under_the_tabs_and_ends_above_the_bar() {
     let window = 1080.0;
     let zone = window - rp::chrome_height(340.0);
-    // The 455 px of the lyrics alone, less the tabs and their gap.
-    let tabs = tokens::sidebar::TAB_HEIGHT + rp::GAP;
-    assert!((zone - (455.0 - tabs)).abs() < 4.0, "zone {zone}");
+    // The 455 px of the lyrics alone in Riff, whose 56 px above the cover now hold the tabs and their gap.
+    let tabs = rp::PADDING_TOP + tokens::sidebar::TAB_HEIGHT + rp::GAP;
+    assert!(
+      (zone - (455.0 + tokens::css(56.0) - tabs)).abs() < 4.0,
+      "zone {zone}"
+    );
   }
 
   #[test]
@@ -761,17 +727,6 @@ mod tests {
     assert!(small < full, "{small}");
     // A 911 x 464 window: no room for a cover above the content.
     assert_eq!(rp::fitted_cover_side(340.0, 464.0), None);
-  }
-
-  #[test]
-  fn the_banner_fades_into_the_panel() {
-    assert_eq!(banner_mask(0.0, 1.0), 1.0);
-    assert_eq!(banner_mask(0.55, 1.0), 1.0);
-    assert_eq!(banner_mask(1.0, 1.0), 0.0);
-    assert!((banner_mask(0.775, 1.0) - 0.5).abs() < 1e-5);
-    assert!((veil_alpha(0.0) - 0.15).abs() < 1e-6);
-    assert!((veil_alpha(0.45) - 0.55).abs() < 1e-6);
-    assert!((veil_alpha(1.0) - 0.75).abs() < 1e-6);
   }
 
   #[test]

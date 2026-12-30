@@ -283,7 +283,7 @@ impl SystemSide {
     let settings = &app.settings;
     let paused = bridge::discord_paused_label(app);
     let key = DiscordKey {
-      enabled: settings.discord_rpc && !app.private(),
+      enabled: settings.discord_rpc,
       status: settings.discord_status,
       paused_shown: settings.discord_paused,
       rate_milli: (bridge::discord_rate(app) * 1000.0).round() as u32,

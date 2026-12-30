@@ -15,7 +15,7 @@ use crate::manage::ManageMessage;
 use crate::player::PlayerState;
 use crate::settings::NativeSettings;
 use crate::stream::{ResolveOptions, stream_info_query};
-use crate::ui::{ListId, PlayerMessage, TrackCommand, UiMessage};
+use crate::ui::{ListId, PlayerMessage, SidePanel, TrackCommand, UiMessage};
 use crate::update::Told;
 use crate::user_data::{Track, UserData};
 use crate::window::PersistedWindowState;
@@ -2787,7 +2787,7 @@ fn a_link_asks_and_only_join_connects() {
   let effects = invite(&mut app, "K7Q-M2X");
   assert!(joins(&effects).is_empty(), "{effects:?}");
   assert!(effects.contains(&Effect::FocusOverlay));
-  assert!(app.jam.is_none() && !app.ui.jam_panel.open);
+  assert!(app.jam.is_none() && app.side_shown() != SidePanel::Jam);
   assert!(app.ui.jam_panel.code.is_empty());
   let dialog = app.dialog.clone().expect("question");
   assert_eq!(dialog.title, "Join this Jam?");
@@ -2800,7 +2800,8 @@ fn a_link_asks_and_only_join_connects() {
 
   let effects = app.update(Message::ConfirmDialog);
   assert_eq!(joins(&effects), ["K7Q-M2X"]);
-  assert!(app.jam_is_guest() && app.ui.jam_panel.open);
+  assert!(app.jam_is_guest());
+  assert_eq!(app.side_shown(), SidePanel::Jam);
   assert_eq!(app.ui.jam_panel.code, "K7Q-M2X");
   assert!(app.dialog.is_none());
   assert!(joins(&app.update(Message::ConfirmDialog)).is_empty());
@@ -2826,16 +2827,13 @@ fn a_link_during_a_jam_only_says_so() {
   guesting.ui.jam_panel.code = "AAA-BBB".to_string();
   jam(&mut guesting, JamMessage::Join);
   for app in [&mut hosting, &mut guesting] {
-    let open = app.ui.jam_panel.open;
+    let shown = app.side_shown();
     let code = app.ui.jam_panel.code.clone();
     let effects = invite(app, "K7Q-M2X");
     assert!(joins(&effects).is_empty());
     assert!(toasted(&effects, "Leave the current Jam first"));
     assert!(app.dialog.is_none() && app.jam.is_some());
-    assert_eq!(
-      (app.ui.jam_panel.open, &app.ui.jam_panel.code),
-      (open, &code)
-    );
+    assert_eq!((app.side_shown(), &app.ui.jam_panel.code), (shown, &code));
   }
 }
 
@@ -2896,7 +2894,7 @@ fn the_action_of_the_other_dialog_runs_before_the_question() {
   other_dialog(&mut app, Some(Message::Jam(JamMessage::TogglePanel)));
   invite(&mut app, "K7Q-M2X");
   app.update(Message::ConfirmDialog);
-  assert!(app.ui.jam_panel.open);
+  assert_eq!(app.side_shown(), SidePanel::Jam);
   assert_eq!(dialog_title(&app), "Join this Jam?");
 }
 

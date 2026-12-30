@@ -106,9 +106,8 @@ impl App {
       // A jam opened since has its own queue.
       Undo::Queue(saved) => {
         if self.jam.is_none() && self.player.restore_queue(*saved) {
-          // A refill of the cleared radio answers too late to lower these.
-          self.ui.radio_loading = false;
-          self.ui.radio_waiting = false;
+          // The end of the refreshed queue may have been waiting for more.
+          effects = self.radio_go_on(true);
         }
       }
       Undo::LocalFiles(removal) => self.data.restore_local_files(removal),

@@ -645,7 +645,6 @@ pub fn plan(data: &UserData, queue: &[Track], index: &Index, now_ms: u64) -> Pla
       .favorites
       .iter()
       .chain(data.playlists.iter().flat_map(|list| &list.tracks))
-      .chain(&data.sidebar_pinned_tracks)
       .chain(&data.history)
       .chain(queue);
     for track in copies {

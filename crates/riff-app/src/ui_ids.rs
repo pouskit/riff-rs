@@ -12,19 +12,24 @@
 //!   (`rail-home`, `rail-liked`, `rail-settings`...), `rail-audio-presets`, `rail-new-playlist`.
 //! - Window chrome: `top-mini-player`, `window-minimize`, `window-maximize`, `window-close`, `top-search-clear`,
 //!   `top-platform-<id>` (`ytmusic`, `soundcloud`, `youtube`).
-//! - Playback bar: `bar-shuffle`, `bar-previous`, `bar-play`, `bar-next`, `bar-repeat`, `bar-like`, `bar-block`,
-//!   `bar-rename`, `bar-download`, `bar-share`, `bar-jam`, `bar-expand`, `bar-queue`, `bar-lyrics`, `bar-audio`,
-//!   `bar-mute`, `bar-more`, `bar-private` (while private listening is on).
+//! - Playback bar: `bar-shuffle`, `bar-previous`, `bar-play`, `bar-next`, `bar-repeat`, `bar` (the whole of it),
+//!   `bar-title` (cover, title and artist), `bar-like`, `bar-dislike`, `bar-jam`, `bar-queue`, `bar-lyrics`, `bar-sound`, `bar-mute`,
+//!   and `bar-more` (expanded player only).
+//! - Row of tracks under the pointer: `row-like-<n>`, `<n>` being its place in the list.
+//! - Row of cards: `row-back-<row>` and `row-forward-<row>`, `<row>` being `home-songs`, `explore-chart`, `albums`...
+//! - Audio window: `sound-window`, `sound-close`.
 //! - Equalizer: `eq-curve-<curve>` (`eq-curve-night`...), and per band `eq-band-<n>`, from 0 (gain, slider, frequency).
 //! - Home: `home-radio` ("Radio" of "For you"), `home-now-refresh` ("Right now"). Card of a new listener: `starter-close`, `starter-field`,
 //!   `starter-search`, and `starter-remove-<n>` per picked artist, from 0.
 //! - Explore page: `explore-country` (list of countries), and `explore-mood-<n>` per tile, from 0.
-//! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` (expanded player).
-//! - Right column: `side-tab-next`, `side-tab-lyrics`, `side-close`, `lyrics-edit`, `lyrics-sync`,
-//!   `lyrics-translate`, `lyrics-fullscreen`, `lyrics-share`. "Next up": `next-clear`, and per queue index `next-remove-<n>` (row
+//! - Sound of the track: `track-pill-<preset>` (`track-pill-p-slowed`...), `track-pin` ("Sound"), `track-sound` (expanded player).
+//! - Right column: `side-panel` (the whole column), `side-tab-next`, `side-tab-lyrics`, `side-tab-jam`, `side-close`, `lyrics-edit`, `lyrics-sync`,
+//!   `lyrics-translate`, `lyrics-fullscreen`, `lyrics-share`. "Next up": `next-refresh`, and per queue index `next-remove-<n>` (row
 //!   under the pointer) and `next-manual-<n>` (mark of an addition by hand).
 //! - Full-screen view: `tvk-vocals`.
-//! - Panels: `panel-collapse`, `jam-close`. Jam host: `jam-copy-link`, `jam-discord` (switch),
+//! - Expanded player: `expanded-views` (its four views), `expanded-tab-next`, `expanded-tab-lyrics`, `expanded-tab-sound`,
+//!   `expanded-tab-jam`.
+//! - Panels: `panel-collapse`. Jam host: `jam-copy-link`, `jam-discord` (switch),
 //!   `jam-kick-<id>` ("Remove" of a guest).
 //! - Notification that offers to undo a removal: `toast-undo`.
 //! - Search panel: `search-row-<n>` (lines from the top, from 0), `search-open-list`, `search-allow`, `search-deny`.
@@ -34,7 +39,8 @@
 //! - "Available offline" of a playlist and of the liked tracks: `list-offline`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
 //! - Heart of the album page: `album-save`.
-//! - Search results: `search-top` (card of the best result), `search-top-play`.
+//! - Search results: `search-top` (card of the best result), `search-top-play`, `search-top-other` ("Radio" or "View page"), and
+//!   `search-all-<tab>` ("Show all" of a section).
 //! - Version window: `version-<rank>`, from 0.
 //! - "Playlists" page: `playlists-create`, `playlists-smart`. "Create playlist" window: `create-smart`. Page of a smart playlist: `playlist-edit-rules`.
 //! - Editor of a smart playlist: `rules-preset-<n>` (new one only, from 0), `rules-match`, `rules-sort`, `rules-limit`, `rules-add`, `rules-cancel`,

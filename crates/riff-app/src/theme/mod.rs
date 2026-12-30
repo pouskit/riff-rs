@@ -53,6 +53,12 @@ impl ActiveTheme {
     }
   }
 
+  /// The same theme in the colors of `scheme`: a step of its fade.
+  #[must_use]
+  pub fn in_colors(self, scheme: Scheme) -> Self {
+    Self::new(self.source, self.theme.to_string(), scheme, self.dark)
+  }
+
   /// Theme of the settings accent colour.
   #[must_use]
   pub fn from_accent(settings: &NativeSettings) -> Self {

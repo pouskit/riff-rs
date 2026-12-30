@@ -343,7 +343,10 @@ fn the_cover_is_asked_at_the_best_size_first() {
   );
   assert_eq!(
     cover_candidates("https://is1-ssl.mzstatic.com/a/100x100bb.jpg"),
-    ["https://is1-ssl.mzstatic.com/a/1200x1200bb.jpg"]
+    [
+      "https://is1-ssl.mzstatic.com/a/1200x1200bb.jpg",
+      "https://is1-ssl.mzstatic.com/a/100x100bb.jpg"
+    ]
   );
   assert_eq!(cover_candidates("C:/a.jpg"), ["C:/a.jpg"]);
 }

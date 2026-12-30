@@ -1,6 +1,5 @@
 //! Local listening statistics (`listen-stats.json`): qualified plays and early skips per track.
 
-use crate::listen_months::MonthKey;
 use crate::player::Asked;
 use crate::user_data::Track;
 use riff_core::persist::{Loaded, Store};
@@ -146,14 +145,6 @@ impl ListenStats {
       stat.last = now_ms;
       self.trim();
     }
-  }
-
-  /// The statistic of `key` as it was; `None`: there was none.
-  pub fn put_back(&mut self, key: &str, before: Option<Stat>) {
-    match before {
-      Some(stat) => self.tracks.insert(key.to_string(), stat),
-      None => self.tracks.remove(key),
-    };
   }
 
   pub fn record_skip(&mut self, track: &Track, platform: &str, now_ms: i64) {
@@ -322,14 +313,6 @@ pub struct Listen {
   pub leaving: Option<End>,
   pub asked: Asked,
   pub kept: bool,
-  /// Nothing of this playback is noted.
-  pub private: bool,
-  /// Heard to its end: a private switch turned on now has nothing to take back.
-  pub over: bool,
-  /// The statistic of the track before this playback counted in it, to give back.
-  pub stat_before: Option<Option<Stat>>,
-  /// What this playback added to the month figures: month, listens, seconds.
-  pub month: Option<(MonthKey, u64, f64)>,
   /// When the gestures were last read for `sound`.
   read_at: Option<i64>,
 }
@@ -431,18 +414,9 @@ impl Listen {
     sound.muted = muted;
   }
 
-  /// Seconds that just went into the figures of `month`, with a listen if `plays` is 1.
-  pub fn added(&mut self, month: MonthKey, plays: u64, seconds: f64) {
-    let added = self.month.get_or_insert((month, 0, 0.0));
-    added.1 += plays;
-    added.2 += seconds;
-  }
-
-  /// What sounded is forgotten, and nothing counted so far can be taken back any more.
+  /// What sounded is forgotten.
   pub fn forget(&mut self) {
     self.counted = false;
-    self.stat_before = None;
-    self.month = None;
     self.read_at = None;
     self.sound = None;
   }

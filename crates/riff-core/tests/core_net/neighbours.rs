@@ -309,51 +309,18 @@ async fn a_first_page_from_the_network_is_told_once_and_not_from_the_cache() {
 }
 
 const COVER: &str = "https://i.ytimg.com/vi/kept0000001/mqdefault.jpg";
-const ABSENT: &str = "https://i.ytimg.com/vi/gone0000001/mqdefault.jpg";
-
-fn proxy(url: &str, disk: bool) -> Params {
-  if disk {
-    query(&[("url", url), ("disk", "1")])
-  } else {
-    query(&[("url", url)])
-  }
-}
-
 fn status_of(result: CoreResult) -> u16 {
   result.expect("reply").status()
 }
 
 #[tokio::test]
-async fn a_cover_wanted_from_the_disk_only_is_never_asked() {
+async fn a_cover_is_asked_once_then_read_from_the_disk() {
   let image = "x".repeat(600);
   let core: Arc<_> =
     core_hand_written(|dir| write_fixture(dir, "GET", COVER, 200, &image, "image/jpeg"));
-  let both = || vec![COVER.to_string(), ABSENT.to_string()];
-
-  assert_eq!(
-    covers::missing(both()),
-    both(),
-    "neither is on the disk yet"
-  );
-  assert_eq!(
-    status_of(covers::image_proxy(&core, proxy(COVER, true)).await),
-    404
-  );
-  assert!(requests().is_empty() && misses().is_empty());
-
-  assert_eq!(
-    status_of(covers::image_proxy(&core, proxy(COVER, false)).await),
-    200
-  );
+  let cover = || query(&[("url", COVER)]);
+  assert_eq!(status_of(covers::image_proxy(&core, cover()).await), 200);
   assert_eq!(requests().len(), 1);
-  assert_eq!(covers::missing(both()), vec![ABSENT.to_string()]);
-  assert_eq!(
-    status_of(covers::image_proxy(&core, proxy(COVER, true)).await),
-    200
-  );
-  assert_eq!(
-    status_of(covers::image_proxy(&core, proxy(ABSENT, true)).await),
-    404
-  );
+  assert_eq!(status_of(covers::image_proxy(&core, cover()).await), 200);
   assert!(requests().is_empty() && misses().is_empty());
 }

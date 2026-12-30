@@ -358,11 +358,9 @@ impl App {
       self.ui.search.recorded = true;
       // `setSearchIconCover(firstThumb)`: only a successful search changes the thumbnail.
       self.ui.search.icon_cover.clone_from(&first_thumb);
-      if !self.settings.private_listening {
-        self
-          .data
-          .record_search_query(&query, first_thumb, self.clock.ms());
-      }
+      self
+        .data
+        .record_search_query(&query, first_thumb, self.clock.ms());
       effects.push(self.data_changed());
     }
     if shown {

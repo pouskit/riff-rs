@@ -161,6 +161,13 @@ pub const NAVIGATION: Group = Group {
       "Close or go back",
       &[(Press::Named(Named::Escape), NONE)],
     ),
+    app(
+      "{mod} + +",
+      "Larger interface",
+      &[(Press::Char("+"), CMD), (Press::Char("="), CMD)],
+    ),
+    app("{mod} + −", "Smaller interface", &[(Press::Char("-"), CMD)]),
+    app("{mod} + 0", "Default size", &[(Press::Char("0"), CMD)]),
     app("?", "Keyboard shortcuts", &[(Press::Char("?"), SHIFT)]),
   ],
 };

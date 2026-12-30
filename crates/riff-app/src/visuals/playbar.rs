@@ -334,12 +334,6 @@ impl BarMotion {
       .track(input.progress, input.dragging, input.key, at);
     self.button.track(input.button_playing, at)
   }
-
-  /// One of the animations requests frames.
-  #[must_use]
-  pub fn animating(&self, now: Instant) -> bool {
-    self.button.animating(now) || self.scrub.settling(now)
-  }
 }
 
 /// Track duration and displayed position (the preview of a running search, otherwise playback), in seconds.
@@ -403,9 +397,12 @@ impl App {
     }
   }
 
-  /// Bar progress displayed at `App::now`, tracking of the position included.
+  /// Bar progress displayed at `App::now`, tracking of the position included; straight to the position on a straight line.
   #[must_use]
   pub fn scrub_progress(&self, duration: f32, shown: f32) -> f32 {
+    if !self.wavy_progress_on() {
+      return scrub_target(duration, shown);
+    }
     self
       .playbar_motion
       .scrub

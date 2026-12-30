@@ -28,7 +28,7 @@ use riff_app::blind_test::BlindMessage;
 use riff_app::explore::ExploreMessage;
 use riff_app::folders::FolderMessage;
 use riff_app::i18n::{I18n, UI_KEYS};
-use riff_app::images::{ImageKey, SIZE_CARD};
+use riff_app::images::{ImageKey, SIZE_CARD, SIZE_HERO, SIZE_ROW};
 use riff_app::jam::code::JamCode;
 use riff_app::jam::protocol::Participant;
 use riff_app::jam::state::{EntryMeta, JamState};
@@ -40,6 +40,7 @@ use riff_app::lyrics::tvk::TvkMessage;
 use riff_app::lyrics::update::LyricsMessage;
 use riff_app::manage::{FolderKind, ImportKind, ImportMode, ManageMessage, ManageReply};
 use riff_app::neighbours::{Reply, Reserve};
+use riff_app::now_row::{NowColumn, Reason as Said};
 use riff_app::offline::{Done, Missed, OfflineMessage, Reason, SaveError, SaveJob, Saved};
 use riff_app::prefs::{Category, Panel, SettingsMessage};
 use riff_app::rule_lists::RulesMessage;
@@ -115,15 +116,11 @@ fn playback_panel() {
   d.advance(SETTLE);
   let queued = d.app.player.queue.len();
   assert!(queued > 1, "the fixture queue has several tracks");
-  d.send(Message::Ui(UiMessage::ClearQueue));
+  let upcoming: Vec<usize> = (1..queued).collect();
+  d.app.player.remove_from_queue(&upcoming);
   d.advance(SETTLE);
   d.hover(NEUTRAL);
-  d.snap("panel-after-clear-queue");
-  assert!(d.app.player.queue.len() < queued, "the queue was emptied");
-  assert!(
-    d.app.player.current.is_some(),
-    "clearing the queue keeps the playing track"
-  );
+  d.snap("panel-after-the-last-title");
   assert!(
     d.app.ui.expanded.open,
     "the panel stays open while a track is playing"
@@ -341,14 +338,534 @@ fn settings_captures() {
   }
 }
 
+/// In a low window every page of the settings is in sight in the navigation, "Account" included, and it does not scroll.
+#[test]
+#[ignore]
+fn settings_navigation() {
+  let mut d = Driver::new("settings_navigation", drive_app());
+  let size = Size::new(1280.0, 720.0);
+  d.resize(size);
+  open_settings(&mut d);
+  d.advance(SETTLE);
+  for lang in ["en", "fr"] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+    d.advance(SETTLE);
+    let places = |d: &mut Driver| -> Vec<Rectangle> {
+      let texts = d.visible_texts();
+      Category::ALL
+        .into_iter()
+        .map(|category| {
+          let label = d.app.i18n.t(category.label());
+          texts
+            .iter()
+            .filter(|(text, _)| *text == label)
+            .map(|(_, bounds)| *bounds)
+            .min_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap_or_else(|| panic!("{label} is out of sight"))
+        })
+        .collect()
+    };
+    let before = places(&mut d);
+    d.wheel(before[4].center(), -20.0);
+    d.advance(SETTLE);
+    assert_eq!(places(&mut d), before, "{lang}: the navigation scrolled");
+    d.leave();
+    for category in [
+      Category::General,
+      Category::Appearance,
+      Category::HomeLayout,
+      Category::About,
+      Category::Account,
+    ] {
+      d.send(Message::Settings(SettingsMessage::OpenCategory(category)));
+      d.advance(SETTLE);
+      d.snap_crop(
+        &format!("{lang}-{}", category.key()),
+        Rectangle::with_size(size),
+      );
+    }
+  }
+  let account = d.app.i18n.t("Account");
+  d.click_text_nth(&account, 0);
+  assert_eq!(d.app.settings.settings_cat, "account");
+}
+
+/// Whether the window of the sound settings and the right column are both on screen.
+fn both_shown(d: &mut Driver) -> bool {
+  named_on_screen(d, "sound-window") && named_on_screen(d, "side-panel")
+}
+
+/// The buttons of the bar at the sizes of a desk screen, of a laptop and at the least one; its menu, from a right click
+/// on an empty part, on the title and on a button.
+#[test]
+#[ignore]
+fn bar_buttons() {
+  let mut d = Driver::new("bar_buttons", drive_app());
+  for size in [SIZE, Size::new(1280.0, 720.0), Size::new(800.0, 540.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.leave();
+    let names = d.visible_names();
+    let of = |id: &str| {
+      let found = names.iter().find(|(name, _)| name == id);
+      found
+        .unwrap_or_else(|| panic!("no {id} at {}", size.width))
+        .1
+    };
+    for id in BAR_BUTTONS {
+      assert!(of(id).x + of(id).width <= size.width, "{id}");
+    }
+    assert!(names.iter().all(|(name, _)| name != "bar-more"));
+    let (heart, dislike) = (of("bar-like"), of("bar-dislike"));
+    let gap = dislike.x - heart.x - heart.width;
+    assert!((0.0..16.0).contains(&gap), "side by side: {gap}");
+    d.snap_crop(&format!("bar-{}", size.width), Rectangle::with_size(size));
+    // Between the dislike and the shuffle button, nothing is drawn.
+    let empty = Point::new(
+      f32::midpoint(dislike.x + dislike.width, of("bar-shuffle").x),
+      dislike.center_y(),
+    );
+    for (point, name) in [
+      (empty, "empty"),
+      (of("bar-title").center(), "title"),
+      (of("bar-lyrics").center(), "button"),
+    ] {
+      d.right_click(point);
+      d.advance(SETTLE);
+      assert_eq!(menu_labels(&d)[0], "Expand player", "{name}");
+      if name == "empty" {
+        d.snap_crop(&format!("menu-{}", size.width), Rectangle::with_size(size));
+      }
+      d.escape();
+      d.advance(SETTLE);
+      assert!(d.app.menu.is_none() && !d.app.ui.expanded.open, "{name}");
+    }
+  }
+  d.resize(SIZE);
+  d.click_id("bar-dislike");
+  let blocked = d.app.data.blocked_tracks.len();
+  assert_eq!(blocked, 1, "the dislike blocks the track");
+}
+
+/// The window of the sound settings opens from the bar and from the sidebar, and closes; it takes the place of the right
+/// column in one click, and gives it back.
+#[test]
+#[ignore]
+fn sound_window() {
+  let mut d = Driver::new("sound_window", drive_app());
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    let whole = Rectangle::with_size(size);
+    d.resize(size);
+    d.advance(SETTLE);
+    for button in ["bar-sound", "sidebar-audio-presets"] {
+      d.click_id("bar-lyrics");
+      d.advance(SETTLE);
+      assert!(named_on_screen(&mut d, "side-panel"));
+      d.click_id(button);
+      d.advance(SETTLE);
+      assert!(named_on_screen(&mut d, "sound-window"), "{button}");
+      assert!(!both_shown(&mut d), "{button} closes the column");
+      if button == "bar-sound" {
+        d.leave();
+        d.snap_crop(&format!("open-{}", size.height), whole);
+      }
+      d.click_id(button);
+      d.advance(SETTLE);
+      assert_eq!(d.app.side_shown(), SidePanel::Lyrics, "back as it was");
+      assert!(!both_shown(&mut d) && named_on_screen(&mut d, "side-panel"));
+      d.click_id(button);
+      d.advance(SETTLE);
+      // One click opens another view in its place.
+      d.click_id("bar-queue");
+      d.advance(SETTLE);
+      assert!(named_on_screen(&mut d, "side-panel"));
+      assert!(!both_shown(&mut d), "the queue closes the window");
+      d.click_id("bar-queue");
+      d.advance(SETTLE);
+    }
+    // Its button, its cross, Escape and a click on the page close it.
+    let page = Point::new(size.width / 2.0, size.height / 3.0);
+    for close in ["bar-sound", "sound-close", "escape", "page"] {
+      d.click_id("bar-sound");
+      d.advance(SETTLE);
+      assert!(d.app.sound_window_open());
+      match close {
+        "escape" => d.escape(),
+        "page" => {
+          d.hover(page);
+          d.press();
+          d.release();
+        }
+        id => d.click_id(id),
+      }
+      d.advance(SETTLE);
+      assert!(!d.app.sound_window_open(), "{close}");
+      assert!(!named_on_screen(&mut d, "sound-window"), "{close}");
+      assert_eq!(d.app.side_shown(), SidePanel::Closed, "{close}");
+    }
+  }
+}
+
+/// Turns the pages of the row `key` with its arrow until it leaves. Returns how many clicks it took.
+fn turn_to_the_end(d: &mut Driver, key: &str) -> usize {
+  let (back, forward) = (format!("row-back-{key}"), format!("row-forward-{key}"));
+  assert!(!named_on_screen(d, &back), "{key}: at its start");
+  for turns in 1..=20 {
+    d.turn_row(&forward);
+    assert!(named_on_screen(d, &back), "{key}: the way back");
+    if !named_on_screen(d, &forward) {
+      return turns;
+    }
+  }
+  panic!("{key} never ends");
+}
+
+/// The text is drawn whole, left of `edge`.
+fn whole_before(d: &mut Driver, text: &str, edge: f32) -> bool {
+  let found = d.visible_texts();
+  found
+    .iter()
+    .any(|(shown, bounds)| shown == text && bounds.width > 20.0 && bounds.x + bounds.width <= edge)
+}
+
+/// In a small window, the arrows of the rows of cards lead to the last one and back, by the mouse and by the keyboard: on
+/// the home, on Explore and in the search.
+#[test]
+#[ignore]
+fn row_arrows() {
+  let small = Size::new(1280.0, 720.0);
+  let whole = Rectangle::with_size(small);
+  let mut app = drive_app();
+  app.data.song_mixes = Some(six_seeds());
+  let mut d = Driver::new("row_arrows", app);
+  d.resize(small);
+  d.send(Message::Navigate(Screen::Home));
+  d.advance(SETTLE);
+  let songs = d
+    .app
+    .data
+    .song_mixes
+    .as_ref()
+    .expect("songs")
+    .tracks
+    .clone();
+  let last = songs.last().expect("a song").title_text().to_string();
+  assert!(
+    !whole_before(&mut d, &last, small.width),
+    "{last} is hidden"
+  );
+  d.leave();
+  d.snap_crop("home-start", whole);
+  let turns = turn_to_the_end(&mut d, "home-songs");
+  assert!(turns <= 3, "a page at a time: {turns}");
+  assert!(whole_before(&mut d, &last, small.width), "{last}");
+  d.leave();
+  d.snap_crop("home-end", whole);
+  while named_on_screen(&mut d, "row-back-home-songs") {
+    d.turn_row("row-back-home-songs");
+  }
+  let first = songs[0].title_text().to_string();
+  assert!(whole_before(&mut d, &first, small.width), "back: {first}");
+
+  // Tab reaches the arrow, Enter turns to the end; the focus then goes to the arrow that stays.
+  let arrow = d.whole_and_visible("row-forward-home-songs").0;
+  let on = |focused: Option<Rectangle>, arrow: Rectangle| {
+    focused.is_some_and(|focused| (focused.center_x() - arrow.center_x()).abs() < 1.0)
+  };
+  for _ in 0..80 {
+    d.tab(false);
+    let focused = d.focused_bounds();
+    if on(focused, arrow) && focused.is_some_and(|at| (at.y - arrow.y).abs() < 1.0) {
+      break;
+    }
+  }
+  d.snap_crop("home-keyboard", whole);
+  for _ in 0..6 {
+    if !named_on_screen(&mut d, "row-forward-home-songs") {
+      break;
+    }
+    assert!(d.key(keyboard::Key::Named(key::Named::Enter), None));
+    d.rest_row();
+  }
+  assert!(whole_before(&mut d, &last, small.width), "keyboard: {last}");
+  let back = d.whole_and_visible("row-back-home-songs").0;
+  let focused = d.focused_bounds();
+  assert!(on(focused, back), "{focused:?} on {back:?}");
+
+  search_for(&mut d, "daft punk");
+  let found = include_str!("../../riff-core/tests/fixtures/ytm_search_all-artist.json");
+  search_reply(&mut d, SearchFilter::All, recorded(found));
+  d.advance(SETTLE);
+  let lists = d.app.ui.search.page().playlists.clone();
+  let last = lists.last().and_then(|list| list.title.clone());
+  let last = last.expect("a playlist");
+  for _ in 0..30 {
+    if named_on_screen(&mut d, "row-forward-playlists") {
+      break;
+    }
+    d.wheel(Point::new(700.0, 300.0), -2.0);
+    d.advance(SETTLE);
+  }
+  d.wheel(Point::new(700.0, 300.0), -4.0);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap_crop("search-start", whole);
+  turn_to_the_end(&mut d, "playlists");
+  d.leave();
+  d.snap_crop("search-end", whole);
+  let strip = d.app.ui.search.strips;
+  assert!(strip.iter().any(|offset| *offset > 0.0), "{strip:?}");
+  let texts = d.visible_texts();
+  let shown = last.chars().take(8).collect::<String>();
+  assert!(
+    texts.iter().any(|(text, _)| text.starts_with(&shown)),
+    "{last}"
+  );
+
+  // One driver at a time.
+  drop(d);
+  let mut d = explore_driver("row_arrows_explore");
+  d.resize(small);
+  d.send(explore_message(ExploreMessage::Resized {
+    width: small.width - 300.0,
+    height: small.height - 150.0,
+  }));
+  d.click_id("nav-explore");
+  fill_explore(&mut d);
+  d.advance(SETTLE);
+  d.leave();
+  d.snap_crop("explore-start", whole);
+  let trending = d.app.ui.home.trending.clone();
+  let last = trending.last().expect("a song").title_text().to_string();
+  turn_to_the_end(&mut d, "explore-chart");
+  assert!(whole_before(&mut d, &last, small.width), "{last}");
+  d.leave();
+  d.snap_crop("explore-end", whole);
+}
+
+/// The two styles of the progress bar and of the cover, apart, in the bar, in the compact window and in the expanded
+/// player, and their rows in the settings.
+#[test]
+#[ignore]
+fn bar_styles() {
+  use riff_app::prefs_visual::{VisualChoice, VisualMessage};
+  let mut d = Driver::new("bar_styles", drive_app());
+  let choose = |d: &mut Driver, key, value: &str| {
+    let message = VisualMessage::Choice(key, value.to_string());
+    d.send(Message::Settings(SettingsMessage::Visual(message)));
+  };
+  for (progress, cover) in [
+    ("straight", "normal"),
+    ("wavy", "normal"),
+    ("straight", "animated"),
+    ("wavy", "animated"),
+  ] {
+    choose(&mut d, VisualChoice::BarProgress, progress);
+    choose(&mut d, VisualChoice::BarCover, cover);
+    assert_eq!(d.app.wavy_progress_on(), progress == "wavy");
+    assert_eq!(d.app.m3_cover_on(), cover == "animated");
+    for size in [SIZE, Size::new(1280.0, 720.0)] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.leave();
+      let name = format!("{progress}-{cover}-{}", size.height);
+      d.snap_crop(&name, Rectangle::with_size(size));
+    }
+    d.resize(SIZE);
+    d.send(Message::Ui(UiMessage::ExpandPlayer));
+    d.advance(SETTLE);
+    d.snap(&format!("{progress}-{cover}-expanded"));
+    d.escape();
+    d.advance(SETTLE);
+    d.send(Message::ToggleMiniMode);
+    let mini = Size::new(420.0, 160.0);
+    d.resize(mini);
+    d.advance(SETTLE);
+    d.snap_crop(
+      &format!("{progress}-{cover}-compact"),
+      Rectangle::with_size(mini),
+    );
+    d.send(Message::ToggleMiniMode);
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  }
+  for lang in ["en", "fr"] {
+    d.app.i18n = Arc::new(I18n::load(lang, Path::new("absent")));
+    d.send(Message::Navigate(Screen::Settings));
+    d.send(Message::Settings(SettingsMessage::OpenCategory(
+      Category::Appearance,
+    )));
+    d.advance(SETTLE);
+    d.wheel(NEUTRAL, -40.0);
+    d.advance(SETTLE);
+    d.leave();
+    d.snap(&format!("settings-{lang}"));
+  }
+  // A click on a button of the row is enough.
+  assert!(d.app.wavy_progress_on() && d.app.m3_cover_on());
+  d.click_text("Droite");
+  assert!(!d.app.wavy_progress_on() && d.app.m3_cover_on());
+  d.click_text("Normale");
+  assert!(!d.app.m3_cover_on());
+}
+
+/// Ctrl and `+`, `-`, `0` or the wheel change the size of the interface; the page under the pointer stays where it is.
+#[test]
+#[ignore]
+fn interface_size() {
+  use keyboard::Modifiers;
+  let mut d = Driver::new("interface_size", drive_app());
+  d.send(Message::Navigate(Screen::Liked));
+  d.advance(SETTLE);
+  let press = |d: &mut Driver, typed: &str| {
+    let key = keyboard::Key::Character(typed.into());
+    d.stroke(key.clone(), key, Modifiers::CTRL)
+  };
+  assert_eq!(d.app.settings.ui_scale, 105);
+  // "=" is the key of "+" without Shift.
+  for (typed, percent) in [
+    ("=", 110),
+    ("+", 115),
+    ("-", 110),
+    ("0", 105),
+    ("-", 100),
+    ("0", 105),
+  ] {
+    press(&mut d, typed);
+    assert_eq!(d.app.settings.ui_scale, percent, "Ctrl and {typed}");
+  }
+  let key = keyboard::Key::Character("+".into());
+  d.stroke(key.clone(), key, Modifiers::empty());
+  assert_eq!(d.app.settings.ui_scale, 105, "without Ctrl");
+
+  let page = d.visible_texts();
+  d.hold(Modifiers::CTRL);
+  d.wheel(NEUTRAL, 2.0);
+  assert_eq!(d.app.settings.ui_scale, 115);
+  d.wheel(NEUTRAL, -3.0);
+  assert_eq!(d.app.settings.ui_scale, 100);
+  press(&mut d, "0");
+  assert_eq!(d.visible_texts(), page, "the page did not scroll");
+  d.hold(Modifiers::empty());
+  d.wheel(NEUTRAL, -3.0);
+  assert_eq!(d.app.settings.ui_scale, 105);
+  assert_ne!(d.visible_texts(), page, "without Ctrl the wheel scrolls");
+
+  let saved = d
+    .take_effects()
+    .into_iter()
+    .filter(|effect| matches!(effect, Effect::SaveSettings(_)))
+    .count();
+  assert!(saved >= 8, "each change is written: {saved}");
+}
+
+/// A YouTube thumbnail, 4:3 with a black band above and below its 16:9 picture, fills the covers without its bands.
+/// The expanded player shows the larger one, `maxresdefault.jpg`, cut to a square at the size it is drawn.
+/// `RIFF_REAL_THUMBNAIL=<file>`: a real `hqdefault.jpg` in place of the painted one, `RIFF_REAL_LARGE=<file>`: a real
+/// `maxresdefault.jpg`.
+#[test]
+#[ignore]
+fn youtube_thumbnail() {
+  // A picture of `width` x `height` with a black band of `band` pixels above and below.
+  let thumbnail = |variable: &str, width: u32, height: u32, band: u32| {
+    if let Some(path) = std::env::var_os(variable) {
+      return std::fs::read(path).expect("reading the thumbnail");
+    }
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+      image::Rgb(if (band..height - band).contains(&y) {
+        let checked = (x * 40 / width + y * 30 / height) % 2;
+        [220, (x * 240 / width) as u8, (checked * 200) as u8]
+      } else {
+        [0, 0, 0]
+      })
+    });
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    picture
+      .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+      .expect("encoding");
+    jpeg.into_inner()
+  };
+  let bytes = thumbnail("RIFF_REAL_THUMBNAIL", 480, 360, 45);
+  let large = thumbnail("RIFF_REAL_LARGE", 1280, 720, 0);
+  let url = "https://i.ytimg.com/vi/x/hqdefault.jpg";
+  let mut app = drive_app();
+  let mut track = app.player.current.clone().expect("a track");
+  track.cover = Some(url.to_string());
+  track.thumbnail = Some(url.to_string());
+  app.player.current = Some(track);
+  for size in [SIZE_ROW, SIZE_CARD, SIZE_HERO] {
+    let decoded = riff_app::images::decode(&bytes, size).expect("decoding");
+    let off = (decoded.width * 9).abs_diff(decoded.height * 16);
+    assert!(off <= 16, "{size}: the picture alone");
+    app.images.insert(ImageKey::new(url, size), decoded);
+  }
+  let mut d = Driver::new("youtube_thumbnail", app);
+  d.app.settings.side_panel = SidePanel::Lyrics;
+  d.advance(SETTLE);
+  d.snap_crop("bar-and-column", Rectangle::with_size(SIZE));
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  // What the blur worker of the app would answer.
+  let key = d.app.immersive_bg_key().expect("the colors of the cover");
+  let cover = riff_app::images::decode(&bytes, SIZE_CARD).expect("decoding");
+  let colors = blur::compute(cover.width, cover.height, &cover.rgba, &key);
+  d.app.blur_ready(&key, colors);
+  d.app.sync_layers(d.app.now);
+  d.advance(SETTLE);
+  d.app.sync_layers(d.app.now);
+  for size in [SIZE, Size::new(1280.0, 720.0)] {
+    d.resize(size);
+    d.advance(SETTLE);
+    // Until the large one arrives, the cover of the bar.
+    d.snap_crop(
+      &format!("waiting-{}", size.height),
+      Rectangle::with_size(size),
+    );
+    let key = ImageKey::new(url, d.app.expanded_cover_size());
+    assert!(d.app.wanted_images().contains(&key), "{key:?}");
+    let decoded = riff_app::images::decode(&large, key.size).expect("decoding");
+    assert_eq!(decoded.width, decoded.height, "a square");
+    d.send(Message::ImageLoaded(key, Ok(decoded.into())));
+    d.snap_crop(
+      &format!("expanded-{}", size.height),
+      Rectangle::with_size(size),
+    );
+  }
+  d.escape();
+  d.advance(SETTLE);
+  d.app.sync_layers(d.app.now);
+  assert!(
+    d.app.immersive_bg_key().is_none() && d.app.visuals.immersive_bg.current.is_none(),
+    "for the pane only"
+  );
+}
+
+/// The home and a list at the two sizes of a desk screen.
+#[test]
+#[ignore]
+fn home_sizes() {
+  let mut d = Driver::new("home_sizes", drive_app());
+  for size in [SIZE, Size::new(2560.0, 1440.0)] {
+    d.resize(size);
+    for (screen, name) in [(Screen::Home, "home"), (Screen::Liked, "liked")] {
+      d.send(Message::Navigate(screen));
+      d.advance(SETTLE);
+      d.leave();
+      d.snap_crop(
+        &format!("{name}-{}", size.width),
+        Rectangle::with_size(size),
+      );
+    }
+  }
+}
+
 #[test]
 #[ignore]
 fn interface_font() {
   let mut d = Driver::new("interface_font", drive_app());
   open_settings(&mut d);
-  d.click_text("Appearance");
+  d.click_text("General");
   d.leave();
-  d.snap("appearance-page");
+  d.snap("general-page");
   d.click_id("settings-ui-font");
   d.snap("font-list-open");
   // The reduced PNG blurs small text: the open list at full resolution.
@@ -406,7 +923,6 @@ fn tooltips() {
     ("shuffle", "bar-shuffle"),
     ("queue", "bar-queue"),
     ("lyrics", "bar-lyrics"),
-    ("audio", "bar-audio"),
     ("like", "bar-like"),
     ("mini-player", "top-mini-player"),
     ("settings", "sidebar-settings"),
@@ -552,43 +1068,382 @@ fn local_unknown_duration() {
   assert!(texts.iter().all(|(text, _)| text != "0:00"), "{texts:?}");
 }
 
+/// The pills of the track are all in sight in "Sound", on as many rows as they need. In a window too small for the tabs
+/// of the expanded player, the wheel moves their row.
 #[test]
 #[ignore]
 fn track_pills_wheel() {
   let mut d = Driver::new("track_pills_wheel", drive_app());
   d.click_text("Midnight City 1");
-  d.resize(Size::new(1000.0, 700.0));
+  let small = Size::new(1000.0, 700.0);
+  d.resize(small);
+  d.click_id("expanded-tab-sound");
   d.advance(SETTLE);
   d.leave();
-  let pills = |d: &mut Driver| -> Vec<Rectangle> {
+  let starting = |d: &mut Driver, start: &str| -> Vec<Rectangle> {
     let names = d.visible_names();
     names
       .into_iter()
-      .filter(|(name, _)| name.starts_with("track-pill"))
+      .filter(|(name, _)| name.starts_with(start))
       .map(|(_, bounds)| bounds)
       .collect()
   };
-  let resting = pills(&mut d);
-  d.snap("pills");
-  let over = resting[0].center();
+  let views = d.bounds("expanded-views");
+  let pills = starting(&mut d, "track-pill");
+  assert_eq!(pills.len(), 7);
   assert!(
-    resting
-      .last()
-      .is_some_and(|last| last.x + last.width > 900.0),
-    "the row overflows: {resting:?}"
+    pills.iter().all(|pill| pill.is_within(&views)),
+    "{pills:?} in {views:?}"
   );
+  d.snap_crop("pills", Rectangle::with_size(small));
 
+  d.app.i18n = Arc::new(I18n::load("fr", Path::new("absent")));
+  d.resize(Size::new(520.0, 540.0));
+  d.advance(SETTLE);
+  let resting = starting(&mut d, "expanded-tab");
+  let over = resting[0].center();
   d.wheel(over, -4.0);
   d.advance(SETTLE);
-  let turned = pills(&mut d);
-  d.snap("pills-wheeled");
-  // The bounds are what shows of each pill: the first one stays at the edge, cut.
-  assert!(turned[1].x < resting[1].x, "{turned:?}");
+  let turned = starting(&mut d, "expanded-tab");
+  d.snap("tabs-wheeled");
+  assert!(turned[1].x < resting[1].x, "{turned:?} after {resting:?}");
   assert_eq!(turned[1].y, resting[1].y);
-
   d.wheel(over, 40.0);
   d.advance(SETTLE);
-  assert_eq!(pills(&mut d), resting, "back to the start");
+  assert_eq!(
+    starting(&mut d, "expanded-tab"),
+    resting,
+    "back to the start"
+  );
+}
+
+/// Every tab, button and key of the expanded player changes its view and never closes it; the column under it stays.
+#[test]
+#[ignore]
+fn expanded_views() {
+  let mut d = Driver::new("expanded_views", drive_app());
+  let small = Size::new(1280.0, 720.0);
+  d.click_text("Midnight City 1");
+  d.advance(SETTLE);
+  let column = d.app.side_shown();
+  assert_eq!(d.app.seen_view(), SidePanel::Next);
+  for (button, view, name) in [
+    ("expanded-tab-lyrics", SidePanel::Lyrics, "lyrics"),
+    ("expanded-tab-sound", SidePanel::Sound, "sound"),
+    ("expanded-tab-jam", SidePanel::Jam, "jam"),
+    ("expanded-tab-next", SidePanel::Next, "next"),
+    ("bar-lyrics", SidePanel::Lyrics, ""),
+    ("bar-lyrics", SidePanel::Lyrics, ""),
+    ("bar-queue", SidePanel::Next, ""),
+    ("bar-queue", SidePanel::Next, ""),
+    ("bar-sound", SidePanel::Sound, ""),
+    ("bar-sound", SidePanel::Sound, ""),
+    ("bar-jam", SidePanel::Jam, ""),
+    ("bar-queue", SidePanel::Next, ""),
+  ] {
+    // The column under the pane has the same buttons in its bar: the last one drawn is on top.
+    let at = d
+      .visible_names()
+      .into_iter()
+      .rev()
+      .find(|(found, _)| found == button)
+      .map(|(_, bounds)| bounds.center())
+      .unwrap_or_else(|| panic!("no {button}"));
+    d.hover(at);
+    d.press();
+    d.release();
+    d.advance(SETTLE);
+    assert!(d.app.ui.expanded.open, "{button} closed the pane");
+    assert_eq!(d.app.seen_view(), view, "{button}");
+    assert_eq!(d.app.side_shown(), column, "{button}: the column");
+    assert!(!d.app.sound_window_open(), "{button}: a tab, no window");
+    if name.is_empty() {
+      continue;
+    }
+    d.leave();
+    for size in [SIZE, small] {
+      d.resize(size);
+      d.advance(SETTLE);
+      d.snap_crop(
+        &format!("{name}-{}", size.height),
+        Rectangle::with_size(size),
+      );
+    }
+    d.resize(SIZE);
+    d.advance(SETTLE);
+  }
+  // The letter L, then the entries of the "…" menu.
+  let key = keyboard::Key::Character("l".into());
+  d.stroke(key.clone(), key, keyboard::Modifiers::empty());
+  assert!(d.app.ui.expanded.open && d.app.seen_view() == SidePanel::Lyrics);
+  d.send(Message::AudioPrefs(AudioMessage::Open));
+  assert!(d.app.ui.expanded.open && d.app.seen_view() == SidePanel::Sound);
+  d.send(Message::Jam(JamMessage::TogglePanel));
+  assert!(d.app.ui.expanded.open && d.app.seen_view() == SidePanel::Jam);
+
+  // The views start and end with the cover, the title is under it.
+  let views = d.bounds("expanded-views");
+  let last = |d: &mut Driver, id: &str| {
+    let names = d.visible_names();
+    names.into_iter().rev().find(|(name, _)| name == id)
+  };
+  let (_, dislike) = last(&mut d, "bar-dislike").expect("beside the heart");
+  assert!(dislike.y > views.y + views.height, "{dislike:?}");
+  let texts = d.visible_texts();
+  let (_, title) = texts
+    .iter()
+    .rev()
+    .find(|(text, _)| text == "Midnight City 1")
+    .expect("the title");
+  assert!(title.x < views.x && title.y > views.y + views.height);
+
+  d.escape();
+  d.advance(SETTLE);
+  assert!(!d.app.ui.expanded.open);
+  assert_eq!(d.app.seen_view(), column);
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  d.advance(SETTLE);
+  assert_eq!(d.app.seen_view(), SidePanel::Jam, "its last tab");
+}
+
+/// Center of the last widget named `name`: the one of the pane, drawn over the window.
+fn on_top(d: &mut Driver, name: &str) -> Point {
+  d.visible_names()
+    .into_iter()
+    .rev()
+    .find(|(found, _)| found == name)
+    .map(|(_, bounds)| bounds.center())
+    .unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// The expanded player on "Next up", its rise over, as in a real window: animations on.
+fn pane_in_motion(scenario: &str) -> Driver {
+  let mut app = drive_app();
+  app.player.queue = many(60);
+  app.player.current = app.player.queue.first().cloned();
+  app.player.came_from(Origin::Radio);
+  let mut d = Driver::new(scenario, app);
+  d.with_motion();
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  d.play(REST);
+  assert!(d.app.expanded_open() && d.app.seen_view() == SidePanel::Next);
+  d
+}
+
+/// Longer than the fade of a hover (180 and 220 ms), really waited for.
+const REST: Duration = Duration::from_millis(600);
+
+/// The pointer rests on these buttons: each is entered once, its fade ends, then no image is asked for.
+fn rest_on(d: &mut Driver, names: &[&str]) {
+  for name in names {
+    let at = on_top(d, name);
+    // The move enters the button; the redraws that follow must not enter it again.
+    d.hover(at);
+    let played = d.play(REST);
+    assert_eq!(played.entered, 0, "{name} entered again: {played:?}");
+    assert!(
+      played.still > Duration::from_millis(100),
+      "{name} still asks for images: {played:?}"
+    );
+  }
+}
+
+/// The buttons of the expanded player, then those of the right column, under a still pointer.
+#[test]
+#[ignore]
+fn resting_pointer() {
+  let mut d = pane_in_motion("resting_pointer");
+  rest_on(&mut d, &["next-refresh", "bar-like", "bar-next"]);
+  d.escape();
+  d.play(REST);
+  assert!(!d.app.expanded_shown());
+  d.send(Message::Ui(UiMessage::Side(SidePanel::Next)));
+  d.play(REST);
+  rest_on(&mut d, &["next-refresh", "bar-like", "bar-next"]);
+}
+
+/// Scrolls "Next up" under `list`, then rests on the buttons and lets two songs pass: the list stays where it was.
+fn stays_scrolled(d: &mut Driver, list: Point) {
+  for _ in 0..5 {
+    d.wheel(list, -4.0);
+    d.play(Duration::from_millis(100));
+  }
+  let offset = d.app.ui.list(ListId::Queue).offset;
+  let seen = |d: &mut Driver| next_up_row(d, 0);
+  assert!(offset > 300.0 && !seen(d), "{offset}");
+  for name in ["next-refresh", "bar-like", "bar-next"] {
+    let at = on_top(d, name);
+    d.hover(at);
+    d.play(REST);
+    assert_eq!(d.app.ui.list(ListId::Queue).offset, offset, "{name}");
+    assert!(!seen(d), "{name}: back at the top");
+  }
+  for _ in 0..2 {
+    d.press();
+    d.release();
+    d.play(REST);
+    assert_eq!(d.app.ui.list(ListId::Queue).offset, offset, "next song");
+    assert!(!seen(d), "next song: back at the top");
+  }
+}
+
+/// Whether the row of the song that plays in `after` more songs is on screen.
+fn next_up_row(d: &mut Driver, after: usize) -> bool {
+  let title = d.app.player.up_next()[after].title_text().to_string();
+  shown(d, &title)
+}
+
+/// "Next up" stays where it was scrolled, in the expanded player and in the right column, and starts at its top when
+/// one opens over the other.
+#[test]
+#[ignore]
+fn next_up_scroll() {
+  let mut d = pane_in_motion("next_up_scroll");
+  let list = d.bounds("expanded-views").center();
+  stays_scrolled(&mut d, list);
+  d.escape();
+  d.play(REST);
+  d.send(Message::Ui(UiMessage::Side(SidePanel::Next)));
+  d.play(REST);
+  assert!(next_up_row(&mut d, 0));
+  let refresh = on_top(&mut d, "next-refresh");
+  stays_scrolled(&mut d, Point::new(refresh.x, refresh.y + 300.0));
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  d.play(REST);
+  assert!(next_up_row(&mut d, 0), "the pane opens at the top");
+  // The column under it lists the same songs, from its own top.
+  stays_scrolled(&mut d, list);
+  d.escape();
+  d.play(REST);
+  d.snap("column-after-the-pane");
+  assert!(next_up_row(&mut d, 0), "the column too, once it is back");
+}
+
+/// A mix of the home, its page and that of the liked songs, at both sizes.
+#[test]
+#[ignore]
+fn mix_page() {
+  let mut app = drive_app();
+  app.data.daily_mixes = Some(DailyMixes {
+    day: Some("2026-12-22".to_string()),
+    mixes: vec![DailyMix {
+      id: Some("daily-mix-1".to_string()),
+      title: Some("Daily Mix 1".to_string()),
+      artists: vec!["M83".to_string(), "The Weeknd".to_string()],
+      tracks: app.data.favorites[12..24].to_vec(),
+      ..DailyMix::default()
+    }],
+  });
+  app.data.favorites.truncate(18);
+  let mut d = Driver::new("mix_page", app);
+  for (size, tag) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+    d.resize(size);
+    for (message, name) in [
+      (Message::Ui(UiMessage::OpenMix(0)), "mix"),
+      (Message::Navigate(Screen::Liked), "liked"),
+    ] {
+      d.send(message);
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{name}-{tag}"), Rectangle::with_size(size));
+    }
+  }
+  // The heart of a row, under the pointer: the song joins the liked ones, and the row says it.
+  d.resize(SIZE);
+  d.send(Message::Ui(UiMessage::OpenMix(0)));
+  d.advance(SETTLE);
+  let song = d.app.ui.album.tracks[8].clone();
+  assert!(!d.app.data.is_favorite(&song));
+  let row = column_row(&mut d, song.title_text());
+  d.hover(row);
+  d.advance(SETTLE);
+  d.click_id("row-like-8");
+  assert!(d.app.data.is_favorite(&song));
+  d.advance(SETTLE);
+  d.snap("mix-liked-song");
+  d.right_click(row);
+  assert!(
+    menu_labels(&d)
+      .iter()
+      .any(|label| label == "Add to playlist")
+  );
+  d.escape();
+  // Ctrl and a click select it.
+  d.hold(keyboard::Modifiers::CTRL);
+  d.hover(row);
+  d.press();
+  d.release();
+  d.hold(keyboard::Modifiers::empty());
+  assert_eq!(d.app.ui.selection.len(), 1);
+  d.send(Message::Ui(UiMessage::ClearSelection));
+
+  // The same songs as a record: neither covers on the rows, nor images asked for them.
+  d.app.ui.album.album.kind = Some("album".to_string());
+  assert!(!d.app.ui.album.is_mix());
+  let rows = |d: &Driver| {
+    let wanted = d.app.wanted_images();
+    let tracks = &d.app.ui.album.tracks;
+    let covers: Vec<_> = tracks
+      .iter()
+      .filter_map(|track| d.app.cover_of(track))
+      .collect();
+    wanted
+      .iter()
+      .filter(|key| key.size == SIZE_ROW && covers.contains(&key.url))
+      .count()
+  };
+  d.app.data.playlists.clear();
+  assert_eq!(rows(&d), 0);
+  d.leave();
+  d.advance(SETTLE);
+  d.snap("album");
+}
+
+/// Every cover of the home, and "Next up" with songs Riff chose, in the column and in the expanded player.
+#[test]
+#[ignore]
+fn chosen_covers() {
+  let mut app = drive_app();
+  let mut row = engine_row();
+  row.source = Some(SOURCE_TASTE.to_string());
+  app.data.song_mixes = Some(row);
+  app.data.daily_mixes = Some(DailyMixes {
+    day: Some("2026-12-22".to_string()),
+    mixes: (1..=3)
+      .map(|n| DailyMix {
+        id: Some(format!("daily-mix-{n}")),
+        title: Some(format!("Daily Mix {n}")),
+        artists: vec!["Justice".to_string(), "Air".to_string()],
+        tracks: app.data.favorites[n..n + 12].to_vec(),
+        ..DailyMix::default()
+      })
+      .collect(),
+  });
+  let now = &mut app.ui.home.now.list;
+  now.tracks = app.data.favorites[0..16].to_vec();
+  now.columns = [Said::Morning, Said::Liked, Said::Repeat, Said::Daily]
+    .into_iter()
+    .enumerate()
+    .map(|(at, reason)| NowColumn {
+      range: at * 4..at * 4 + 4,
+      reason,
+    })
+    .collect();
+  let mut d = Driver::new("chosen_covers", app);
+  d.advance(SETTLE);
+  d.snap("home");
+  d.app.player.came_from(Origin::Autoplay);
+  d.click_id("bar-queue");
+  d.advance(SETTLE);
+  for (size, tag) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
+    d.resize(size);
+    d.advance(SETTLE);
+    d.snap_crop(&format!("column-{tag}"), Rectangle::with_size(size));
+    d.send(Message::Ui(UiMessage::ExpandPlayer));
+    d.advance(SETTLE);
+    d.snap_crop(&format!("pane-{tag}"), Rectangle::with_size(size));
+    d.escape();
+    d.advance(SETTLE);
+  }
 }
 
 #[test]
@@ -1557,13 +2412,20 @@ fn side_column() {
     assert!(!d.app.panel_shown());
     d.snap(&format!("nothing-playing-{name}"));
     d.app.player.current = current;
-    // The narrow bar keeps "expand" in its "..." menu.
     d.send(Message::Ui(UiMessage::ExpandPlayer));
     d.advance(SETTLE);
     d.snap(&format!("expanded-{name}"));
-    d.click_id("bar-queue");
+    let column = d.app.side_shown();
+    d.send(Message::Ui(UiMessage::Side(SidePanel::Next)));
     d.advance(SETTLE);
-    assert!(!d.app.ui.expanded.open);
+    assert!(d.app.ui.expanded.open, "{name}: the pane stays");
+    assert_eq!(d.app.side_shown(), column, "{name}: the column too");
+    d.escape();
+    d.advance(SETTLE);
+    if d.app.side_shown() != SidePanel::Next {
+      d.click_id("bar-queue");
+      d.advance(SETTLE);
+    }
     assert_eq!(d.app.side_shown(), SidePanel::Next, "{name}");
     d.click_id("bar-queue");
     d.advance(SETTLE);
@@ -1591,7 +2453,8 @@ fn side_column() {
   assert!(!named_on_screen(&mut d, "next-manual-1"));
   d.snap("next-up-jam-french");
   d.app.jam = None;
-  d.click_id("next-clear");
+  let upcoming: Vec<usize> = (1..d.app.player.queue.len()).collect();
+  d.app.player.remove_from_queue(&upcoming);
   d.advance(SETTLE);
   assert!(d.app.player.up_next().is_empty());
   d.snap("nothing-queued-french");
@@ -2462,6 +3325,9 @@ fn search_results() {
       + metrics::CHIP_HEIGHT
       + metrics::CHIPS_MARGIN
       + metrics::TITLE_HEIGHT
+      + metrics::TOP_HEIGHT
+      + metrics::SECTION_MARGIN
+      + metrics::TITLE_HEIGHT
       + 4.0 * riff_app::ui::ROW_HEIGHT;
     let counted = riff_app::screens::search::list_top(&d.app) - under_card;
     assert!((drawn - counted).abs() < 1.5, "{drawn} != {counted}");
@@ -2745,10 +3611,10 @@ fn french() {
     f.driver.click_id(close);
     f.driver.advance(SETTLE);
   }
-  f.driver.click_id("bar-jam");
+  f.send(Message::Jam(JamMessage::TogglePanel));
   f.driver.advance(SETTLE);
   f.check("jam");
-  f.driver.click_id("jam-close");
+  f.driver.click_id("side-close");
   f.driver.advance(SETTLE);
   f.send(Message::Lyrics(LyricsMessage::OpenEditor));
   f.check("lyrics-editor");
@@ -2791,6 +3657,11 @@ fn french() {
 
   f.go(Screen::Home);
   f.send(Message::AudioPrefs(AudioMessage::Open));
+  f.check("audio-window");
+  f.driver.click_id("sound-close");
+  // The window scrolls its tabs; the expanded player shows them whole in the tall window of `check`.
+  f.ui(UiMessage::ExpandPlayer);
+  f.send(Message::AudioPrefs(AudioMessage::Open));
   for tab in [
     AudioTab::Enhance,
     AudioTab::Tempo,
@@ -2820,8 +3691,6 @@ fn french() {
   let track = f.driver.app.data.favorites[0].clone();
   for (name, command) in [
     ("add-to-playlist", TrackCommand::AddToPlaylist),
-    ("rename", TrackCommand::Rename),
-    ("art", TrackCommand::Art),
     ("download", TrackCommand::Download),
   ] {
     f.ui(UiMessage::Track(Box::new(track.clone()), command));
@@ -2892,7 +3761,7 @@ fn immersive_surfaces() {
     "home",
     &[(800.0, 930.0), (135.0, 700.0), (320.0, 1070.0)],
   );
-  d.click_id("bar-expand");
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
   d.advance(SETTLE);
   d.hover(NEUTRAL);
   // Expanded player: its margin, its queue card, its bar.
@@ -2976,10 +3845,22 @@ fn immersive() {
 }
 
 /// A 1366 x 768 laptop at 150 % leaves 911 x 512, then 464 above the task bar.
-const SMALL_SIZES: [Size; 3] = [
+const SMALL_SIZES: [Size; 4] = [
   Size::new(1280.0, 720.0),
   Size::new(1366.0, 768.0),
   Size::new(911.0, 464.0),
+  Size::new(800.0, 540.0),
+];
+
+/// Buttons of the playback bar around its central column, at every size of the window.
+const BAR_BUTTONS: [&str; 7] = [
+  "bar-like",
+  "bar-dislike",
+  "bar-jam",
+  "bar-queue",
+  "bar-lyrics",
+  "bar-sound",
+  "bar-mute",
 ];
 
 /// Twenty characters: the playback bar shows them all on every laptop screen.
@@ -3095,7 +3976,6 @@ fn small_screens() {
   };
   let whole = title_width(&mut d, SIZE);
   assert!(whole > 100.0, "title at 1920 x 1080: {whole}");
-  assert!(!d.visible_names().iter().any(|(name, _)| name == "bar-more"));
   for lang in ["en", "fr"] {
     if lang == "fr" {
       d.app.i18n = I18n::load("fr", Path::new("absent")).into();
@@ -3105,12 +3985,16 @@ fn small_screens() {
       d.resize(size);
       d.advance(SETTLE);
       d.leave();
-      assert!(title_width(&mut d, size) >= whole - 0.5, "{at}: cut title");
+      // Twenty characters, down to a dozen in the least window.
+      let least: f32 = if size.width < 900.0 { 90.0 } else { 140.0 };
+      let title = title_width(&mut d, size);
+      assert!(title >= least.min(whole - 0.5), "{at}: title of {title}");
       let names = d.visible_names();
       let shown = |id: &str| names.iter().any(|(name, _)| name == id);
-      for id in ["bar-mute", "bar-more", "bar-queue", "bar-lyrics"] {
+      for id in BAR_BUTTONS {
         assert!(shown(id), "{at}: no {id}");
       }
+      assert!(!shown("bar-more"), "{at}");
       for (name, bounds) in names.iter().filter(|(name, _)| name.starts_with("bar-")) {
         assert!(bounds.width >= 24.0, "{at}: {name} {bounds:?}");
         assert!(
@@ -3118,18 +4002,12 @@ fn small_screens() {
           "{at}: {name} {bounds:?}"
         );
       }
-      d.click_id("bar-more");
+      let on_title = d.center("bar-title");
+      d.right_click(on_title);
       d.advance(SETTLE);
       let labels = menu_labels(&d);
       let has = |label: &str| labels.contains(&d.app.i18n.t(label));
-      for (id, label) in [
-        ("bar-expand", "Expand player"),
-        ("bar-audio", "Audio settings"),
-        ("bar-jam", "Jam: listen together"),
-      ] {
-        assert_eq!(shown(id), !has(label), "{at}: {label} in {labels:?}");
-      }
-      for label in ["Rename track", "Download", "Share link", "Block track"] {
+      for label in ["Download", "Share link", "Block track", "Expand player"] {
         assert!(has(label), "{at}: {label} in {labels:?}");
       }
       // The whole menu is inside the window: its first entry shows, and it scrolls when it is too tall.
@@ -3149,7 +4027,7 @@ fn small_screens() {
   }
   // The header of a playlist keeps whole buttons: what does not fit is in its "..." menu.
   d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
-  for size in SMALL_SIZES {
+  for size in SMALL_SIZES.into_iter().filter(|size| size.width > 900.0) {
     d.resize(size);
     d.advance(SETTLE);
     d.leave();
@@ -3183,7 +4061,7 @@ fn small_screens() {
     d.send(Message::Navigate(screen));
     let whole = width(&mut d, SIZE);
     assert!(whole > 40.0, "{label}: {whole}");
-    for size in SMALL_SIZES {
+    for size in SMALL_SIZES.into_iter().filter(|size| size.width > 900.0) {
       let shown = width(&mut d, size);
       assert!(
         (shown - whole).abs() < 0.5,
@@ -3470,6 +4348,8 @@ fn track_sound() {
   let mut d = Driver::new("track_sound", drive_app());
   d.click_text("Midnight City 1");
   d.advance(SETTLE);
+  d.click_id("expanded-tab-sound");
+  d.advance(SETTLE);
   d.click_id("track-pill-p-slowed-rain");
   assert_eq!(d.app.lit_track_preset(), Some("p_slowed_rain"));
   d.click_id("track-pin");
@@ -3486,8 +4366,13 @@ fn track_sound() {
   assert!(d.app.track_sound_pinned());
   d.snap("back");
 
-  d.click_id("bar-audio");
-  let card = Point::new(SIZE.width - 200.0, SIZE.height - 300.0);
+  d.send(Message::AudioPrefs(AudioMessage::Open));
+  assert!(d.app.ui.expanded.open, "it is one of its tabs");
+  d.escape();
+  d.advance(SETTLE);
+  d.send(Message::AudioPrefs(AudioMessage::Open));
+  assert!(d.app.sound_window_open());
+  let card = Point::new(SIZE.width - 250.0, SIZE.height - 300.0);
   d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Output)));
   // Where "This track" gives way to the general list.
   d.wheel(card, -5.0);
@@ -3512,16 +4397,16 @@ fn track_sound() {
   d.app.i18n = std::sync::Arc::new(I18n::load("fr", Path::new("absent")));
   d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Output)));
   each_size(&mut d, "presets-fr");
-  d.escape();
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
   d.advance(SETTLE);
   d.hover(NEUTRAL);
   each_size(&mut d, "expanded-fr");
 }
 
-/// Ten sliders of the equalizer, with their gains and frequencies, inside the card and cut by no scrollable.
-fn assert_sliders_in_card(d: &mut Driver) {
+/// Ten sliders of the equalizer, with their gains and frequencies, inside the window and cut by no scrollable.
+fn assert_sliders_in_window(d: &mut Driver) {
   use riff_app::theme::tokens::audio::{EQ_FADER_HEIGHT, EQ_VALUE_HEIGHT};
-  let card = d.bounds(riff_app::widgets::OVERLAY_ID);
+  let card = d.bounds("sound-window");
   for band in 0..10 {
     let (whole, visible) = d.whole_and_visible(&format!("eq-band-{band}"));
     // The intersection with the viewport rounds: compared to a hundredth of a pixel.
@@ -3549,8 +4434,8 @@ fn assert_sliders_in_card(d: &mut Driver) {
 #[ignore]
 fn equalizer() {
   let mut d = Driver::new("equalizer", drive_app());
-  d.click_id("bar-audio");
-  d.send(Message::AudioPrefs(AudioMessage::Tab(AudioTab::Equalizer)));
+  d.click_id("sidebar-audio-presets");
+  d.click_text("Equalizer");
   d.click_id("eq-curve-night");
   assert_eq!(d.app.active_curve(), Some(EqCurve::Night));
   assert_eq!(d.app.ui.audio.live.eq_bands, EqCurve::Night.bands());
@@ -3560,9 +4445,11 @@ fn equalizer() {
     for (size, height) in [(SIZE, "1080"), (Size::new(1280.0, 720.0), "720")] {
       d.resize(size);
       d.advance(SETTLE);
+      let card = d.bounds("sound-window");
+      // The note of a jam pushes the sliders under the fold of a small window.
+      d.wheel(card.center(), if name == "fr-jam" { -40.0 } else { 0.0 });
       d.hover(Point::new(10.0, 10.0));
-      assert_sliders_in_card(d);
-      let card = d.bounds(riff_app::widgets::OVERLAY_ID);
+      assert_sliders_in_window(d);
       d.snap_crop(&format!("{name}-{height}"), card);
     }
     d.resize(SIZE);
@@ -3615,7 +4502,7 @@ fn jam_link() {
   for lang in ["en", "fr"] {
     d.app.i18n = I18n::load(lang, Path::new("absent")).into();
     d.app.jam = None;
-    d.app.ui.jam_panel.open = false;
+    d.app.ui.side_tool = None;
 
     d.send(Message::Jam(JamMessage::Invited(code.clone())));
     shots(&mut d, &format!("{lang}-question"));
@@ -3637,7 +4524,8 @@ fn jam_link() {
       effect,
       Effect::JamJoin { ticket, .. } if ticket == "K7Q-M2X"
     )));
-    assert!(d.app.jam_is_guest() && d.app.ui.jam_panel.open);
+    assert!(d.app.jam_is_guest());
+    assert_eq!(d.app.side_shown(), SidePanel::Jam);
 
     d.app.jam = None;
     d.send(Message::Jam(JamMessage::Start));
@@ -3705,7 +4593,7 @@ fn jam_remove_guest() {
     ] {
       d.send(Message::Jam(JamMessage::Event(1, Box::new(event))));
     }
-    d.app.ui.jam_panel.open = true;
+    d.app.ui.side_tool = Some(SidePanel::Jam);
     d.resize(Size::new(1280.0, 720.0));
     d.advance(SETTLE);
     d.hover(Point::new(10.0, 10.0));
@@ -4125,11 +5013,15 @@ fn undo() {
       assert_eq!(night_road(&d), whole_list, "Enter on the focused word");
       toast_gone(&mut d);
 
-      d.send(Message::Ui(UiMessage::ClearQueue));
+      d.app.player.set_shuffle(true);
+      let queue = d.app.player.queue.clone();
+      d.send(Message::Ui(UiMessage::RenewQueue));
       d.advance(SETTLE);
-      d.snap_crop(&format!("queue-cleared-{tag}"), top);
+      d.snap_crop(&format!("queue-refreshed-{tag}"), top);
+      assert_ne!(d.app.player.queue, queue);
       d.click_id("toast-undo");
-      assert_eq!(d.app.player.queue.len(), 12);
+      assert_eq!(d.app.player.queue, queue);
+      d.app.player.set_shuffle(false);
       toast_gone(&mut d);
     }
   }
@@ -5879,62 +6771,6 @@ fn placeholder_names_in_french() {
   check(&mut d, "expanded");
 }
 
-#[test]
-#[ignore]
-fn private_listening() {
-  let mut d = Driver::new("private_listening", drive_app());
-  for (lang, entry, integrations) in [
-    ("en", "Private listening", "Integrations"),
-    ("fr", "Écoute privée", "Intégrations"),
-  ] {
-    d.app.i18n = Arc::new(I18n::load(lang, Path::new("no-cache")));
-    for size in [SIZE, Size::new(1280.0, 720.0)] {
-      let tag = format!("{lang}-{}", size.height);
-      let whole = Rectangle::with_size(size);
-      d.resize(size);
-      d.send(Message::Navigate(Screen::Home));
-      d.advance(SETTLE);
-      assert!(!d.app.settings.private_listening);
-      // The "..." button only shows when the bar is short of room: the title opens the same menu.
-      if d.visible_names().iter().any(|(name, _)| name == "bar-more") {
-        d.click_id("bar-more");
-      } else {
-        d.right_click_text("Midnight City 1");
-      }
-      d.advance(SETTLE);
-      d.snap_crop(&format!("{tag}-menu"), whole);
-      d.click_text(entry);
-      d.advance(SETTLE);
-      assert!(d.app.settings.private_listening, "{tag}");
-      let mark = d.center("bar-private");
-      d.hover(mark);
-      d.advance(SETTLE);
-      d.snap_crop(&format!("{tag}-mark"), whole);
-      let (_, visible) = d.whole_and_visible("bar-private");
-      assert!(visible.is_some(), "{tag}");
-
-      open_settings(&mut d);
-      d.click_text(integrations);
-      d.leave();
-      d.advance(SETTLE);
-      d.snap_crop(&format!("{tag}-settings"), whole);
-
-      // Back from the settings, a click on the mark switches it off.
-      d.escape();
-      d.advance(SETTLE);
-      d.click_id("bar-private");
-      d.advance(SETTLE);
-      assert!(!d.app.settings.private_listening, "{tag}");
-      assert!(
-        d.visible_names()
-          .iter()
-          .all(|(name, _)| name != "bar-private"),
-        "{tag}"
-      );
-    }
-  }
-}
-
 /// Spotify history files then a Takeout history: the summary and the device question, in both languages.
 #[test]
 #[ignore]
@@ -6117,7 +6953,9 @@ fn now_row() {
   d.advance(SETTLE);
   let row = d.app.ui.home.now.list.tracks.clone();
   assert!(row.len() >= 8, "{} songs", row.len());
-  assert_eq!(place(&mut d, "Jump back in"), waiting, "no jump");
+  // The line of the reasons comes with them: nothing is kept for it before.
+  let moved = place(&mut d, "Jump back in").y - waiting.y;
+  assert!((0.0..24.0).contains(&moved), "one line at most: {moved}");
   both_sizes(&mut d, "morning");
   assert!(
     shows(&mut d, "Often in the morning"),
@@ -6177,6 +7015,15 @@ fn now_row() {
   d.leave();
   assert!(shows(&mut d, "Often at night"), "{:?}", d.visible_texts());
   both_sizes(&mut d, "night");
+
+  // No column has anything to say: no title, and no line left for one.
+  let titled = place(&mut d, "Jump back in").y;
+  for column in &mut d.app.ui.home.now.list.columns {
+    column.reason = riff_app::now_row::Reason::Good;
+  }
+  both_sizes(&mut d, "untitled");
+  assert!(place(&mut d, "Jump back in").y < titled - 15.0, "no blank");
+  assert!(!shows(&mut d, "Often at night"));
 
   // A click plays the whole row from there.
   let row = d.app.ui.home.now.list.tracks.clone();

@@ -543,7 +543,6 @@ pub(crate) fn rename_window<'a>(app: &'a App, name: &str) -> Element<'a, Message
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideRow {
   Liked,
-  Pinned(usize),
   Link(Screen),
   Folder(usize),
   /// `at`: rank in `UserData::playlists`.
@@ -557,9 +556,7 @@ pub enum SideRow {
 #[must_use]
 pub fn side_rows(app: &App) -> Vec<SideRow> {
   let data = &app.data;
-  let mut rows = vec![SideRow::Liked];
-  rows.extend((0..data.sidebar_pinned_tracks.len()).map(SideRow::Pinned));
-  rows.push(SideRow::Link(Screen::Playlists));
+  let mut rows = vec![SideRow::Liked, SideRow::Link(Screen::Playlists)];
   // What no folder has claimed yet, by id.
   let mut unfiled: HashMap<&str, Vec<usize>> = HashMap::new();
   for (at, playlist) in data.playlists.iter().enumerate() {

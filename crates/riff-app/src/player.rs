@@ -141,25 +141,33 @@ fn weighted_order(notes: &[Option<f64>], uniform: &mut dyn FnMut() -> f64) -> Ve
   keys.into_iter().map(|(_, _, at)| at).collect()
 }
 
-/// What [`PlayerState::clear_queue`] took, for [`PlayerState::restore_queue`].
+/// Chosen by Riff, and not by a list the listener made or opened.
+const fn chosen_by_riff(origin: Origin) -> bool {
+  matches!(
+    origin,
+    Origin::Now | Origin::ForYou | Origin::Mix | Origin::Radio | Origin::Autoplay
+  )
+}
+
+/// What "Refresh" changes of what waits in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Renewal {
+  /// The songs Riff chose make way for others.
+  Songs,
+  /// The rest of a shuffled list is drawn again.
+  Draw,
+}
+
+/// The queue before [`PlayerState::renew`] or [`PlayerState::draw_again`], for [`PlayerState::restore_queue`].
 #[derive(Debug, Clone)]
 pub struct SavedQueue {
   queue: Vec<Track>,
   places: Vec<Place>,
+  /// First place that is neither heard, nor playing, nor added by hand.
+  rest: usize,
   index: Option<usize>,
-  queue_history: Vec<usize>,
   shuffle: bool,
-  radio: bool,
-  radio_seed: Option<Track>,
-  radio_continuation: Option<String>,
-  track_gen: u64,
-}
-
-impl SavedQueue {
-  #[must_use]
-  pub fn is_empty(&self) -> bool {
-    self.queue.is_empty()
-  }
+  queue_gen: u64,
 }
 
 /// Queue and transport state.
@@ -170,7 +178,6 @@ pub struct Kept {
   index: Option<usize>,
   queue_history: Vec<usize>,
   pub play_history: Vec<Track>,
-  private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,6 +189,8 @@ pub struct PlayerState {
   pub queue_history: Vec<usize>,
   /// Parallel to `queue`.
   places: Vec<Place>,
+  /// Changes when another list becomes the queue, not when this one grows or moves on.
+  pub queue_gen: u64,
   /// Reorder of the queue not yet taken by [`PlayerState::take_reorder`]: `reordered[new] = old`.
   reordered: Option<Vec<usize>>,
   pub play_history: Vec<Track>,
@@ -190,8 +199,6 @@ pub struct PlayerState {
   pub asked: Asked,
   /// What the next pages of the radio are.
   pub radio_origin: Origin,
-  /// The current playback stays private to its end, whatever the setting says now.
-  pub private: bool,
   /// Read only outside this type: see [`PlayerState::set_shuffle`].
   pub shuffle: bool,
   pub repeat: bool,
@@ -244,12 +251,12 @@ impl PlayerState {
       index: None,
       queue_history: Vec::new(),
       places: Vec::new(),
+      queue_gen: 0,
       reordered: None,
       play_history: Vec::new(),
       current: None,
       asked: Asked::default(),
       radio_origin: Origin::Radio,
-      private: false,
       shuffle: false,
       repeat: false,
       radio: false,
@@ -396,6 +403,7 @@ impl PlayerState {
 
   /// A new queue: its order is the original one, nothing in it was added by hand.
   fn reset_order(&mut self) {
+    self.queue_gen = self.queue_gen.wrapping_add(1);
     self.places.clear();
     self.reordered = None;
     self.fresh_mix = false;
@@ -679,7 +687,6 @@ impl PlayerState {
     }
     self.current = Some(track);
     self.asked = Asked::default();
-    self.private = false;
     self.loading = true;
     self.token += 1;
     self.track_gen += 1;
@@ -907,7 +914,6 @@ impl PlayerState {
       index: self.index,
       queue_history: self.queue_history.clone(),
       play_history: self.play_history.clone(),
-      private: self.private,
     }
   }
 
@@ -929,7 +935,6 @@ impl PlayerState {
     self.queue_history.retain(|&index| index < self.queue.len());
     self.play_history = kept.play_history;
     self.current = kept.current;
-    self.private = kept.private;
     self.loading = false;
     self.token += 1;
     self.track_gen += 1;
@@ -1010,11 +1015,10 @@ impl PlayerState {
     let Some(track) = self.current.clone() else {
       return false;
     };
-    let (track_gen, asked, private) = (self.track_gen, self.asked, self.private);
+    let (track_gen, asked) = (self.track_gen, self.asked);
     self.start(track, true);
     self.track_gen = track_gen;
     self.asked = asked;
-    self.private = private;
     true
   }
 
@@ -1331,57 +1335,93 @@ impl PlayerState {
     }
   }
 
-  /// `Clear queue`.
-  pub fn clear_queue(&mut self) -> SavedQueue {
+  /// First place that is neither heard, nor playing, nor added by hand.
+  fn rest(&self) -> usize {
+    self.after_current() + self.pending_manual()
+  }
+
+  /// What "Refresh" can change; `None` for a list that plays in its order.
+  #[must_use]
+  pub fn renewal(&self) -> Option<Renewal> {
+    let rest = self.rest();
+    let of_riff = |place: &Place| !place.manual && chosen_by_riff(place.asked.origin);
+    if self.places.iter().skip(rest).any(of_riff) {
+      return Some(Renewal::Songs);
+    }
+    (self.shuffle && rest.saturating_add(1) < self.queue.len()).then_some(Renewal::Draw)
+  }
+
+  fn saved_queue(&mut self) -> SavedQueue {
     self.repair();
-    let saved = SavedQueue {
-      queue: std::mem::take(&mut self.queue),
-      places: std::mem::take(&mut self.places),
+    SavedQueue {
+      queue: self.queue.clone(),
+      places: self.places.clone(),
+      rest: self.rest(),
       index: self.index,
-      queue_history: std::mem::take(&mut self.queue_history),
       shuffle: self.shuffle,
-      radio: self.radio,
-      radio_seed: self.radio_seed.take(),
-      radio_continuation: self.radio_continuation.take(),
-      track_gen: self.track_gen,
+      queue_gen: self.queue_gen,
+    }
+  }
+
+  /// `tracks` take the place of the songs Riff chose and has not played yet. Returns the queue of before.
+  pub fn renew(&mut self, tracks: Vec<Track>) -> SavedQueue {
+    let saved = self.saved_queue();
+    self.take_upcoming(chosen_by_riff);
+    let start = self.queue.len();
+    let origin = if self.radio {
+      self.radio_origin
+    } else {
+      Origin::Autoplay
     };
-    self.stop_radio();
-    self.reset_order();
-    self.reset_places(None);
+    self.append_from(tracks, origin);
+    if self.shuffle {
+      self.mix_from(start);
+    }
     saved
   }
 
-  /// Gives a cleared queue back. Still empty: as it was, radio included, and `true`. Filled since: what was left to
-  /// hear goes to its end.
-  pub fn restore_queue(&mut self, mut saved: SavedQueue) -> bool {
-    if !self.queue.is_empty() {
-      let heard = saved.index.map_or(0, |index| index.saturating_add(1));
-      let heard = heard.min(saved.queue.len());
-      let left = saved.queue.split_off(heard);
-      let start = self.queue.len();
-      self.append(left);
-      for (place, saved) in self
-        .places
-        .iter_mut()
-        .skip(start)
-        .zip(saved.places.iter().skip(heard))
-      {
-        place.asked = saved.asked;
-      }
+  /// Another draw of what a shuffled list still has to play, never the same. Returns the queue of before.
+  pub fn draw_again(&mut self) -> SavedQueue {
+    let saved = self.saved_queue();
+    self.redraw();
+    if self.places == saved.places
+      && let Some(rest) = saved
+        .rest
+        .checked_add(1)
+        .filter(|&at| at < self.queue.len())
+    {
+      let order = (0..saved.rest)
+        .chain(rest..self.queue.len())
+        .chain([saved.rest]);
+      self.reorder(order.collect());
+    }
+    saved
+  }
+
+  /// Gives back what waited before a refresh. What played and what was added by hand since stay. `false`: another
+  /// list became the queue since, it is left alone.
+  pub fn restore_queue(&mut self, saved: SavedQueue) -> bool {
+    if self.queue_gen != saved.queue_gen {
       return false;
     }
-    self.queue = saved.queue;
-    self.places = saved.places;
+    self.repair();
+    // The shuffle was switched since: back to the order the places were saved in, then to the one wanted.
+    let shuffle = self.shuffle;
+    self.set_shuffle(saved.shuffle);
+    // "Previous" since: what waits starts no earlier than it did.
+    let start = if self.index < saved.index {
+      saved.rest
+    } else {
+      self.rest()
+    };
+    self.queue.truncate(start);
+    self.places.truncate(start);
+    self.queue.extend(saved.queue.into_iter().skip(saved.rest));
+    self
+      .places
+      .extend(saved.places.into_iter().skip(saved.rest));
+    self.queue_history.retain(|&index| index < start);
     self.reordered = None;
-    // The place is the current track's only if no other one started since.
-    self.index = saved.index.filter(|_| saved.track_gen == self.track_gen);
-    self.queue_history = saved.queue_history;
-    self.radio = saved.radio;
-    self.radio_seed = saved.radio_seed;
-    self.radio_continuation = saved.radio_continuation;
-    self.radio_gen = self.radio_gen.wrapping_add(1);
-    // The shuffle was switched since: the queue follows it.
-    let shuffle = std::mem::replace(&mut self.shuffle, saved.shuffle);
     self.set_shuffle(shuffle);
     true
   }
@@ -1900,17 +1940,6 @@ mod tests {
     assert!(player.token > token);
     assert!(player.play_history.is_empty());
     assert_eq!(player.index, Some(1));
-  }
-
-  #[test]
-  fn clearing_the_queue_keeps_the_current_track_playing() {
-    let mut player = playing(&["a", "b"], 0);
-    player.radio = true;
-    player.clear_queue();
-    assert!(player.queue.is_empty());
-    assert_eq!(player.index, None);
-    assert!(!player.radio);
-    assert!(player.current.is_some());
   }
 
   fn queue_ids(player: &PlayerState) -> Vec<&str> {

@@ -3,17 +3,13 @@
 use crate::app::{App, Effect};
 use crate::images::{ImageOrigin, origin_of};
 use crate::lyrics::update::LyricsMessage;
-use crate::ui::Modal;
-use crate::visuals::settings::TrackFx;
 use crate::widgets::toast::ToastKind;
-use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use url::Url;
 
 /// Two-state settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualBool {
-  Banners,
   OnlineLyrics,
   KaraokeWords,
   MiniLyrics,
@@ -21,8 +17,7 @@ pub enum VisualBool {
 }
 
 impl VisualBool {
-  pub const ALL: [Self; 5] = [
-    Self::Banners,
+  pub const ALL: [Self; 4] = [
     Self::OnlineLyrics,
     Self::KaraokeWords,
     Self::MiniLyrics,
@@ -68,12 +63,19 @@ impl VisualInt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisualChoice {
   LyricsEase,
+  BarProgress,
+  BarCover,
   /// The visualizer of the playback bar: `riff_bar_wave` and `riff_bar_viz_pos`.
   BarViz,
 }
 
 impl VisualChoice {
-  pub const ALL: [Self; 2] = [Self::LyricsEase, Self::BarViz];
+  pub const ALL: [Self; 4] = [
+    Self::LyricsEase,
+    Self::BarProgress,
+    Self::BarCover,
+    Self::BarViz,
+  ];
 
   /// Value and label of each option.
   #[must_use]
@@ -88,72 +90,11 @@ impl VisualChoice {
         ("expo", "Snappy (Expo)"),
         ("linear", "Linear"),
       ],
+      Self::BarProgress => &[("straight", "Straight"), ("wavy", "Wavy")],
+      Self::BarCover => &[("normal", "Normal"), ("animated", "Animated")],
       Self::BarViz => &[("off", "Off"), ("small", "Small"), ("wide", "Wide")],
     }
   }
-}
-
-/// Sliders for a track's banner effects (`track-art-modal` window).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArtSlider {
-  Blur,
-  Opacity,
-  Fade,
-}
-
-impl ArtSlider {
-  pub const ALL: [Self; 3] = [Self::Blur, Self::Opacity, Self::Fade];
-
-  #[must_use]
-  pub const fn range(self) -> (i32, i32) {
-    match self {
-      Self::Blur => (0, 20),
-      Self::Opacity | Self::Fade => (10, 100),
-    }
-  }
-
-  #[must_use]
-  pub const fn step(self) -> i32 {
-    match self {
-      Self::Blur => 1,
-      Self::Opacity => 5,
-      Self::Fade => 2,
-    }
-  }
-
-  #[must_use]
-  pub const fn label(self) -> &'static str {
-    match self {
-      Self::Blur => "Banner blur",
-      Self::Opacity => "Banner opacity",
-      Self::Fade => "Banner fade",
-    }
-  }
-
-  #[must_use]
-  pub fn format(self, value: i32) -> String {
-    match self {
-      Self::Blur => format!("{value}px"),
-      Self::Opacity | Self::Fade => format!("{value}%"),
-    }
-  }
-
-  #[must_use]
-  pub const fn value(self, fx: TrackFx) -> i32 {
-    (match self {
-      Self::Blur => fx.blur,
-      Self::Opacity => fx.opacity,
-      Self::Fade => fx.fade,
-    }) as i32
-  }
-}
-
-/// File chosen for a banner or a background, or for the cover or banner of the track in the open window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaTarget {
-  Background,
-  TrackCover,
-  TrackBanner,
 }
 
 /// Messages of the visual controls.
@@ -163,13 +104,10 @@ pub enum VisualMessage {
   /// Slider move: applied without writing. The write follows on release (`SettingsMessage::CommitInt`).
   Int(VisualInt, i32),
   Choice(VisualChoice, String),
-  PickMedia(MediaTarget),
-  MediaPicked(MediaTarget, Option<PathBuf>),
-  ClearMedia(MediaTarget),
-  /// `Custom banner effects` toggle of the track in the open window: written immediately.
-  TrackArtFxOn(bool),
-  /// Track effect slider, like `Int`: the write follows on release.
-  TrackArtFx(ArtSlider, i32),
+  /// Asks for the file of the background image.
+  PickBackground,
+  BackgroundPicked(Option<PathBuf>),
+  ClearBackground,
 }
 
 /// Files the app's image decoder can read.
@@ -214,7 +152,6 @@ impl App {
   pub fn visual_bool(&self, key: VisualBool) -> bool {
     let visual = &self.settings.visual;
     match key {
-      VisualBool::Banners => visual.banners,
       VisualBool::OnlineLyrics => visual.online_lyrics,
       VisualBool::KaraokeWords => visual.karaoke_words,
       VisualBool::MiniLyrics => self.lyrics.mini_open,
@@ -238,6 +175,10 @@ impl App {
     let visual = &self.settings.visual;
     match key {
       VisualChoice::LyricsEase => &visual.lyrics_ease,
+      VisualChoice::BarProgress if visual.wavy_progress => "wavy",
+      VisualChoice::BarProgress => "straight",
+      VisualChoice::BarCover if visual.animated_cover => "animated",
+      VisualChoice::BarCover => "normal",
       VisualChoice::BarViz => match (visual.bar_wave, visual.bar_viz_behind) {
         (false, _) => "off",
         (true, false) => "small",
@@ -266,7 +207,6 @@ impl App {
     }
     let visual = &mut self.settings.visual;
     match key {
-      VisualBool::Banners => visual.banners = value,
       VisualBool::OnlineLyrics => visual.online_lyrics = value,
       VisualBool::KaraokeWords => {
         visual.karaoke_words = value;
@@ -292,6 +232,8 @@ impl App {
     let visual = &mut self.settings.visual;
     match key {
       VisualChoice::LyricsEase => visual.lyrics_ease = value.to_string(),
+      VisualChoice::BarProgress => visual.wavy_progress = value == "wavy",
+      VisualChoice::BarCover => visual.animated_cover = value == "animated",
       // `off` keeps the place of the visualizer, for Riff's export.
       VisualChoice::BarViz => {
         visual.bar_wave = value != "off";
@@ -303,83 +245,9 @@ impl App {
     self.save_settings()
   }
 
-  /// ID of the track in the `Customize cover & banner` window, if it is open.
-  fn art_track_id(&self) -> Option<String> {
-    match &self.ui.modal {
-      Some(Modal::TrackArt(track)) => Some(track.canonical_id(&self.data.platform)),
-      _ => None,
-    }
-  }
-
-  /// `setTrackArt`: merges `patch` into the track entry. A null or empty key is removed, and so is an empty entry.
-  /// `false` if no window is open.
-  fn write_track_art(&mut self, patch: &[(&str, Value)]) -> bool {
-    let Some(id) = self.art_track_id() else {
-      return false;
-    };
-    let all = &mut self.settings.visual.track_art;
-    if !all.is_object() {
-      *all = json!({});
-    }
-    let Some(all) = all.as_object_mut() else {
-      return false;
-    };
-    let mut entry = all
-      .get(&id)
-      .and_then(Value::as_object)
-      .cloned()
-      .unwrap_or_default();
-    for (key, value) in patch {
-      if value.is_null() || value.as_str() == Some("") {
-        entry.remove(*key);
-      } else {
-        entry.insert((*key).to_string(), value.clone());
-      }
-    }
-    if entry.is_empty() {
-      all.remove(&id);
-    } else {
-      all.insert(id, Value::Object(entry));
-    }
-    true
-  }
-
-  /// Writes the track effects with all Riff keys, `bannerFx` included.
-  fn write_track_fx(&mut self, change: impl FnOnce(&mut TrackFx)) -> bool {
-    let Some(id) = self.art_track_id() else {
-      return false;
-    };
-    let mut fx = self.settings.visual.track_fx(&id);
-    change(&mut fx);
-    self.write_track_art(&[
-      ("bannerCustomFx", json!(fx.enabled)),
-      ("bannerBlur", json!(fx.blur)),
-      ("bannerOpacity", json!(fx.opacity)),
-      ("bannerFade", json!(fx.fade)),
-      (
-        "bannerFx",
-        json!({ "enabled": fx.enabled, "blur": fx.blur, "opacity": fx.opacity, "fade": fx.fade }),
-      ),
-    ])
-  }
-
-  /// Applies a chosen file, or its removal when `url` is empty.
-  fn apply_media(&mut self, target: MediaTarget, url: String) -> Vec<Effect> {
-    match target {
-      MediaTarget::Background => self.settings.visual.bg_url = url,
-      MediaTarget::TrackCover | MediaTarget::TrackBanner => {
-        let key = if target == MediaTarget::TrackCover {
-          "cover"
-        } else {
-          "banner"
-        };
-        return if self.write_track_art(&[(key, Value::String(url))]) {
-          self.save_settings()
-        } else {
-          Vec::new()
-        };
-      }
-    }
+  /// Applies the chosen background, or its removal when `url` is empty.
+  fn set_background(&mut self, url: String) -> Vec<Effect> {
+    self.settings.visual.bg_url = url;
     self.save_settings()
   }
 
@@ -392,33 +260,16 @@ impl App {
         Vec::new()
       }
       VisualMessage::Choice(key, value) => self.set_visual_choice(key, &value),
-      VisualMessage::PickMedia(target) => vec![Effect::PickMedia(target)],
-      VisualMessage::MediaPicked(_, None) => Vec::new(),
-      VisualMessage::MediaPicked(target, Some(path)) => match file_url(&path) {
-        Some(url) => self.apply_media(target, url),
+      VisualMessage::PickBackground => vec![Effect::PickBackground],
+      VisualMessage::BackgroundPicked(None) => Vec::new(),
+      VisualMessage::BackgroundPicked(Some(path)) => match file_url(&path) {
+        Some(url) => self.set_background(url),
         None => vec![Effect::Toast(
           "Unsupported file: choose a PNG or JPEG image.".to_string(),
           ToastKind::Error,
         )],
       },
-      VisualMessage::ClearMedia(target) => self.apply_media(target, String::new()),
-      VisualMessage::TrackArtFxOn(enabled) => {
-        if self.write_track_fx(|fx| fx.enabled = enabled) {
-          self.save_settings()
-        } else {
-          Vec::new()
-        }
-      }
-      VisualMessage::TrackArtFx(slider, value) => {
-        let (low, high) = slider.range();
-        let value = value.clamp(low, high) as u32;
-        self.write_track_fx(|fx| match slider {
-          ArtSlider::Blur => fx.blur = value,
-          ArtSlider::Opacity => fx.opacity = value,
-          ArtSlider::Fade => fx.fade = value,
-        });
-        Vec::new()
-      }
+      VisualMessage::ClearBackground => self.set_background(String::new()),
     }
   }
 }
@@ -495,8 +346,7 @@ mod tests {
     (dir, path)
   }
 
-  const BOOL_DEFAULTS: [(VisualBool, bool); 5] = [
-    (VisualBool::Banners, true),
+  const BOOL_DEFAULTS: [(VisualBool, bool); 4] = [
     (VisualBool::OnlineLyrics, true),
     (VisualBool::KaraokeWords, true),
     (VisualBool::MiniLyrics, false),
@@ -506,8 +356,10 @@ mod tests {
   /// Key, bounds, step and default of the Riff setting.
   const INT_SPECS: [(VisualInt, i32, i32, i32, i32); 1] = [(VisualInt::BgBlur, 0, 40, 1, 0)];
 
-  const CHOICE_DEFAULTS: [(VisualChoice, &str); 2] = [
+  const CHOICE_DEFAULTS: [(VisualChoice, &str); 4] = [
     (VisualChoice::LyricsEase, "inout"),
+    (VisualChoice::BarProgress, "straight"),
+    (VisualChoice::BarCover, "normal"),
     (VisualChoice::BarViz, "off"),
   ];
 
@@ -775,16 +627,6 @@ mod tests {
     let ten = app.custom_bg_key().expect("blurred background requested");
     send(&mut app, VisualMessage::Int(VisualInt::BgBlur, 20));
     assert_ne!(app.custom_bg_key().unwrap(), ten);
-
-    app.settings.side_panel = crate::ui::SidePanel::Lyrics;
-    open_art(&mut app);
-    picked(&mut app, MediaTarget::TrackBanner, "banner.png");
-    send(&mut app, VisualMessage::TrackArtFxOn(true));
-    let banner = app.banner_key().expect("banner requested");
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 9));
-    assert_ne!(app.banner_key().unwrap(), banner);
-    send(&mut app, VisualMessage::Bool(VisualBool::Banners, false));
-    assert!(app.banner_key().is_none());
   }
 
   #[test]
@@ -793,17 +635,14 @@ mod tests {
     let path = std::env::temp_dir().join("background test.PNG");
     let effects = send(
       &mut app,
-      VisualMessage::MediaPicked(MediaTarget::Background, Some(path.clone())),
+      VisualMessage::BackgroundPicked(Some(path.clone())),
     );
     assert!(saved(&effects));
     let url = app.settings.visual.bg_url.clone();
     assert!(url.starts_with("file:///"), "{url}");
     assert_eq!(origin_of(&url), Some(ImageOrigin::File(path)));
     assert_eq!(app.background_url(), Some(url.as_str()));
-    assert!(saved(&send(
-      &mut app,
-      VisualMessage::ClearMedia(MediaTarget::Background)
-    )));
+    assert!(saved(&send(&mut app, VisualMessage::ClearBackground)));
     assert!(app.settings.visual.bg_url.is_empty());
   }
 
@@ -819,7 +658,7 @@ mod tests {
       let mut app = app();
       let effects = send(
         &mut app,
-        VisualMessage::MediaPicked(MediaTarget::Background, Some(PathBuf::from(name))),
+        VisualMessage::BackgroundPicked(Some(PathBuf::from(name))),
       );
       assert!(app.settings.visual.bg_url.is_empty(), "{name}");
       assert!(
@@ -835,13 +674,7 @@ mod tests {
   #[test]
   fn cancelling_the_file_dialog_changes_nothing() {
     let mut app = app();
-    assert!(
-      send(
-        &mut app,
-        VisualMessage::MediaPicked(MediaTarget::Background, None)
-      )
-      .is_empty()
-    );
+    assert!(send(&mut app, VisualMessage::BackgroundPicked(None)).is_empty());
     assert_eq!(
       *app.settings.visual,
       NativeSettings::default().visual.as_ref().clone()
@@ -864,8 +697,8 @@ mod tests {
   fn choosing_a_file_opens_the_dialog() {
     let mut app = app();
     assert_eq!(
-      send(&mut app, VisualMessage::PickMedia(MediaTarget::Background)),
-      [Effect::PickMedia(MediaTarget::Background)]
+      send(&mut app, VisualMessage::PickBackground),
+      [Effect::PickBackground]
     );
   }
 
@@ -1095,201 +928,5 @@ mod tests {
       send(&mut app, VisualMessage::Bool(VisualBool::MiniOnTop, false))
         .contains(&Effect::MiniLevel(false))
     );
-  }
-
-  fn open_art(app: &mut App) {
-    app.update(Message::Ui(crate::ui::UiMessage::Track(
-      Box::new(track()),
-      crate::ui::TrackCommand::Art,
-    )));
-    assert!(matches!(app.ui.modal, Some(crate::ui::Modal::TrackArt(_))));
-  }
-
-  fn entry(app: &App) -> serde_json::Value {
-    app.settings.visual.track_art["ytmusic:a"].clone()
-  }
-
-  fn picked(app: &mut App, target: MediaTarget, name: &str) -> Vec<Effect> {
-    let path = std::env::temp_dir().join(name);
-    send(app, VisualMessage::MediaPicked(target, Some(path)))
-  }
-
-  #[test]
-  fn a_track_cover_is_chosen_read_back_and_reset() {
-    let mut app = playing();
-    open_art(&mut app);
-    assert!(saved(&picked(
-      &mut app,
-      MediaTarget::TrackCover,
-      "cover.PNG"
-    )));
-    let url = entry(&app)["cover"].as_str().unwrap().to_string();
-    assert!(url.starts_with("file:///"), "{url}");
-    assert_eq!(app.cover_of(&track()).as_deref(), Some(url.as_str()));
-    assert!(saved(&send(
-      &mut app,
-      VisualMessage::ClearMedia(MediaTarget::TrackCover)
-    )));
-    assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-    assert_eq!(
-      app.cover_of(&track()).as_deref(),
-      Some("https://exemple.org/p.jpg")
-    );
-  }
-
-  #[test]
-  fn a_track_banner_is_chosen_read_back_and_reset() {
-    let mut app = playing();
-    open_art(&mut app);
-    picked(&mut app, MediaTarget::TrackBanner, "bannière.jpeg");
-    let url = entry(&app)["banner"].as_str().unwrap().to_string();
-    assert_eq!(app.banner_url().as_deref(), Some(url.as_str()));
-    send(
-      &mut app,
-      VisualMessage::ClearMedia(MediaTarget::TrackBanner),
-    );
-    assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-    assert_eq!(app.banner_url(), None, "only a chosen banner is shown");
-  }
-
-  #[test]
-  fn resetting_one_image_keeps_the_other_and_an_empty_entry_is_removed() {
-    let mut app = playing();
-    open_art(&mut app);
-    picked(&mut app, MediaTarget::TrackCover, "a.png");
-    picked(&mut app, MediaTarget::TrackBanner, "b.png");
-    send(&mut app, VisualMessage::ClearMedia(MediaTarget::TrackCover));
-    let kept = entry(&app);
-    assert!(kept.get("cover").is_none() && kept.get("banner").is_some());
-    send(
-      &mut app,
-      VisualMessage::ClearMedia(MediaTarget::TrackBanner),
-    );
-    assert!(app.settings.visual.track_art.get("ytmusic:a").is_none());
-    assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-  }
-
-  #[test]
-  fn a_file_that_is_not_png_or_jpeg_is_refused_for_the_track_art() {
-    for target in [MediaTarget::TrackCover, MediaTarget::TrackBanner] {
-      for name in ["a.gif", "a.webp", "clip.mp4", "notes.txt", "sans-extension"] {
-        let mut app = playing();
-        open_art(&mut app);
-        let effects = picked(&mut app, target, name);
-        assert_eq!(
-          app.settings.visual.track_art,
-          serde_json::json!({}),
-          "{name}"
-        );
-        assert!(
-          effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Toast(..)))
-        );
-        assert!(!saved(&effects), "{name}");
-      }
-    }
-  }
-
-  #[test]
-  fn a_picked_file_without_the_window_open_is_ignored() {
-    let mut app = playing();
-    let effects = picked(&mut app, MediaTarget::TrackCover, "a.png");
-    assert!(effects.is_empty());
-    assert_eq!(app.settings.visual.track_art, serde_json::json!({}));
-  }
-
-  #[test]
-  fn choosing_a_track_file_opens_the_dialog() {
-    let mut app = playing();
-    open_art(&mut app);
-    assert_eq!(
-      send(&mut app, VisualMessage::PickMedia(MediaTarget::TrackBanner)),
-      [Effect::PickMedia(MediaTarget::TrackBanner)]
-    );
-  }
-
-  #[test]
-  fn the_effects_of_the_track_replace_the_defaults() {
-    let mut app = playing();
-    assert_eq!(app.banner_effects(), (3, 100, 100), "Riff defaults");
-    open_art(&mut app);
-    send(&mut app, VisualMessage::TrackArtFxOn(true));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
-    assert_eq!(app.banner_effects(), (7, 60, 40));
-    send(&mut app, VisualMessage::TrackArtFxOn(false));
-    assert_eq!(app.banner_effects(), (3, 100, 100));
-  }
-
-  #[test]
-  fn the_sliders_keep_the_bounds_and_steps_of_riff() {
-    assert_eq!(ArtSlider::Blur.range(), (0, 20));
-    assert_eq!(ArtSlider::Opacity.range(), (10, 100));
-    assert_eq!(ArtSlider::Fade.range(), (10, 100));
-    assert_eq!(
-      [
-        ArtSlider::Blur.step(),
-        ArtSlider::Opacity.step(),
-        ArtSlider::Fade.step()
-      ],
-      [1, 5, 2]
-    );
-    let mut app = playing();
-    open_art(&mut app);
-    send(&mut app, VisualMessage::TrackArtFxOn(true));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 99));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 0));
-    assert_eq!(app.banner_effects().0, 20);
-    assert_eq!(app.banner_effects().1, 10);
-  }
-
-  #[test]
-  fn the_effects_are_written_with_the_keys_of_riff_and_the_fade_keeps_its_own_value() {
-    let mut app = playing();
-    open_art(&mut app);
-    send(&mut app, VisualMessage::TrackArtFxOn(true));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Blur, 7));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Opacity, 60));
-    let effects = send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 40));
-    assert!(!saved(&effects), "write on release");
-    assert_eq!(
-      entry(&app),
-      serde_json::json!({
-        "bannerCustomFx": true, "bannerBlur": 7, "bannerOpacity": 60, "bannerFade": 40,
-        "bannerFx": { "enabled": true, "blur": 7, "opacity": 60, "fade": 40 }
-      })
-    );
-  }
-
-  #[test]
-  fn the_keys_of_riff_survive_a_write_and_a_read() {
-    let mut app = playing();
-    open_art(&mut app);
-    picked(&mut app, MediaTarget::TrackCover, "c.png");
-    send(&mut app, VisualMessage::TrackArtFxOn(true));
-    send(&mut app, VisualMessage::TrackArtFx(ArtSlider::Fade, 30));
-    let written = serde_json::to_value(app.settings.visual.as_ref()).unwrap();
-    let read: crate::visuals::settings::VisualSettings = serde_json::from_value(written).unwrap();
-    assert_eq!(read.track_art, app.settings.visual.track_art);
-    let fx = read.track_fx("ytmusic:a");
-    assert_eq!(
-      (fx.enabled, fx.blur, fx.opacity, fx.fade),
-      (true, 3, 100, 30)
-    );
-  }
-
-  #[test]
-  fn the_effects_of_an_old_entry_with_only_banner_fx_are_read() {
-    let mut app = playing();
-    app.settings.visual.track_art = serde_json::json!({
-      "ytmusic:a": { "bannerFx": { "enabled": true, "blur": 5, "opacity": 50, "fade": 30 } }
-    });
-    assert_eq!(app.banner_effects(), (5, 50, 30));
-    app.settings.visual.track_art = serde_json::json!({
-      "ytmusic:a": { "bannerCustomFx": false, "bannerBlur": 1 }
-    });
-    assert_eq!(app.banner_effects(), (3, 100, 100));
   }
 }

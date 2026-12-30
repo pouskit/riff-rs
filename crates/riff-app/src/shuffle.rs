@@ -15,6 +15,13 @@ pub struct Mix {
   round: Option<u64>,
 }
 
+impl Mix {
+  /// What follows was just drawn on request: the notes on their way serve the next draws only.
+  pub(crate) fn settle(&mut self) {
+    self.draw = false;
+  }
+}
+
 impl App {
   /// After each message: asks for the notes of the queue when the shuffle has just mixed it, and once more on its last
   /// track, for the next round (the hour has moved since).

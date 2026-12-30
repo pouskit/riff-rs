@@ -39,6 +39,7 @@ pub mod settings_system;
 pub mod share_card;
 pub mod shortcuts_window;
 pub mod sidebar;
+pub mod sound_panel;
 pub mod starter;
 pub mod theme_editor;
 pub mod window_frame;
