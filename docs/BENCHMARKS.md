@@ -177,6 +177,17 @@ node scripts\scenes\fixture.mjs <fixture directory>
 
 Short run: add `-Only size,ram-idle -IdleRuns 1 -IdleWait 10`. The script writes `bench-results.json` (raw values, min, max, method, reasons for missing entries) and `bench-table.md` in the output directory. The copy of Riff must be outside the real installation: the script refuses to launch the real installation.
 
+### RAM guard with a used profile
+
+The tables above use an empty profile and a 1280 x 800 window: they do not show what covers, a large window and time add. `ram-profile` launches a copy of a used data folder (settings, lists, covers) in a maximized window, muted, wallpaper sync off, and measures the Private Working Set of the process tree 25 s after the launch, then 15 s after the window is closed to the notification area. Never give it the live folder: the script refuses it. It ends with exit code 1 if a median is over its limit: 160 MB window open, 60 MB in the notification area (`-OpenLimitMB`, `-TrayLimitMB`).
+
+```powershell
+.\scripts\bench.ps1 -RsExe <exe> -Fixture . -Work <work directory> -Out <output directory> `
+  -Only ram-profile -ProfileCopy <copy of a data folder>
+```
+
+It does not browse: after a long visit of the pages, the window takes more (see "Used profile (2026-12-30)").
+
 ### Short pre-merge benchmark
 
 Run before merging any change touching rendering, views, animations, compilation profile, or dependencies. It compares the branch ("after") against its base ("before"), using two release executables copied outside `target`. Idle machine, no builds during measurement, scripts invoked with `&` in the same PowerShell session. Duration: around 50 min.
@@ -239,6 +250,23 @@ Each point comes from the campaign JSON, `scripts/bench.ps1`, `scripts/bench-rif
 - Unequal features: Riff also animates its wavy progress bar and transitions, which are absent from riff-rs. CPU usage of the two programs therefore does not measure the exact same workload.
 - Same files for both (track, lyrics, window), but lyrics come from each application's disk cache, not the network. The lyrics are not custom lyrics, because Riff shifts those lines by one and no word becomes active (`measure-scene.ps1` comment).
 - Version: the Riff copy is the published 44.1.1 (Electron) release. Historical values below come from unpackaged `electron .` and a different window profile: they are not comparable to the table.
+
+## Used profile (2026-12-30)
+
+Copy of a real profile (570 liked tracks, immersive theme, interface at 120 %, wallpaper sync on for the first two rows), maximized window at 2560 x 1440, muted, playing. Private Working Set of the process tree, as in the Memory column of the Task Manager. `release-local` builds, `6b7fa584` against `ba97dd54`, 3 alternated passes each, RX 7800 XT, driver 32.0.32031.5009. MB, median (raw values).
+
+| Situation | Before | After | Limit |
+|---|---|---|---|
+| Window open, 16 s after the launch | 171.1 (172.0 / 167.9 / 171.1) | 141.8 (139.5 / 144.2 / 141.8) | 160, met |
+| Window open, 8 s after a long visit | 254.3 (251.0 / 254.3 / 258.4) | 181.1 (181.8 / 181.1 / 176.6) | 160, missed by 21 |
+| Peak during this visit | 322 (487 / 318 / 322) | 256 (256 / 239 / 356) | |
+| Notification area, 11 s after closing | 170.1 (172.7 / 167.9 / 170.1) | 36.2 (36.2 / 37.6 / 36.0) | 60, met |
+
+Long visit: the 570 liked tracks scrolled to the end, Explore, back to the home. Scrolling the same list (`--bench-scroll`, one run each): p95 13.2 ms before, 8.3 ms after; frames over 16.67 ms: 89 before, 0 after.
+
+What the after figure of a long visit holds (internal reading, same path): about 26 MB of Rust data, 42 MB of driver and Direct3D data in the heap, 90 MB of upload memory. wgpu cuts the latter in blocks of 4 MB: 5 at the home, 11 after the visit, for 5 MB of buffers in use. Probable cause, read in the sources but not proven: each new glyph goes through a buffer of at least 64 KB, a page of text fills several blocks at once, and a few long-lived buffers of iced keep them.
+
+Measured and dropped: multisampling off (1 MB, its memory is on the graphics card), segment heap (167 MB against 157), Vulkan (200 MB against 157), one texture per cover (15 to 20 MB more), wallpaper sync (2 MB at rest; its full-screen surface is freed 8 s after a fade).
 
 ## Plugin benchmarks
 

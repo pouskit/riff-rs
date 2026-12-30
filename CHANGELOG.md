@@ -51,6 +51,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Search bar:** your own titles, artists, playlists and albums from the first letter, a pasted YouTube, Spotify, Apple Music, Deezer, SoundCloud or Yandex link that opens by itself, arrow keys, and YouTube suggestions if you accept them (your typing is then sent to Google, see `docs/PRIVACY.md`).
 
 ### Changed
+- **Less memory:** in the notification area, Riff closes its window for good after 5 seconds and takes about 35 MB instead of 160; music and media keys go on, and the window comes back where it was, scroll positions included. Window open, the covers of the lists and cards stay on the graphics card only, cut to the size they are drawn at. (Windows for the notification area.)
 - **Expanded player:** title, artist, heart and "Dislike" are under the cover, over the colors of the cover; on the right, "Next up", "Lyrics", "Sound" and "Jam" are tabs, and no button closes the view any more. The effects of the track and their pin are in "Sound"; an effect in use shows as one pill under the title.
 - **Size of the interface:** `Ctrl` and `+`, `-` or the mouse wheel change it, `Ctrl` + `0` goes back to the default, up to 150 %. On a screen wider than 2200 px, a first launch starts at 120 %.
 - **Home and Explore** are written larger, like the lists: 22, 16 and 14 px, with wider columns of songs.
