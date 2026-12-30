@@ -17,6 +17,9 @@ const MAX_TRACKS: usize = 200;
 const MAX_TEXTS: usize = 2_000;
 const MAX_TEXT_BYTES: usize = 2_500;
 
+/// Neighbours looked at, on the UI thread: each one is compared with every like.
+const MAX_LOOKED_AT: usize = 200;
+
 /// The body a plugin gave, read and bounded.
 struct Asked {
   seeds: Vec<Track>,
@@ -142,7 +145,11 @@ impl App {
             .as_ref()
             .is_none_or(|playable| playable.contains(id))
       })
+      .take(MAX_LOOKED_AT)
       .collect();
+    if ids.is_empty() {
+      return Vec::new();
+    }
     let rules = Rules::new(&self.data, &self.stats, &asked.avoid);
     let given: HashSet<&str> = asked
       .given()

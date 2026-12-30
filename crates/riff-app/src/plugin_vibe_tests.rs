@@ -318,3 +318,21 @@ fn no_answer_carries_a_path_of_the_library() {
     assert!(!json!(answer).to_string().contains("C:"), "{answer:?}");
   }
 }
+
+#[test]
+fn only_the_first_two_hundred_neighbours_are_compared_with_the_likes() {
+  let mut app = app_of(UserData::default());
+  let neighbour = |seed: usize, rank: usize| 1_000 + seed * 50 + rank;
+  for seed in 0..5 {
+    let around: Vec<usize> = (0..50).map(|rank| neighbour(seed, rank)).collect();
+    page(&mut app, seed, &around);
+  }
+  // Rank by rank, forty of each page make two hundred: all liked, and nothing after them is looked at.
+  app.data.favorites = (0..5)
+    .flat_map(|seed| (0..40).map(move |rank| track(neighbour(seed, rank))))
+    .collect();
+  let body = json!({ "seeds": givens(0..5) });
+  assert_eq!(ask(&mut app, &body, true), givens(0..5));
+  let last = app.data.favorites.pop().and_then(|track| track.id);
+  assert_eq!(ids(&ask(&mut app, &body, true)), [last.expect("an id")]);
+}
