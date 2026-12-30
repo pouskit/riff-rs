@@ -58,9 +58,11 @@ use crate::visuals::settings::MiniWindow;
 use crate::visuals::state::{DRIVER_WARMUP_FRAMES, VisualState};
 use crate::visuals::viz::FREQ_BINS;
 use crate::widgets::OVERLAY_ID;
+use crate::widgets::cover_textures::cover_textures;
 use crate::widgets::dialog::{self, Dialog};
 use crate::widgets::list_focus::{self, Reveal, RowKey};
 use crate::widgets::menu::{self, Menu};
+use crate::widgets::scroll_memory;
 use crate::widgets::ticker::Ticker;
 use crate::widgets::toast::{self, ToastKind, Toasts};
 use crate::widgets::wheel::zoom_wheel;
@@ -191,6 +193,8 @@ pub enum Message {
   /// The pointer enters the notification `id` (true) or leaves it (false) at the given instant (`mouseenter`, `mouseleave`).
   ToastHover(u64, bool, Instant),
   ImageLoaded(ImageKey, Result<Arc<images::Decoded>, String>),
+  /// Same for a cover that also comes compressed.
+  PackedLoaded(ImageKey, Arc<(images::Decoded, Vec<u8>)>),
   Escape,
   FocusMove {
     back: bool,
@@ -218,8 +222,12 @@ pub enum Message {
   System(SystemEvent),
   /// "Always on top" toggle of the main window (tray menu).
   ToggleMainAlwaysOnTop,
-  /// Native identifier of the main window (HWND on Windows), for the media session.
+  /// Native identifier of the main window (HWND on Windows), for the taskbar buttons.
   MainHandle(u64),
+  /// The window has been in the notification area long enough: it closes if this is still the same stay.
+  ReleaseHidden(u64),
+  /// Scroll positions of the window about to close, for the same stay.
+  HiddenRead(u64, scroll_memory::Offsets),
   /// Cover of the current track, loaded for the media session.
   SystemCover(String, Option<Arc<images::Decoded>>),
   /// "Check for updates": one request, on click only.
@@ -998,6 +1006,9 @@ impl App {
         }
         self.window.resized(size);
         let mut effects = vec![Effect::QueryScale];
+        if self.window.reopened {
+          return effects;
+        }
         effects.extend(self.startup_tools());
         effects.extend(self.on_show(self.screen));
         effects.extend(self.keep_graphics.take().map(Effect::KeepGraphics));
@@ -1353,6 +1364,11 @@ impl App {
         }
         Vec::new()
       }
+      Message::PackedLoaded(key, loaded) => {
+        let (decoded, jpeg) = Arc::unwrap_or_clone(loaded);
+        self.images.insert_packed(key, decoded, Some(jpeg));
+        Vec::new()
+      }
       Message::Lyrics(message) => self.update_lyrics(message),
       Message::Share(message) => self.update_share(message),
       Message::BlurReady(key, decoded) => {
@@ -1439,6 +1455,8 @@ impl App {
       | Message::AnimationFrame(_)
       | Message::System(_)
       | Message::MainHandle(_)
+      | Message::ReleaseHidden(_)
+      | Message::HiddenRead(..)
       | Message::SystemCover(..)
       | Message::NoOp => Vec::new(),
     }
@@ -1751,6 +1769,7 @@ impl App {
         | Message::WindowResized(_)
         | Message::BlurReady(..)
         | Message::ImageLoaded(..)
+        | Message::PackedLoaded(..)
         | Message::ToastExpired(_)
         | Message::ToastTimeout(..)
         | Message::ToastHover(..)
@@ -2075,10 +2094,14 @@ impl App {
         urls
           .drain(..)
           .for_each(|url| add(Some(url), images::SIZE_ROW));
-        home_screen::cover_urls(self, &mut urls);
+        let mut tiles = Vec::new();
+        home_screen::cover_urls(self, &mut urls, &mut tiles);
+        tiles
+          .into_iter()
+          .for_each(|url| add(Some(url), images::SIZE_TILE));
         urls
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Albums => {
         let albums = &self.data.saved_albums;
@@ -2098,7 +2121,7 @@ impl App {
           .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|album| add(album.cover.clone(), images::SIZE_CARD));
+          .for_each(|album| add(album.cover.clone(), images::SIZE_GRID));
       }
       Screen::Playlists => {
         // The page lists the playlists that have an id.
@@ -2124,12 +2147,12 @@ impl App {
           .into_iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_CARD));
+          .for_each(|playlist| add(common::playlist_cover_url(playlist), images::SIZE_GRID));
       }
       Screen::Search => {
         crate::screens::search::card_covers(self)
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Library => {
         let albums = &self.ui.local_albums;
@@ -2142,7 +2165,7 @@ impl App {
           .iter()
           .skip(shown.start)
           .take(shown.len())
-          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_CARD));
+          .for_each(|(_, _, cover, _)| add(cover.clone(), images::SIZE_GRID));
       }
       Screen::Album => {
         add(self.ui.album.album.cover.clone(), images::SIZE_HERO);
@@ -2151,7 +2174,7 @@ impl App {
           .album
           .grid_covers
           .iter()
-          .for_each(|url| add(Some(url.clone()), images::SIZE_CARD));
+          .for_each(|url| add(Some(url.clone()), images::SIZE_GRID));
       }
       Screen::Artist => {
         let view = &self.ui.artist;
@@ -2163,7 +2186,7 @@ impl App {
           .chain(&view.playlists)
           .map(|list| list.cover.clone())
           .chain(view.related.iter().map(|artist| artist.avatar.clone()))
-          .for_each(|cover| add(cover, images::SIZE_CARD));
+          .for_each(|cover| add(cover, images::SIZE_GRID));
       }
       Screen::Liked => add(
         self.data.liked_custom_cover().map(str::to_string),
@@ -2176,11 +2199,11 @@ impl App {
           .for_each(|url| add(Some(url), images::SIZE_ROW));
         cards
           .into_iter()
-          .for_each(|url| add(Some(url), images::SIZE_CARD));
+          .for_each(|url| add(Some(url), images::SIZE_GRID));
       }
       Screen::Mood => crate::screens::mood::cover_urls(self)
         .into_iter()
-        .for_each(|url| add(Some(url), images::SIZE_CARD)),
+        .for_each(|url| add(Some(url), images::SIZE_GRID)),
       Screen::PlaylistDetail => {
         let playlist = self
           .ui
@@ -2216,6 +2239,8 @@ impl App {
   pub fn view(&self) -> Element<'_, Message> {
     let content =
       crate::motion::with_view_scope(&self.ui.controls, self.now, || self.view_content());
+    // First, so that the covers have their texture before the page measures and draws them.
+    let content = column![cover_textures(&self.images), content];
     zoom_wheel(content, |step| {
       Message::Settings(SettingsMessage::Zoom(step))
     })
@@ -2711,6 +2736,10 @@ pub struct Program {
   latency: Option<LatencyLog>,
   main_window: window::Id,
   mini_window: Option<window::Id>,
+  /// Stays in the notification area so far: a delay started by an earlier one is ignored.
+  hidden_stay: u64,
+  /// The main window is closed, not only hidden: what the next one takes over.
+  released: Option<scroll_memory::Offsets>,
   /// Enlarged or fullscreen state of a window born hidden (`--tray`), restored at its first appearance.
   deferred_mode: crate::window::DeferredMode,
   analyser_hidden: bool,
@@ -2900,6 +2929,7 @@ impl Program {
       system.main_hidden = true;
       app.window.main_hidden = true;
     }
+    let release = start_hidden.then(|| release_after(0));
     let deferred_mode = plan.deferred;
     let (main_window, open_main) = window::open(main_settings);
     let mut tasks = vec![
@@ -2907,6 +2937,7 @@ impl Program {
         .then(window::raw_id::<Message>)
         .map(Message::MainHandle),
     ];
+    tasks.extend(release);
     tasks.extend(data_locked_toast(&data_files).map(Task::done));
     let mut mini_window = None;
     if plan.open_mini {
@@ -3050,6 +3081,8 @@ impl Program {
         latency: args.latency_log.clone().map(LatencyLog::new),
         main_window,
         mini_window,
+        hidden_stay: 0,
+        released: None,
         deferred_mode,
         analyser_hidden: true,
         scene_play_pending: scene_frames.is_some(),
@@ -3096,6 +3129,14 @@ impl Program {
         self.system.main_window_handle(handle);
         return self.sync_system();
       }
+      Message::ReleaseHidden(stay) => {
+        return if self.can_release(stay) {
+          scroll_memory::read().map(move |offsets| Message::HiddenRead(stay, offsets))
+        } else {
+          Task::none()
+        };
+      }
+      Message::HiddenRead(stay, offsets) => return self.release_main(stay, offsets),
       Message::SystemCover(url, decoded) => {
         if let Some(decoded) = decoded {
           self.system.cover_loaded(&url, &decoded);
@@ -3155,12 +3196,23 @@ impl Program {
     {
       crate::resume::note_position(at);
     }
-    let wanted = self.app.wanted_images();
+    // Without a window, no cover is on screen; the background of the next one still follows the track.
+    let wanted = if self.released.is_some() {
+      let blurs = self.app.wanted_blurs();
+      blurs.into_iter().map(|blur| blur.source).collect()
+    } else {
+      self.app.wanted_images()
+    };
     for key in self.app.images.request(&wanted, Instant::now()) {
       let backend = Arc::clone(&self.backend);
       tasks.push(Task::future(async move {
-        let result = images::load(backend, key.clone()).await;
-        Message::ImageLoaded(key, result.map(Arc::new))
+        let loaded = images::load_packed(backend, key.clone()).await;
+        crate::system::heap::give_back_after_burst();
+        match loaded {
+          Ok((decoded, Some(jpeg))) => Message::PackedLoaded(key, Arc::new((decoded, jpeg))),
+          Ok((decoded, None)) => Message::ImageLoaded(key, Ok(Arc::new(decoded))),
+          Err(reason) => Message::ImageLoaded(key, Err(reason)),
+        }
       }));
     }
     for job in self.app.take_blur_jobs() {
@@ -3219,7 +3271,75 @@ impl Program {
   fn hide_main(&mut self) -> Task<Message> {
     self.system.main_hidden = true;
     self.app.window.main_hidden = true;
-    window::set_mode(self.main_window, window::Mode::Hidden)
+    Task::batch([
+      window::set_mode(self.main_window, window::Mode::Hidden),
+      self.release_later(),
+    ])
+  }
+
+  /// Hidden, the window keeps the whole graphics device, over 100 MB. It closes after a while; recalled before that,
+  /// it comes back at once.
+  fn release_later(&mut self) -> Task<Message> {
+    self.hidden_stay += 1;
+    release_after(self.hidden_stay)
+  }
+
+  /// The mini lyrics keep the graphics device, and the compact mode has bounds of its own: the window stays hidden.
+  fn can_release(&self, stay: u64) -> bool {
+    self.system.main_hidden
+      && stay == self.hidden_stay
+      && self.released.is_none()
+      && self.mini_window.is_none()
+      && self.app.window.mini.is_none()
+      && self.app.resume.startup_done
+  }
+
+  /// Closes the hidden window: iced frees the graphics device with the last one.
+  fn release_main(&mut self, stay: u64, offsets: scroll_memory::Offsets) -> Task<Message> {
+    if !self.can_release(stay) {
+      return Task::none();
+    }
+    self.released = Some(offsets);
+    self.app.window.leave(self.deferred_mode);
+    self.deferred_mode = crate::window::DeferredMode {
+      mini_lyrics: self.deferred_mode.mini_lyrics,
+      ..Default::default()
+    };
+    self.system.main_window_closed();
+    self.app.images.clear();
+    window::close(self.main_window)
+      .chain(Task::future(async { crate::system::heap::give_back_after_burst() }).discard())
+  }
+
+  /// Opens a window in the place of the closed one.
+  fn reopen_main(&mut self, offsets: scroll_memory::Offsets) -> Task<Message> {
+    let deferred = std::mem::take(&mut self.deferred_mode);
+    let mut settings = self.app.window.saved.settings();
+    settings.level = mini_level(self.app.settings.main_always_on_top);
+    let (id, open) = window::open(settings);
+    self.main_window = id;
+    // A new device: its driver starts over.
+    self.app.visuals.warmup_frames = DRIVER_WARMUP_FRAMES;
+    let mut tasks = vec![open.then(move |id| {
+      Task::batch([
+        window::raw_id::<Message>(id).map(Message::MainHandle),
+        scroll_memory::restore(offsets.clone()),
+        window::gain_focus(id),
+      ])
+    })];
+    tasks.extend(self.deferred_mini(deferred));
+    Task::batch(tasks)
+  }
+
+  /// The mini lyrics set aside by a hidden start.
+  fn deferred_mini(&mut self, deferred: crate::window::DeferredMode) -> Option<Task<Message>> {
+    if !deferred.mini_lyrics || self.mini_window.is_some() {
+      return None;
+    }
+    let (id, open) = window::open(mini_settings(self.app.settings.visual.mini_window));
+    self.mini_window = Some(id);
+    self.app.lyrics.mini_open = true;
+    Some(open.discard())
   }
 
   fn show_main(&mut self) -> Task<Message> {
@@ -3231,6 +3351,9 @@ impl Program {
       .into_iter()
       .map(|effect| self.run_effect(effect))
       .collect();
+    if let Some(offsets) = self.released.take() {
+      return Task::batch(shown.into_iter().chain([self.reopen_main(offsets)]));
+    }
     let deferred = std::mem::take(&mut self.deferred_mode);
     let mut tasks = vec![
       window::set_mode(self.main_window, window::Mode::Windowed),
@@ -3242,12 +3365,7 @@ impl Program {
     } else if deferred.maximized {
       tasks.push(window::maximize(self.main_window, true));
     }
-    if deferred.mini_lyrics && self.mini_window.is_none() {
-      let (id, open) = window::open(mini_settings(self.app.settings.visual.mini_window));
-      self.mini_window = Some(id);
-      self.app.lyrics.mini_open = true;
-      tasks.push(open.discard());
-    }
+    tasks.extend(self.deferred_mini(deferred));
     tasks.extend(shown);
     Task::batch(tasks)
   }
@@ -3640,10 +3758,17 @@ impl Program {
         self.mini_window = Some(id);
         open.discard()
       }
-      Effect::CloseMini => self
-        .mini_window
-        .take()
-        .map_or_else(Task::none, window::close),
+      Effect::CloseMini => {
+        let closed = self
+          .mini_window
+          .take()
+          .map_or_else(Task::none, window::close);
+        if self.system.main_hidden && self.released.is_none() {
+          closed.chain(self.release_later())
+        } else {
+          closed
+        }
+      }
       Effect::MiniLevel(on_top) => self
         .mini_window
         .map_or_else(Task::none, |id| window::set_level(id, mini_level(on_top))),
@@ -3685,6 +3810,14 @@ impl Program {
           cancel.cancel();
         }
         Task::none()
+      }
+      // No window to ask: it closed in the notification area.
+      Effect::QueryCloseState if self.released.is_some() => {
+        let state = self.app.window.saved;
+        Task::done(Message::CloseStateKnown {
+          is_maximized: state.is_maximized,
+          is_full_screen: state.is_full_screen,
+        })
       }
       Effect::SaveWindowAndExit(..) => {
         self.app.offline.cancel_running();
@@ -3858,6 +3991,20 @@ fn mini_message(event: Message) -> Option<Message> {
 /// Wanted main window level: the compact mode keeps it in the foreground whatever the setting.
 const fn main_on_top(setting: bool, compact: bool) -> bool {
   setting || compact
+}
+
+/// Time in the notification area before the window closes for good.
+const HIDDEN_BEFORE_RELEASE: Duration = Duration::from_secs(5);
+
+/// Windows only: the other systems have not been tried.
+fn release_after(stay: u64) -> Task<Message> {
+  if !cfg!(windows) {
+    return Task::none();
+  }
+  Task::future(async move {
+    tokio::time::sleep(HIDDEN_BEFORE_RELEASE).await;
+    Message::ReleaseHidden(stay)
+  })
 }
 
 /// `Program::boot` decisions that depend on the `--tray` launch.

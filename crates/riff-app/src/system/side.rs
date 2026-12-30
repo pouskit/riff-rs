@@ -197,10 +197,9 @@ impl SystemSide {
     }
   }
 
-  /// Main window known: the media session can open on Windows.
+  /// Main window known: the taskbar buttons go on it.
   pub fn main_window_handle(&mut self, hwnd: u64) {
     self.hwnd = isize::try_from(hwnd).ok();
-    self.media_wanted = None;
     #[cfg(windows)]
     if self.host.is_some()
       && self.taskbar.is_none()
@@ -208,6 +207,15 @@ impl SystemSide {
       && let Some(events) = startup::sender()
     {
       self.taskbar = Taskbar::install(hwnd, events);
+    }
+  }
+
+  /// The main window closed in the notification area.
+  pub fn main_window_closed(&mut self) {
+    self.hwnd = None;
+    #[cfg(windows)]
+    {
+      self.taskbar = None;
     }
   }
 
@@ -236,10 +244,7 @@ impl SystemSide {
       && (self.media_wanted != Some(wanted))
     {
       self.media_wanted = Some(wanted);
-      host.send(HostRequest::MediaSession {
-        enabled: wanted,
-        hwnd: self.hwnd,
-      });
+      host.send(HostRequest::MediaSession(wanted));
     }
     if let Some(host) = &self.host
       && self.always_on_top_sent != app.settings.main_always_on_top

@@ -66,7 +66,7 @@ pub struct Session {
 }
 
 impl Session {
-  /// Creates the session. `hwnd`: main window, required on Windows (`souvlaki` panics without it).
+  /// Creates the session. `hwnd`: any window of the app, required on Windows (`souvlaki` panics without it).
   pub fn create(
     hwnd: Option<*mut c_void>,
     events: UnboundedSender<SystemEvent>,

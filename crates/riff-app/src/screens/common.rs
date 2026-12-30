@@ -6,7 +6,7 @@ use super::library::outline_style;
 use super::right_panel::{ellipsize, text_width};
 use crate::app::{App, Message};
 use crate::i18n::I18n;
-use crate::images::{ImageKey, SIZE_CARD, SIZE_ROW};
+use crate::images::{ImageKey, SIZE_GRID, SIZE_ROW};
 use crate::library::local_file_path;
 use crate::library::{ArtistToken, format_duration, split_artist_tokens, split_artists};
 use crate::motion::ControlKey;
@@ -148,7 +148,7 @@ fn card_body<'a>(app: &App, card: Card) -> (iced::widget::Button<'a, Message>, M
       app,
       card.cover.as_deref(),
       CARD_WIDTH - 16.0,
-      SIZE_CARD,
+      SIZE_GRID,
       card.round
     ),
     text(card.title)

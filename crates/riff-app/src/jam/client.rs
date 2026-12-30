@@ -250,10 +250,7 @@ impl Guest {
       .dialer
       .connect(&self.target)
       .await
-      .map_err(|err| match err {
-        TransportError::Closed => Failure::Lost,
-        other => Failure::Transport(other.to_string()),
-      })?;
+      .map_err(|err| Failure::Transport(err.to_string()))?;
     let mut writer = link.writer;
     let (frames_tx, mut frames) = mpsc::unbounded_channel();
     let reader = AbortOnDrop(tokio::spawn(read_loop(

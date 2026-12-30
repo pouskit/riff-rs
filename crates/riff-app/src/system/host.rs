@@ -47,11 +47,8 @@ pub struct HostInit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostRequest {
   NowPlaying(NowPlaying),
-  /// Enables or disables the media session. `hwnd`: main window (Windows), known after it opens.
-  MediaSession {
-    enabled: bool,
-    hwnd: Option<isize>,
-  },
+  /// Enables or disables the media session.
+  MediaSession(bool),
   Labels(TrayLabels),
   /// Checks or unchecks the "Always on top" menu entry to follow the setting.
   AlwaysOnTop(bool),
@@ -143,6 +140,7 @@ pub struct Core {
   report: Arc<Report>,
   session: Option<super::media::Session>,
   wanted: bool,
+  /// Window that carries the session (Windows): it lives as long as this thread, unlike the main window.
   hwnd: Option<isize>,
   last: Option<NowPlaying>,
 }
@@ -150,13 +148,18 @@ pub struct Core {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 impl Core {
   #[must_use]
-  pub fn new(events: UnboundedSender<SystemEvent>, report: Arc<Report>, wanted: bool) -> Self {
+  pub fn new(
+    events: UnboundedSender<SystemEvent>,
+    report: Arc<Report>,
+    wanted: bool,
+    hwnd: Option<isize>,
+  ) -> Self {
     Self {
       events,
       report,
       session: None,
       wanted,
-      hwnd: None,
+      hwnd,
       last: None,
     }
   }
@@ -170,11 +173,8 @@ impl Core {
         }
         self.last = Some(now);
       }
-      HostRequest::MediaSession { enabled, hwnd } => {
+      HostRequest::MediaSession(enabled) => {
         self.wanted = enabled;
-        if hwnd.is_some() {
-          self.hwnd = hwnd;
-        }
         self.sync_session();
       }
       HostRequest::Resume => self.recreate_session(),

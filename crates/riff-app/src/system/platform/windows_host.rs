@@ -139,7 +139,8 @@ unsafe extern "system" fn session_proc(
   }
 }
 
-/// Top-level window never shown: a message window (`HWND_MESSAGE`) does not receive the session end.
+/// Top-level window never shown: a message window (`HWND_MESSAGE`) does not receive the session end. It also carries
+/// the media session, which outlives the main window.
 struct SessionWatcher(HWND);
 
 impl SessionWatcher {
@@ -278,10 +279,16 @@ fn run(
   let _watcher = PowerWatcher::create()
     .inspect_err(|error| tracing::warn!(%error, "sleep not monitored"))
     .ok();
-  let _session = SessionWatcher::create()
+  let session = SessionWatcher::create()
     .inspect_err(|error| tracing::warn!(%error, "session end not monitored"))
     .ok();
-  let mut core = Core::new(events.clone(), Arc::clone(report), init.media_session);
+  let carrier = session.as_ref().map(|window| window.0.0 as isize);
+  let mut core = Core::new(
+    events.clone(),
+    Arc::clone(report),
+    init.media_session,
+    carrier,
+  );
   let mut last_wake: Option<Instant> = None;
 
   'messages: loop {
