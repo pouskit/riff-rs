@@ -27,6 +27,8 @@ pub struct MenuItem<Message> {
   pub icon: Option<&'static str>,
   /// `.riff-ctx-item.danger`: red hover.
   pub danger: bool,
+  /// Icon and label in the error color at rest too: what erases something.
+  pub destructive: bool,
   /// `.riff-ctx-item.is-active`: icon in the accent color at rest.
   pub active: bool,
   /// `.riff-ctx-divider` before this entry.
@@ -41,6 +43,7 @@ impl<Message> MenuItem<Message> {
       message,
       icon: None,
       danger: false,
+      destructive: false,
       active: false,
       divider_before: false,
     }
@@ -56,6 +59,12 @@ impl<Message> MenuItem<Message> {
   pub fn danger(mut self) -> Self {
     self.danger = true;
     self
+  }
+
+  #[must_use]
+  pub fn destructive(mut self) -> Self {
+    self.destructive = true;
+    self.danger()
   }
 
   #[must_use]
@@ -88,6 +97,7 @@ pub struct Colors {
   pub variant: Color,
   pub primary: Color,
   pub outline_variant: Color,
+  pub error: Color,
 }
 
 impl Colors {
@@ -101,6 +111,7 @@ impl Colors {
       variant: self.variant.scale_alpha(opacity),
       primary: self.primary.scale_alpha(opacity),
       outline_variant: self.outline_variant.scale_alpha(opacity),
+      error: self.error.scale_alpha(opacity),
     }
   }
 
@@ -113,6 +124,7 @@ impl Colors {
       variant: rgb(scheme.on_surface_variant),
       primary: rgb(scheme.primary),
       outline_variant: rgb(scheme.outline_variant),
+      error: rgb(scheme.error),
     }
   }
 }
@@ -215,10 +227,12 @@ fn item_view<'a, Message: Clone + 'a>(
   colors: Colors,
   opacity: f32,
 ) -> Element<'a, Message> {
-  let rest_icon = if item.active {
-    colors.primary
+  let (rest_icon, rest_label) = if item.destructive {
+    (colors.error, colors.error)
+  } else if item.active {
+    (colors.primary, colors.on_surface)
   } else {
-    colors.variant
+    (colors.variant, colors.on_surface)
   };
   let (hover_icon, hover_label, hover_fill) = if item.danger {
     (
@@ -234,7 +248,7 @@ fn item_view<'a, Message: Clone + 'a>(
     )
   };
   let rest = button_widget(
-    container(content(item, rest_icon, colors.on_surface))
+    container(content(item, rest_icon, rest_label))
       .height(Fill)
       .align_y(Vertical::Center),
   )

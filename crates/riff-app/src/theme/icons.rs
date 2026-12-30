@@ -123,13 +123,12 @@ pub const ALBUM_BACK: &str = "\u{f080}";
 /// Thumbs of `#btn-dm-like` and `#btn-dm-dislike`.
 pub const MIX_LIKE: &str = "\u{f081}";
 pub const MIX_DISLIKE: &str = "\u{f082}";
-/// Playlist detail: back arrow, sort menu arrows, play, download, export and trash.
+/// Playlist detail: back arrow, sort menu arrows, play, download and export.
 pub const PL_BACK: &str = "\u{f070}";
 pub const PL_CHEVRON_DOWN: &str = "\u{f071}";
 pub const PL_CHEVRON_UP: &str = "\u{f072}";
 pub const PL_PLAY: &str = "\u{f073}";
 pub const PL_EXPORT: &str = "\u{f075}";
-pub const PL_DELETE: &str = "\u{f076}";
 /// Back button arrow of the artist page.
 pub const ARTIST_BACK: &str = "\u{f090}";
 /// Four squares of the "Albums" tab of the artist page.
@@ -261,7 +260,6 @@ const SPECS: &[Spec] = &[
   spec!(PL_CHEVRON_UP, "pl-chevron-up", 18.0),
   spec!(PL_PLAY, "pl-play", 16.0),
   spec!(PL_EXPORT, "pl-export", 18.0),
-  spec!(PL_DELETE, "pl-delete", 18.0),
   spec!(ARTIST_BACK, "artist-back", 18.0),
   spec!(CTX_FAV, "ctx-fav", 20.0),
   spec!(CTX_FAV_FILLED, "ctx-fav-filled", 20.0),

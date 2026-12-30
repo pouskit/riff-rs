@@ -3112,18 +3112,57 @@ fn a_playlist_can_be_edited_sorted_and_reordered() {
 }
 
 #[test]
-fn deleting_a_playlist_asks_first() {
+fn a_playlist_is_deleted_from_its_menu_without_a_question() {
   let mut app = app();
   let id = with_playlist(&mut app);
-  assert_eq!(
-    ui(&mut app, UiMessage::PlaylistDelete),
-    vec![Effect::FocusOverlay]
+  ui(
+    &mut app,
+    UiMessage::ListMenu(Box::new(ListRef::Playlist(id.clone())), Point::ORIGIN),
   );
-  assert!(app.dialog.is_some());
-  assert!(app.data.playlist(&id).is_some());
-  app.update(Message::ConfirmDialog);
+  let item = app
+    .menu
+    .as_ref()
+    .and_then(|menu| menu.items.last())
+    .cloned();
+  let item = item.expect("a menu");
+  assert_eq!(item.label, "Delete playlist");
+  assert!(item.destructive && item.divider_before);
+  app.update(item.message);
+  assert!(app.dialog.is_none());
   assert!(app.data.playlist(&id).is_none());
   assert_eq!(app.screen, Screen::Home);
+  assert!(app.undo.is_some());
+}
+
+/// The menu of a sidebar row deletes a playlist whose page is not the open one: the user stays where they are.
+#[test]
+fn deleting_another_playlist_stays_on_the_open_one() {
+  let mut app = app();
+  let open = with_playlist(&mut app);
+  app.data.create_playlist("other", Vec::new(), 1, 99);
+  let other = app.data.playlists.iter().filter_map(|list| list.id.clone());
+  let other = other.filter(|id| *id != open).collect::<Vec<_>>().remove(0);
+  ui(&mut app, UiMessage::PlaylistDeleted(other.clone()));
+  assert!(app.data.playlist(&other).is_none());
+  assert_eq!(app.screen, Screen::PlaylistDetail);
+  assert_eq!(app.ui.playlist_id.as_deref(), Some(open.as_str()));
+}
+
+#[test]
+fn a_sort_never_rewrites_the_manual_order() {
+  let mut app = app();
+  let id = with_playlist(&mut app);
+  let stored = app.data.playlist(&id).expect("playlist").tracks.clone();
+  for mode in [
+    SortMode::TitleDesc,
+    SortMode::DurationAsc,
+    SortMode::ArtistAsc,
+  ] {
+    ui(&mut app, UiMessage::SetPlaylistSort(mode));
+    assert_eq!(app.data.playlist(&id).expect("playlist").tracks, stored);
+  }
+  ui(&mut app, UiMessage::SetPlaylistSort(SortMode::Manual));
+  assert_eq!(app.ui.playlist_order, (0..stored.len()).collect::<Vec<_>>());
 }
 
 /// A button of the open playlist page.

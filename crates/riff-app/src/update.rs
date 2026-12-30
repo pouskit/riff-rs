@@ -157,7 +157,10 @@ impl App {
         || (with_album && text_of(&track.album).contains(query))
     };
     let query = self.ui.favorites_query.trim().to_lowercase();
-    let mut favorites = track_sort::sorted_indices(&self.data.favorites, self.data.favorites_sort);
+    let mut favorites = self
+      .ui
+      .favorites_sorted
+      .sorted(&self.data.favorites, self.data.favorites_sort);
     if !query.is_empty() {
       favorites.retain(|&index| matches(&self.data.favorites[index], &query, false));
     }
@@ -177,8 +180,10 @@ impl App {
     {
       Some(playlist) => {
         let query = self.ui.playlist_query.trim().to_lowercase();
-        let mut order =
-          track_sort::sorted_indices(&playlist.tracks, self.data.playlist_mode(playlist));
+        let mut order = self
+          .ui
+          .playlist_sorted
+          .sorted(&playlist.tracks, self.data.playlist_mode(playlist));
         if !query.is_empty() {
           order.retain(|&index| matches(&playlist.tracks[index], &query, false));
         }
@@ -4532,19 +4537,24 @@ Platform: {}
         }
         vec![self.data_changed()]
       }
-      UiMessage::PlaylistDelete => self.confirm_playlist_delete(),
       UiMessage::PlaylistDeleted(id) => {
         let deleted = self.data.delete_playlist(&id);
         if self.player.scope.as_deref() == Some(format!("pl:{id}").as_str()) {
           self.player.scope = None;
         }
-        self.ui.playlist_id = None;
+        // A sidebar row deletes too: only the page of the deleted playlist is left.
+        let open = self.ui.playlist_id.as_ref() == Some(&id);
+        if open {
+          self.ui.playlist_id = None;
+        }
         let mut effects = vec![self.data_changed()];
         if let Some(deleted) = deleted {
           let message = self.i18n.t("Playlist deleted");
           effects.extend(self.offer_undo(Undo::Playlist(Box::new(deleted)), &message));
         }
-        effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
+        if open && self.screen == Screen::PlaylistDetail {
+          effects.extend(self.update(crate::app::Message::Navigate(Screen::Home)));
+        }
         effects
       }
       UiMessage::PlaylistPickCover => self
@@ -4980,32 +4990,6 @@ Platform: {}
       .replace("{name}", &name);
     effects.push(toast_effect_kind(&text, ToastKind::Success));
     effects
-  }
-
-  fn confirm_playlist_delete(&mut self) -> Vec<Effect> {
-    let Some(id) = self.ui.playlist_id.clone() else {
-      return Vec::new();
-    };
-    let name = self
-      .data
-      .playlist(&id)
-      .and_then(|playlist| playlist.name.clone())
-      .unwrap_or_default();
-    let dialog = crate::widgets::dialog::Dialog {
-      title: self.i18n.t("Delete playlist"),
-      body: self
-        .i18n
-        .t("Delete playlist \"{name}\"?")
-        .replace("{name}", &name),
-      cancel: self.i18n.t("Cancel"),
-      confirm: Some(self.i18n.t("Delete")),
-    };
-    self.update(crate::app::Message::OpenDialog(
-      dialog,
-      Some(Box::new(crate::app::Message::Ui(
-        UiMessage::PlaylistDeleted(id),
-      ))),
-    ))
   }
 
   fn reply(&mut self, tag: ReplyTag, result: Result<Value, String>) -> Vec<Effect> {

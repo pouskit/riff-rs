@@ -717,7 +717,8 @@ impl From<FavoriteArtistRaw> for FavoriteArtist {
   }
 }
 
-/// Sort mode of a track list (`riff_favorites_sort`, `riff_playlist_sort`).
+/// Sort mode of a track list (`riff_favorites_sort`, `riff_playlist_sort`). A mode written by a later version reads as
+/// the manual order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortMode {
   #[default]
@@ -727,6 +728,26 @@ pub enum SortMode {
   AddedDesc,
   #[serde(rename = "added-asc")]
   AddedAsc,
+  #[serde(rename = "title-asc")]
+  TitleAsc,
+  #[serde(rename = "title-desc")]
+  TitleDesc,
+  #[serde(rename = "artist-asc")]
+  ArtistAsc,
+  #[serde(rename = "artist-desc")]
+  ArtistDesc,
+  #[serde(rename = "album-asc")]
+  AlbumAsc,
+  #[serde(rename = "album-desc")]
+  AlbumDesc,
+  #[serde(rename = "duration-asc")]
+  DurationAsc,
+  #[serde(rename = "duration-desc")]
+  DurationDesc,
+}
+
+fn de_sort<'de, D: Deserializer<'de>>(de: D) -> Result<SortMode, D::Error> {
+  Ok(serde_json::from_value(Value::deserialize(de)?).unwrap_or_default())
 }
 
 /// Mix quotidien.
@@ -1197,7 +1218,9 @@ pub struct UserData {
   pub starter_artists: Vec<StarterArtist>,
   pub sidebar_order: Vec<String>,
   pub sidebar_width: u32,
+  #[serde(deserialize_with = "de_sort")]
   pub favorites_sort: SortMode,
+  #[serde(deserialize_with = "de_sort")]
   pub playlist_sort: SortMode,
   /// Intended difference from Riff (requested by Hugo): name, description and cover of liked tracks, like those of a
   /// playlist. riff-rs-specific keys, absent from Riff: never read or written in Riff's keys.
@@ -1359,11 +1382,9 @@ fn stored_text<'a>(storage: &'a LegacyStorage, key: &str) -> Option<&'a str> {
 }
 
 fn stored_sort(storage: &LegacyStorage, key: &str) -> SortMode {
-  match stored_text(storage, key) {
-    Some("added-desc") => SortMode::AddedDesc,
-    Some("added-asc") => SortMode::AddedAsc,
-    _ => SortMode::Manual,
-  }
+  stored_text(storage, key)
+    .and_then(|mode| serde_json::from_value(Value::from(mode)).ok())
+    .unwrap_or_default()
 }
 
 fn stored_sidebar_width(storage: &LegacyStorage) -> u32 {
@@ -2179,6 +2200,36 @@ mod tests {
         .as_deref(),
       Some("d")
     );
+  }
+
+  /// A sort written by a later version: this one falls back to the manual order and keeps everything else.
+  #[test]
+  fn an_unknown_sort_loses_neither_playlists_nor_settings() {
+    let dir = temp_dir();
+    let path = dir.join(FILE_NAME);
+    let original = json!({
+      "version": CURRENT_VERSION,
+      "playlists": [ { "id": "p", "name": "Mine", "tracks": [ { "id": "b" }, { "id": "a" } ] } ],
+      "favorites": [ { "id": "c" } ],
+      "volume": 0.3,
+      "crossfade": 5,
+      "playlistSort": "bpm-asc",
+      "favoritesSort": [ 1 ]
+    });
+    fs::write(&path, original.to_string()).unwrap();
+    let data = load(&path);
+    assert_eq!(data.playlist_sort, SortMode::Manual);
+    assert_eq!(data.favorites_sort, SortMode::Manual);
+    assert_eq!(data.playlists.len(), 1);
+    let ids: Vec<_> = data.playlists[0]
+      .tracks
+      .iter()
+      .map(|t| t.id.as_deref())
+      .collect();
+    assert_eq!(ids, [Some("b"), Some("a")]);
+    assert_eq!(data.favorites.len(), 1);
+    assert_eq!(data.volume, 0.3);
+    assert_eq!(data.crossfade, 5);
   }
 
   #[test]

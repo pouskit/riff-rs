@@ -56,7 +56,7 @@ use riff_app::ui::{
   HomeRow, ListId, Modal, PlayerMessage, ReplyTag, SearchFilter, SidePanel, TrackCommand, UiMessage,
 };
 use riff_app::user_data::{
-  DailyMix, DailyMixes, Playlist, SOURCE_TASTE, SavedAlbum, SongMixes, Track, UserData,
+  DailyMix, DailyMixes, Playlist, SOURCE_TASTE, SavedAlbum, SongMixes, SortMode, Track, UserData,
 };
 use riff_app::visuals::blur;
 use riff_app::visuals::viz::FREQ_BINS;
@@ -7493,4 +7493,77 @@ fn liked_wording() {
   for menu in seen {
     assert!(menu.contains(&"Ne plus aimer".to_string()), "{menu:?}");
   }
+}
+
+/// A playlist page: every criterion of its sort menu, a second press turning it around, then "Delete playlist" at the
+/// end of its "..." menu, with "Undo".
+#[test]
+#[ignore]
+fn playlist_sort() {
+  let mut app = drive_app();
+  app.data.playlists[0].tracks[0].album = None;
+  app.data.playlists[0].tracks[0].duration = None;
+  let mut d = Driver::new("playlist_sort", app);
+  d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  let stored = night_road(&d);
+  let shown = |d: &Driver| -> Vec<String> {
+    let list = &d.app.data.playlists[0].tracks;
+    let order = &d.app.ui.playlist_order;
+    order.iter().filter_map(|&at| list[at].id.clone()).collect()
+  };
+  for (lang, size) in [("fr", SIZE), ("en", Size::new(1280.0, 720.0))] {
+    d.resize(size);
+    d.app.i18n = I18n::load(lang, Path::new("absent")).into();
+    let t = |d: &Driver, key: &str| d.app.i18n.t(key);
+    let (title, duration, manual) = (t(&d, "Title"), t(&d, "Duration"), t(&d, "Manual order"));
+    d.advance(SETTLE);
+    d.click_text(&manual);
+    d.click_text(&title);
+    assert_eq!(d.app.data.playlist_sort, SortMode::TitleAsc);
+    d.advance(SETTLE);
+    d.click_text(&format!("{title} \u{2191}"));
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    d.snap(&format!("sort-menu-{lang}-{}", size.height));
+    // The row of the chosen criterion, under the button that shows the same words.
+    d.click_text_nth(&format!("{title} \u{2191}"), 1);
+    assert_eq!(d.app.data.playlist_sort, SortMode::TitleDesc);
+    d.advance(SETTLE);
+    d.click_text(&format!("{title} \u{2193}"));
+    // The last row is whole, and takes its press: the track without a duration is last.
+    d.click_text(&duration);
+    assert_eq!(d.app.data.playlist_sort, SortMode::DurationAsc);
+    assert_eq!(shown(&d).last().map(String::as_str), Some("track-0"));
+    d.advance(SETTLE);
+    d.click_text(&format!("{duration} \u{2191}"));
+    d.click_text(&manual);
+    assert_eq!(shown(&d), stored);
+    assert_eq!(night_road(&d), stored);
+    d.advance(SETTLE);
+    d.click_id("list-more");
+    d.advance(SETTLE);
+    d.snap(&format!("more-menu-{lang}-{}", size.height));
+    let delete = t(&d, "Delete playlist");
+    assert_eq!(menu_labels(&d).last(), Some(&delete));
+    d.click_text(&delete);
+    assert!(d.app.data.playlist("pl-1").is_none() && d.app.dialog.is_none());
+    d.advance(SETTLE);
+    d.hover(NEUTRAL);
+    d.snap(&format!("deleted-{lang}-{}", size.height));
+    d.click_id("toast-undo");
+    assert_eq!(night_road(&d), stored);
+    toast_gone(&mut d);
+    d.send(Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())));
+  }
+
+  // One title only: the menu is longer than the page, and its last row still takes its press.
+  d.app.data.playlists[0].tracks.truncate(1);
+  d.app.i18n = I18n::load("en", Path::new("absent")).into();
+  d.send(Message::Ui(UiMessage::PlaylistQuery("zzz".to_string())));
+  d.advance(SETTLE);
+  d.click_text("Manual order");
+  d.advance(SETTLE);
+  d.snap("sort-menu-nothing-found");
+  d.click_text("Duration");
+  assert_eq!(d.app.data.playlist_sort, SortMode::DurationAsc);
 }

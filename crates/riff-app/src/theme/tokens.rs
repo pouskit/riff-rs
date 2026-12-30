@@ -917,9 +917,6 @@ pub mod playlist_detail {
   pub const ACTIONS_HEIGHT: f32 = css(44.0);
   /// Gap measured on 07: the button row is 2 px lower than the computed layout.
   pub const ACTIONS_EXTRA: f32 = css(1.9);
-  /// `.playlist-actions #btn-delete-playlist` : 44 px, rond.
-  pub const DELETE_SIZE: f32 = css(44.0);
-  pub const DELETE_ICON: f32 = 18.0;
 
   /// `#playlist-sort-dropdown` : 210 px ; `.m3-dropdown-trigger` : `padding: 10px 14px; gap: 8px;
   /// border-radius: 12px; 14px x --font-scale`, weight 500; measured height 39.7 CSS px.

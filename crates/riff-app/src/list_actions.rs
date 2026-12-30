@@ -7,6 +7,7 @@ use crate::library::{self, FAVORITES_SCOPE};
 use crate::playlist_link;
 use crate::rule_lists::RulesMessage;
 use crate::screens::Screen;
+use crate::screens::chrome::tips;
 use crate::theme::icons;
 use crate::ui::{ListCommand, ListId, ListRef, ReplyTag, UiMessage};
 use crate::update::{
@@ -499,6 +500,16 @@ impl App {
         ));
       }
       items.extend(self.folder_items(id));
+      // Last and apart. No question first: the toast offers it back.
+      items.push(
+        MenuItem::new(
+          self.i18n.t(tips::DELETE_PLAYLIST),
+          Message::Ui(UiMessage::PlaylistDeleted(id.clone())),
+        )
+        .icon(icons::CTX_TRASH)
+        .destructive()
+        .divider_before(),
+      );
     }
     if let ListRef::Artist(name) = &list {
       let label = if self.data.is_artist_blocked(name) {
