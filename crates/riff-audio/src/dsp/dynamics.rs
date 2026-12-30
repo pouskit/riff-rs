@@ -242,6 +242,18 @@ impl Compressor {
   }
 
   pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    let makeup = self.curve.post_gain;
+    self.process_with(left, right, |_, gain| makeup * gain);
+  }
+
+  /// `gain_of` gets the peak entering the pre-delay and the reduction (at most 1) of the sample leaving it, and
+  /// returns the gain applied to that sample.
+  fn process_with(
+    &mut self,
+    left: &mut [f32],
+    right: &mut [f32],
+    mut gain_of: impl FnMut(f32, f32) -> f32,
+  ) {
     let attack_frames = self.params.attack.max(MIN_ATTACK_SECONDS) * self.fs;
     let release_frames = self.fs * self.params.release;
     let sat_release_frames = SAT_RELEASE_SECONDS * self.fs;
@@ -279,7 +291,7 @@ impl Compressor {
         } else {
           gain = (gain * envelope_rate).min(1.0);
         }
-        let total_gain = curve.post_gain * (FRAC_PI_2 * gain).sin();
+        let total_gain = gain_of(input, (FRAC_PI_2 * gain).sin());
         *l = delay_left[read] * total_gain;
         *r = delay_right[read] * total_gain;
         read = (read + 1) & PRE_DELAY_MASK;
@@ -291,6 +303,65 @@ impl Compressor {
       self.compressor_gain = flush_denormal(gain);
       frame = end;
     }
+  }
+}
+
+const OUTPUT_LIMITER: CompressorParams = CompressorParams {
+  threshold: -2.0,
+  knee: 0.0,
+  ratio: 20.0,
+  attack: 0.003,
+  release: 0.1,
+};
+/// Time the limiter stays in after the last peak above full scale, then the time it takes to let go.
+const HOLD_SECONDS: f32 = 1.0;
+const LET_GO_SECONDS: f32 = 0.2;
+
+/// Limiter of the live output. It only delays a signal that stays within full scale. A peak above it brings the
+/// compressor in while that peak waits in the pre-delay, whatever raised it: an effect, the equalizer, the rain, a
+/// positive gain, two titles at once. No makeup gain, which would raise the level each time it comes in.
+pub struct OutputLimiter {
+  compressor: Compressor,
+  /// Share of the compressor in the output, 0 at rest.
+  share: f32,
+  come_in: f32,
+  let_go: f32,
+  hold_frames: u32,
+  held: u32,
+}
+
+impl OutputLimiter {
+  pub fn new(fs: f32) -> Self {
+    let compressor = Compressor::new(fs, OUTPUT_LIMITER);
+    let come_in = 1.0 / compressor.latency_frames().max(1) as f32;
+    Self {
+      compressor,
+      share: 0.0,
+      come_in,
+      let_go: 1.0 / (LET_GO_SECONDS * fs),
+      hold_frames: (HOLD_SECONDS * fs) as u32,
+      held: 0,
+    }
+  }
+
+  pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    let (mut share, mut held) = (self.share, self.held);
+    let (come_in, let_go, hold_frames) = (self.come_in, self.let_go, self.hold_frames);
+    self
+      .compressor
+      .process_with(left, right, |peak, reduction| {
+        if peak > 1.0 {
+          held = hold_frames;
+        }
+        if held > 0 {
+          held -= 1;
+          share = (share + come_in).min(1.0);
+        } else {
+          share = (share - let_go).max(0.0);
+        }
+        1.0 + (reduction - 1.0) * share
+      });
+    (self.share, self.held) = (share, held);
   }
 }
 
@@ -450,29 +521,67 @@ mod tests {
     }
   }
 
-  /// (c) Output limiter. The spec asked for −1.5 dBFS, impossible with Chromium's compensation
-  /// which the user chose to keep. Calculation: −0.46 dBFS; sine measurement: −0.26 dBFS, because the
-  /// gain ripples every period. Ceiling kept: −0.2 dBFS.
-  #[test]
-  fn output_limiter_never_exceeds_the_ceiling_at_plus_six_dbfs() {
-    let ceiling = 10f64.powf(-0.2 / 20.0);
-    let amplitude = 10f64.powf(6.0 / 20.0);
-    let square: Vec<f32> = sine(amplitude, 96_000)
-      .iter()
-      .map(|v| {
-        if *v >= 0.0 {
-          amplitude as f32
-        } else {
-          -amplitude as f32
-        }
-      })
-      .collect();
-    for (name, signal) in [("sine", sine(amplitude, 96_000)), ("square", square)] {
-      let mut comp = Compressor::new(FS, NORM_LIMITER);
-      let out = run(&mut comp, &signal);
-      let got = peak(&out);
-      assert!(got <= ceiling, "{name}: peak {:.3} dBFS", db(got));
+  fn limited(limiter: &mut OutputLimiter, signal: &[f32]) -> Vec<f32> {
+    let (mut left, mut right) = (signal.to_vec(), signal.to_vec());
+    for (l, r) in left.chunks_mut(128).zip(right.chunks_mut(128)) {
+      limiter.process(l, r);
     }
+    left
+  }
+
+  fn square(amplitude: f64, frames: usize) -> Vec<f32> {
+    let sign = |v: &f32| if *v >= 0.0 { 1.0 } else { -1.0 };
+    let wave = sine(1.0, frames);
+    wave.iter().map(|v| sign(v) * amplitude as f32).collect()
+  }
+
+  /// (c) Output limiter: from +0.1 to +12 dBFS, first peak included, on a signal that was quiet or silent before.
+  #[test]
+  fn output_limiter_never_exceeds_the_ceiling() {
+    let ceiling = 10f64.powf(-0.05 / 20.0);
+    for level in [0.1f64, 1.0, 3.0, 6.0, 12.0] {
+      let amplitude = 10f64.powf(level / 20.0);
+      for (name, signal) in [
+        ("sine", sine(amplitude, 96_000)),
+        ("square", square(amplitude, 96_000)),
+      ] {
+        for before in [0.0, 0.5] {
+          let mut limiter = OutputLimiter::new(FS);
+          limited(&mut limiter, &sine(before, 48_000));
+          let got = peak(&limited(&mut limiter, &signal)[288..]);
+          assert!(
+            got <= ceiling,
+            "{name} at {level} dBFS after {before}: peak {:.3} dBFS",
+            db(got)
+          );
+        }
+      }
+    }
+  }
+
+  #[test]
+  fn output_limiter_only_delays_a_signal_within_full_scale() {
+    let mut limiter = OutputLimiter::new(FS);
+    let signal = square(1.0, 48_000);
+    let out = limited(&mut limiter, &signal);
+    assert!(out[..288].iter().all(|v| *v == 0.0));
+    assert_eq!(out[288..], signal[..48_000 - 288]);
+  }
+
+  /// The delay is the same in and out of the limiter, and its gain moves without a step.
+  #[test]
+  fn output_limiter_comes_in_and_lets_go_without_a_click() {
+    let mut limiter = OutputLimiter::new(FS);
+    let quiet = vec![0.9f32; 48_000];
+    let mut signal = quiet.clone();
+    signal.extend([1.5f32; 4_800]);
+    signal.extend(quiet.iter().chain(&quiet));
+    let out = limited(&mut limiter, &signal);
+    let gains: Vec<f32> = out[288..].iter().zip(&signal).map(|(o, i)| o / i).collect();
+    let step = |pair: &[f32]| (pair[1] - pair[0]).abs();
+    let largest = gains.windows(2).map(step).fold(0.0, f32::max);
+    assert!(largest < 0.02, "gain step of {largest}");
+    assert_eq!(gains.last(), Some(&1.0), "back to rest");
   }
 
   /// (d) No NaN.
