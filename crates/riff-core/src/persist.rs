@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::Duration;
 
 /// Version written at the root of the native files (`user-data.json`, `native-settings.json`).
@@ -30,6 +30,10 @@ const READ_RETRY_MS: [u64; 2] = [20, 50];
 const KEEP_ASIDE: usize = 5;
 /// Bound of the `-1`, `-2`... suffixes searched for a free name.
 const MAX_SUFFIX: u32 = 1000;
+
+/// Shared by the replacements in progress. Windows can answer "not found" for the target of a rename for a few
+/// milliseconds: a file is missing only if it is still so while this is held alone.
+static REPLACING: RwLock<()> = RwLock::new(());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -128,7 +132,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
       SEQ.fetch_add(1, Ordering::Relaxed)
     ),
   )?;
-  let result = write_tmp(&tmp, bytes).and_then(|()| rename_retry(&tmp, path));
+  let result = write_tmp(&tmp, bytes).and_then(|()| {
+    let _replacing = REPLACING.read().unwrap_or_else(|e| e.into_inner());
+    rename_retry(&tmp, path)
+  });
   if result.is_err() {
     let _ = fs::remove_file(&tmp);
     return result;
@@ -180,7 +187,14 @@ fn read_once(path: &Path, max_bytes: u64) -> io::Result<Read> {
 pub fn read(path: &Path, max_bytes: u64) -> Read {
   let mut delays = READ_RETRY_MS.iter();
   loop {
-    match read_once(path, max_bytes) {
+    let outcome = match read_once(path, max_bytes) {
+      Ok(Read::Missing) => {
+        let _alone = REPLACING.write().unwrap_or_else(|e| e.into_inner());
+        read_once(path, max_bytes)
+      }
+      other => other,
+    };
+    match outcome {
       Ok(outcome) => return outcome,
       Err(err) => match delays.next() {
         Some(ms) => std::thread::sleep(Duration::from_millis(*ms)),
@@ -705,6 +719,25 @@ mod tests {
     reader.join().unwrap();
     assert!(tmp_files(&tmp).is_empty());
     assert!(parse_object(&fs::read(&*path).unwrap()).is_some());
+  }
+
+  #[test]
+  fn a_file_being_replaced_is_not_missing() {
+    let tmp = dir("replaced");
+    let path = tmp.join("data.json");
+    let replacing = REPLACING.read().unwrap();
+    let reader = {
+      let path = path.clone();
+      std::thread::spawn(move || read(&path, 1024))
+    };
+    std::thread::sleep(Duration::from_millis(60));
+    fs::write(&path, b"{}").unwrap();
+    drop(replacing);
+    let outcome = reader.join().unwrap();
+    assert!(
+      matches!(&outcome, Read::Bytes(bytes) if bytes == b"{}"),
+      "{outcome:?}"
+    );
   }
 
   /// An antivirus or a backup reads the file without sharing its removal: held at the source, Windows answers 32,
