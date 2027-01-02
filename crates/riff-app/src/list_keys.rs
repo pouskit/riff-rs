@@ -58,13 +58,9 @@ pub(crate) fn keyed<'a>(
 }
 
 impl App {
-  /// Rows the arrow keys can be on: of the queue, only the tracks to come.
+  /// Rows the arrow keys can be on.
   pub(crate) fn rows(&self, list: ListId) -> Range<usize> {
-    let len = self.list_len(list);
-    match list {
-      ListId::Queue => len - self.player.up_next().len().min(len)..len,
-      _ => 0..len,
-    }
+    0..self.list_len(list)
   }
 
   /// Something over the page has the keyboard.
@@ -233,6 +229,8 @@ impl App {
       match list {
         ListId::Playlist => self.remove_playlist_tracks(std::slice::from_ref(&track)),
         ListId::Local => self.track_command(track, TrackCommand::RemoveLocal),
+        // The song that plays keeps its place.
+        ListId::Queue if self.player.index == Some(index) => return Vec::new(),
         ListId::Queue => self.track_command(track, TrackCommand::RemoveFromQueue(index)),
         ListId::Favorites => self.remove_favorite(&track),
         _ => return Vec::new(),

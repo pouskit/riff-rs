@@ -1,7 +1,7 @@
-//! "Next up": the rest of the queue, in the right column ([`super::right_panel`]) and in the expanded player. Compact
-//! rows, virtualized: a click plays, a drag reorders, the cross of the hovered row removes. The rows are those of
-//! [`ListId::Queue`]: they send the messages of the track lists, with the index in the queue. See
-//! [`crate::theme::tokens::queue`].
+//! "Next up": the queue, in the right column ([`super::right_panel`]) and in the expanded player: what was heard, dimmed,
+//! the song that plays, lit, then what follows. It opens on the song that plays. Compact rows, virtualized: a click
+//! plays, a drag reorders, the cross of the hovered row removes. The rows are those of [`ListId::Queue`]: they send the
+//! messages of the track lists, with the index in the queue. See [`crate::theme::tokens::queue`].
 
 use super::chrome::{tip, tips};
 use super::home::{Roles, page_scroll_style, row_icon_pill};
@@ -30,6 +30,10 @@ use iced::{Background, Border, ContentFit, Element, Fill, Padding, border, mouse
 
 const LIST: ListId = ListId::Queue;
 
+/// Share of the ink and of the cover of a song already heard.
+const HEARD_INK: f32 = 0.6;
+const HEARD_COVER: f32 = 0.5;
+
 fn ui(message: UiMessage) -> Message {
   Message::Ui(message)
 }
@@ -48,27 +52,30 @@ fn marked_by_hand(app: &App) -> usize {
 fn next_up_window(app: &App, height: f32) -> VirtualList {
   let mut list = app.ui.list(LIST);
   list.viewport_height = height;
-  let content = app.player.up_next().len() as f32 * list.row_height;
+  let content = app.player.queue.len() as f32 * list.row_height;
   list.offset = list.offset.clamp(0.0, (content - height).max(0.0));
   list
 }
 
+/// Nothing to list beside the song that plays.
+fn nothing_queued(app: &App) -> bool {
+  app.player.up_next().is_empty() && app.player.queue.len() <= 1
+}
+
 /// Covers of the rows on screen, only while "Next up" is shown.
 pub fn next_up_cover_urls(app: &App, out: &mut Vec<String>) {
-  if app.seen_view() != SidePanel::Next {
+  if app.seen_view() != SidePanel::Next || nothing_queued(app) {
     return;
   }
-  let upcoming = app.player.up_next().len();
-  let first = app.player.queue.len() - upcoming;
   // The list is never taller than the window.
   let height = app.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
-  let visible = next_up_window(app, height).visible(upcoming);
-  let songs = app.player.queue[first..].get(visible).unwrap_or_default();
+  let visible = next_up_window(app, height).visible(app.player.queue.len());
+  let songs = app.player.queue.get(visible).unwrap_or_default();
   out.extend(songs.iter().filter_map(|track| app.cover_of(track)));
 }
 
 /// `.np-queue-art`: 34 px cover, `surface-container-highest` background while the image is missing.
-fn art<'a>(app: &App, c: Roles, index: usize) -> Element<'a, Message> {
+fn art<'a>(app: &App, c: Roles, index: usize, opacity: f32) -> Element<'a, Message> {
   let song = app.player.queue.get(index);
   let handle = song
     .and_then(|track| app.cover_of(track))
@@ -79,6 +86,7 @@ fn art<'a>(app: &App, c: Roles, index: usize) -> Element<'a, Message> {
       .height(metrics::ART)
       .content_fit(ContentFit::Cover)
       .border_radius(metrics::ART_RADIUS)
+      .opacity(opacity)
       .into(),
     None => container(space())
       .width(metrics::ART)
@@ -177,7 +185,7 @@ pub(super) fn tab<'a>(
 }
 
 /// Row of queue index `index`: cover, title and artist, then the mark of an addition by hand and, under the
-/// pointer, the removal. `width`: that of the list.
+/// pointer, the removal, which the song that plays does not have. `width`: that of the list.
 fn entry_row<'a>(
   app: &'a App,
   c: Roles,
@@ -190,6 +198,16 @@ fn entry_row<'a>(
     return space().height(pitch).into();
   };
   let hovered = app.ui.row_hover == Some((LIST, index));
+  let playing = app.player.index == Some(index);
+  let heard = app.player.index.is_some_and(|current| index < current);
+  // Dimmed, not hidden: a click plays it again.
+  let ink = |color: iced::Color| {
+    if heard {
+      faded(color, HEARD_INK)
+    } else {
+      color
+    }
+  };
   let drop_target = app
     .ui
     .press
@@ -224,15 +242,19 @@ fn entry_row<'a>(
       app.i18n.name(track.title_text()),
       metrics::TITLE_TEXT,
       fonts::MEDIUM,
-      c.on_surface
+      if playing {
+        c.primary
+      } else {
+        ink(c.on_surface)
+      }
     ),
-    line(&second, metrics::ARTIST_TEXT, fonts::UI, c.variant),
+    line(&second, metrics::ARTIST_TEXT, fonts::UI, ink(c.variant)),
   ]
   .spacing(metrics::INFO_GAP)
   .width(Fill)
   .clip(true);
   let mut content = Row::new()
-    .push(art(app, c, index))
+    .push(art(app, c, index, if heard { HEARD_COVER } else { 1.0 }))
     .push(info)
     .spacing(metrics::ROW_GAP)
     .align_y(Vertical::Center);
@@ -245,7 +267,7 @@ fn entry_row<'a>(
       tip(mark.into(), app.i18n.t("Added by you")),
     ));
   }
-  content = content.push(if hovered {
+  content = content.push(if hovered && !playing {
     let remove = ui(UiMessage::RowCommand(
       LIST,
       index,
@@ -271,16 +293,18 @@ fn entry_row<'a>(
       .height(metrics::ACTION)
       .into()
   });
+  let lit = if playing {
+    metrics::ROW_PLAYING_SHARE
+  } else {
+    metrics::ROW_HOVER_SHARE * hover_mix
+  };
   let body = container(content)
     .padding([0.0, metrics::ROW_PADDING_X])
     .width(Fill)
     .height(metrics::ROW_HEIGHT)
     .align_y(Vertical::Center)
     .style(move |_| container::Style {
-      background: Some(Background::Color(faded(
-        c.on_surface,
-        metrics::ROW_HOVER_SHARE * hover_mix,
-      ))),
+      background: Some(Background::Color(faded(c.on_surface, lit))),
       border: if drop_target {
         Border {
           color: c.primary,
@@ -311,11 +335,11 @@ fn entry_row<'a>(
     .into()
 }
 
-/// The number of tracks and "Refresh" when it can change them, then the rest of the queue. Its name is on its tab.
+/// The number of tracks to come and "Refresh" when it can change them, then the queue. Its name is on its tab.
 pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
-  let len = app.player.up_next().len();
-  let title = if len > 0 {
-    app.i18n.count(len, "1 track", "{count} tracks")
+  let upcoming = app.player.up_next().len();
+  let title = if upcoming > 0 {
+    app.i18n.count(upcoming, "1 track", "{count} tracks")
   } else {
     String::new()
   };
@@ -341,7 +365,7 @@ pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
       right: metrics::BODY_PADDING_X,
       ..Padding::ZERO
     });
-  let body: Element<'a, Message> = if len == 0 {
+  let body: Element<'a, Message> = if nothing_queued(app) {
     container(
       text(app.i18n.t("Nothing queued next"))
         .size(metrics::EMPTY_TEXT)
@@ -352,10 +376,11 @@ pub(super) fn list<'a>(app: &'a App, c: Roles) -> Element<'a, Message> {
     .into()
   } else {
     responsive(move |size| {
-      let start = app.player.queue.len() - len;
-      let marked = marked_by_hand(app);
-      let rows = next_up_window(app, size.height).window(len, |at| {
-        entry_row(app, c, start + at, at < marked, size.width)
+      let len = app.player.queue.len();
+      let start = len - upcoming;
+      let marked = start..start + marked_by_hand(app);
+      let rows = next_up_window(app, size.height).window(len, |index| {
+        entry_row(app, c, index, marked.contains(&index), size.width)
       });
       let rows = crate::list_keys::keyed(app, LIST, rows);
       scrollable(container(rows).padding([0.0, metrics::BODY_PADDING_X]))
@@ -461,9 +486,9 @@ mod tests {
   #[test]
   fn a_long_queue_builds_only_the_rows_on_screen() {
     let mut app = playing(2000);
-    assert_eq!(built(&app, 600.0, &[0, 1, 5, 40, 1999]), [1, 5]);
+    assert_eq!(built(&app, 600.0, &[0, 1, 5, 40, 1999]), [0, 1, 5]);
     let window = next_up_window(&app, 600.0);
-    assert!(window.visible(app.player.up_next().len()).len() < 30);
+    assert!(window.visible(app.player.queue.len()).len() < 30);
     let mut list = app.ui.list(LIST);
     list.scrolled(1000.0 * list.row_height, 600.0);
     app.ui.lists.insert(LIST, list);
@@ -471,6 +496,22 @@ mod tests {
     // The queue shrinks under a list that can no longer scroll: the offset does not point past it.
     app.player.queue.truncate(4);
     assert_eq!(built(&app, 600.0, &[1, 2, 3]), [1, 2, 3]);
+  }
+
+  /// A jump further down the queue keeps every song in the list, heard or not.
+  #[test]
+  fn the_songs_before_the_one_that_plays_stay_listed() {
+    let mut app = playing(8);
+    app.player.play_at(6);
+    let all: Vec<usize> = (0..8).collect();
+    assert_eq!(built(&app, 900.0, &all), all);
+    app.player.play_at(7);
+    assert!(app.player.up_next().is_empty());
+    assert_eq!(built(&app, 900.0, &all), all, "the last one too");
+    app.player.queue.truncate(1);
+    app.player.index = Some(0);
+    assert!(nothing_queued(&app));
+    assert!(built(&app, 900.0, &[0]).is_empty());
   }
 
   #[test]
@@ -500,7 +541,7 @@ mod tests {
       let mut urls = Vec::new();
       next_up_cover_urls(&app, &mut urls);
       // Without an address of its own, that of its video.
-      assert_eq!(urls[0], "https://i.ytimg.com/vi/video000001/hqdefault.jpg");
+      assert_eq!(urls[1], "https://i.ytimg.com/vi/video000001/hqdefault.jpg");
       assert!(urls.len() < 60, "{origin:?}: {}", urls.len());
       let wanted = app.wanted_images();
       assert!(

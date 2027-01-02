@@ -23,9 +23,9 @@ use crate::ui::{PlayerMessage, SidePanel, TrackCommand, UiMessage};
 use crate::ui_ids::named;
 use crate::user_data::Track;
 use crate::visuals::canvas::{CoverLayer, MiniBarsCanvas, ShapeCover, shape_radii};
-use crate::visuals::playbar::{MorphIcon, scrub_extent};
+use crate::visuals::playbar::{Glide, GlideState, MorphIcon, scrub_extent};
 use crate::visuals::{shapes, spinner, viz};
-use crate::widgets::button::outlined;
+use crate::widgets::button::{glass, outlined};
 use crate::widgets::focus::{Focus, focusable};
 use crate::widgets::menu::MenuItem;
 use crate::widgets::touch::Touch;
@@ -69,6 +69,8 @@ struct Roles {
   on_primary: Color,
   /// `--panel-bg`: bar background.
   panel: Color,
+  /// [`App::glass_buttons`].
+  glass: bool,
 }
 
 fn rgb(color: Rgb) -> Color {
@@ -88,7 +90,27 @@ impl Roles {
       primary: rgb(s.primary),
       on_primary: rgb(s.on_primary),
       panel: rgb(s.surface_container_low),
+      glass: app.glass_buttons(),
     }
+  }
+
+  /// Contour of a secondary button, or light glass when the option asks for it.
+  fn secondary(
+    self,
+    theme: &Theme,
+    status: button::Status,
+    mix: HoverMix,
+    style: button::Style,
+  ) -> button::Style {
+    if !self.glass {
+      return outlined(theme, status, style);
+    }
+    let share = if status == button::Status::Pressed {
+      1.0
+    } else {
+      mix.color.max(mix.press)
+    };
+    glass(style, self.on_surface, share)
   }
 }
 
@@ -194,7 +216,7 @@ fn pill_style(
         bar::HOVER_LAYER * mix.color,
       )));
     }
-    outlined(theme, status, style)
+    roles.secondary(theme, status, mix, style)
   }
 }
 
@@ -205,7 +227,14 @@ fn toggle_style(
   active: bool,
   mix: HoverMix,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-  move |theme, status| outlined(theme, status, toggle_fill(roles, active, mix, status))
+  move |theme, status| {
+    let style = toggle_fill(roles, active, mix, status);
+    if active {
+      outlined(theme, status, style)
+    } else {
+      roles.secondary(theme, status, mix, style)
+    }
+  }
 }
 
 fn toggle_fill(roles: Roles, active: bool, mix: HoverMix, status: button::Status) -> button::Style {
@@ -254,7 +283,7 @@ fn skip_style(roles: Roles, mix: HoverMix) -> impl Fn(&Theme, button::Status) ->
         roles.on_surface,
       ),
     );
-    outlined(theme, status, style)
+    roles.secondary(theme, status, mix, style)
   }
 }
 
@@ -696,15 +725,7 @@ fn current_cover<'a>(
       .y(center.y - bar::COVER / 2.0);
     return (square.into(), None);
   }
-  let duration = app
-    .playback
-    .duration
-    .map_or(0.0, |duration| duration.as_secs_f32());
-  let progress = if duration > 0.0 {
-    (app.playback.position.as_secs_f32() / duration).clamp(0.0, 1.0)
-  } else {
-    0.0
-  };
+  let progress = app.ring_progress();
   let hover = app.visuals.shape.hover_progress;
   let immersive = app.immersive_active();
   let program = |layer, center| ShapeCover {
@@ -1088,6 +1109,7 @@ fn center_column<'a>(app: &'a App, roles: Roles, width: f32) -> Element<'a, Mess
   let scrubber = Scrubber {
     duration,
     progress: app.scrub_progress(duration, shown),
+    glide: app.scrub_glide(),
     phase: app.wave_phase(),
     wavy: app.wavy_progress_on(),
     primary: roles.primary,
@@ -1509,6 +1531,8 @@ pub(super) struct Scrubber {
   pub(super) duration: f32,
   /// Displayed share of the track (`scrubProgress`), after following the position.
   pub(super) progress: f32,
+  /// Lets the line move between two positions of the engine.
+  pub(super) glide: Option<Glide>,
   /// Phase de l'onde en radians (`scrubPhase`, `App::wave_phase`).
   pub(super) phase: f32,
   /// Wave or straight line ([`App::wavy_progress_on`]).
@@ -1532,8 +1556,14 @@ const KNOB_DRAG: (f32, f32) = (9.0, 32.0);
 const SHOW_KNOB: bool = false;
 
 #[derive(Default)]
-pub(super) struct DragState {
+struct DragState {
   dragging: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ScrubState {
+  dragging: bool,
+  glide: GlideState,
 }
 
 impl Scrubber {
@@ -1547,16 +1577,23 @@ impl Scrubber {
 }
 
 impl canvas::Program<Message> for Scrubber {
-  type State = DragState;
+  type State = ScrubState;
 
   fn update(
     &self,
-    state: &mut DragState,
+    state: &mut ScrubState,
     event: &Event,
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> Option<canvas::Action<Message>> {
     match event {
+      Event::Window(iced::window::Event::RedrawRequested(now)) => {
+        let track = bounds.width - 2.0 * tokens::css(SCRUB_PAD);
+        state
+          .glide
+          .redraw(self.glide.as_ref(), track, *now)
+          .map(canvas::Action::request_redraw_at)
+      }
       Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
         if self.duration > 0.0 && cursor.is_over(bounds) =>
       {
@@ -1584,7 +1621,7 @@ impl canvas::Program<Message> for Scrubber {
 
   fn draw(
     &self,
-    state: &DragState,
+    state: &ScrubState,
     renderer: &Renderer,
     _theme: &Theme,
     bounds: Rectangle,
@@ -1596,7 +1633,10 @@ impl canvas::Program<Message> for Scrubber {
     let width = bounds.width / tokens::ZOOM;
     let height = bounds.height / (tokens::ZOOM * self.squash);
     let center_y = height / 2.0;
-    let progress = self.progress.clamp(0.0, 1.0);
+    let progress = state
+      .glide
+      .progress(self.duration, self.progress)
+      .clamp(0.0, 1.0);
     let (knob_width, knob_height) = if state.dragging { KNOB_DRAG } else { KNOB_REST };
     let knob_radius = knob_width / 2.0;
     let track_width = (width - 2.0 * SCRUB_PAD).max(0.0);
@@ -1672,7 +1712,7 @@ impl canvas::Program<Message> for Scrubber {
 
   fn mouse_interaction(
     &self,
-    state: &DragState,
+    state: &ScrubState,
     bounds: Rectangle,
     cursor: mouse::Cursor,
   ) -> mouse::Interaction {
@@ -2006,6 +2046,7 @@ mod tests {
     let scrubber = Scrubber {
       duration: 200.0,
       progress: 0.0,
+      glide: None,
       phase: 0.0,
       wavy: true,
       primary: Color::WHITE,

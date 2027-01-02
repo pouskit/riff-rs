@@ -247,10 +247,15 @@ pub struct WindowTracker {
   launch: WindowBounds,
   /// The window took the place of one closed in the notification area: the startup is over.
   pub reopened: bool,
+  /// Refresh rate of the screen of the window, in hertz, and when it was read.
+  screen_hz: (Option<f32>, Option<Instant>),
   /// Last `maximized?` question: what it was asked for, and when.
   asked: Option<(Placement, Instant)>,
   check_pending: bool,
 }
+
+/// Time between two reads of the refresh rate of the screen.
+const SCREEN_RATE_EVERY: Duration = Duration::from_secs(5);
 
 /// What compact mode must restore.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -291,6 +296,24 @@ impl WindowTracker {
     let scale = self.scale.unwrap_or(1.0);
     let bounds = self.launch.restored(scale, self.minimum());
     (bounds != self.launch.restored(scale, min_size(None))).then_some(bounds)
+  }
+
+  /// The rate is read again from time to time: the window may have changed screens, and the screen of rate.
+  #[must_use]
+  pub fn screen_rate_due(&self, at: Instant) -> bool {
+    self
+      .screen_hz
+      .1
+      .is_none_or(|read| at.saturating_duration_since(read) >= SCREEN_RATE_EVERY)
+  }
+
+  pub fn screen_rate_known(&mut self, hz: Option<f32>, at: Instant) {
+    self.screen_hz = (hz, Some(at));
+  }
+
+  #[must_use]
+  pub fn screen_hz(&self) -> Option<f32> {
+    self.screen_hz.0
   }
 
   pub fn moved(&mut self, position: Point) {

@@ -1231,6 +1231,70 @@ fn expanded_views() {
   assert_eq!(d.app.seen_view(), SidePanel::Jam, "its last tab");
 }
 
+/// The expanded player from the smallest window to a wide low one: nothing covers anything else.
+#[test]
+#[ignore]
+fn expanded_small() {
+  let mut d = Driver::new("expanded_small", drive_app());
+  d.click_text("Midnight City 1");
+  d.send(Message::Ui(UiMessage::ExpandPlayer));
+  d.advance(SETTLE);
+  for (width, height) in [
+    (640.0, 420.0),
+    (800.0, 540.0),
+    (800.0, 900.0),
+    (1000.0, 600.0),
+    (1280.0, 540.0),
+  ] {
+    let size = Size::new(width, height);
+    d.resize(size);
+    for (view, name) in [(SidePanel::Next, "next"), (SidePanel::Lyrics, "lyrics")] {
+      if d.app.seen_view() != view {
+        d.send(Message::Ui(UiMessage::Side(view)));
+      }
+      d.advance(SETTLE);
+      d.snap_crop(
+        &format!("{width}x{height}-{name}"),
+        Rectangle::with_size(size),
+      );
+    }
+  }
+}
+
+/// The full-screen lyrics in a small or low window: nothing covers anything else.
+#[test]
+#[ignore]
+fn karaoke_small() {
+  use riff_app::lyrics::tvk::TvkMessage;
+  use riff_app::lyrics::update::LyricsMessage;
+  let mut d = Driver::new("karaoke_small", drive_app());
+  let track = d.app.player.current.as_mut().expect("a playing track");
+  track.title = Some("A rather long title that needs two lines (Extended Remix)".to_string());
+  d.send(Message::Lyrics(LyricsMessage::OpenTvk));
+  d.advance(SETTLE);
+  for (width, height) in [
+    (640.0, 420.0),
+    (800.0, 540.0),
+    (1280.0, 540.0),
+    (1280.0, 720.0),
+    (1920.0, 1080.0),
+  ] {
+    let size = Size::new(width, height);
+    d.resize(size);
+    for name in ["lyrics", "cover"] {
+      d.send(Message::Lyrics(LyricsMessage::Tvk(TvkMessage::Activity)));
+      d.advance(SETTLE);
+      d.snap_crop(
+        &format!("{width}x{height}-{name}"),
+        Rectangle::with_size(size),
+      );
+      d.send(Message::Lyrics(LyricsMessage::Tvk(
+        TvkMessage::ToggleCoverMode,
+      )));
+    }
+  }
+}
+
 /// Center of the last widget named `name`: the one of the pane, drawn over the window.
 fn on_top(d: &mut Driver, name: &str) -> Point {
   d.visible_names()
@@ -1318,8 +1382,44 @@ fn next_up_row(d: &mut Driver, after: usize) -> bool {
   shown(d, &title)
 }
 
-/// "Next up" stays where it was scrolled, in the expanded player and in the right column, and starts at its top when
-/// one opens over the other.
+/// A song clicked far down "Next up": the list does not move under the pointer, the songs before it stay, and the next
+/// ones are followed.
+#[test]
+#[ignore]
+fn next_up_jump() {
+  let mut d = pane_in_motion("next_up_jump");
+  let list = d.bounds("expanded-views").center();
+  d.snap("first-song");
+  for _ in 0..7 {
+    d.wheel(list, -4.0);
+    d.play(Duration::from_millis(100));
+  }
+  let offset = d.app.ui.list(ListId::Queue).offset;
+  assert!(offset > 600.0, "{offset}");
+  d.hover(list);
+  d.press();
+  d.release();
+  d.play(REST);
+  let index = d.app.player.index.expect("playing");
+  assert!(index > 10, "{index}");
+  assert_eq!(d.app.ui.list(ListId::Queue).offset, offset);
+  let title = |d: &Driver, at: usize| d.app.player.queue[at].title_text().to_string();
+  for at in [index - 1, index, index + 1] {
+    let title = title(&d, at);
+    assert!(shown(&mut d, &title), "{title}");
+  }
+  d.snap("clicked-far-down");
+  for _ in 0..12 {
+    d.click_id("bar-next");
+    d.play(Duration::from_millis(50));
+    let playing = title(&d, d.app.player.index.expect("playing"));
+    assert!(shown(&mut d, &playing), "{playing} is followed");
+  }
+  d.snap("followed");
+}
+
+/// "Next up" stays where it was scrolled, in the expanded player and in the right column, and starts on the song that
+/// plays when one opens over the other.
 #[test]
 #[ignore]
 fn next_up_scroll() {
@@ -1335,8 +1435,8 @@ fn next_up_scroll() {
   stays_scrolled(&mut d, Point::new(refresh.x, refresh.y + 300.0));
   d.send(Message::Ui(UiMessage::ExpandPlayer));
   d.play(REST);
-  assert!(next_up_row(&mut d, 0), "the pane opens at the top");
-  // The column under it lists the same songs, from its own top.
+  assert!(next_up_row(&mut d, 0), "the pane opens on the song");
+  // The column under it lists the same songs, from the one that plays.
   stays_scrolled(&mut d, list);
   d.escape();
   d.play(REST);
@@ -3673,6 +3773,18 @@ fn french() {
     }
     if category == Category::Appearance {
       f.send(Message::Settings(SettingsMessage::WallpaperSyncTogglePanel));
+      // A program that covers the desktop is named above the options.
+      f.send(Message::Settings(SettingsMessage::WallpaperCover(Some(
+        "wallpaper64".to_string(),
+      ))));
+      f.driver.advance(SETTLE);
+      assert!(
+        f.driver
+          .visible_texts()
+          .iter()
+          .any(|(text, _)| text.contains("wallpaper64")),
+        "the notice is shown"
+      );
       f.check("settings-theme-panels");
     }
     for (page, panel) in [
@@ -3801,6 +3913,61 @@ fn immersive_surfaces() {
     "expanded",
     &[(20.0, 500.0), (1240.0, 870.0), (400.0, 960.0)],
   );
+}
+
+/// Point of a round button beside its glyph: its own fill.
+fn beside_the_glyph(d: &mut Driver, id: &'static str) -> (f32, f32) {
+  let center = d.center(id);
+  (center.x - 12.0, center.y)
+}
+
+#[test]
+#[ignore]
+fn glass_buttons() {
+  let mut d = Driver::new("glass_buttons", drive_app());
+  d.send(Message::SetThemeMode(ThemeMode::Immersive));
+  immersive_cover(&mut d, [220, 120, 40], [40, 90, 200]);
+  let open = |d: &mut Driver| {
+    open_settings(d);
+    d.advance(SETTLE);
+    d.send(Message::Settings(SettingsMessage::Search(
+      "immersive".to_string(),
+    )));
+    d.advance(SETTLE);
+    d.click_text_nth("Configure", 0);
+    d.advance(SETTLE);
+  };
+  let shots = |d: &mut Driver, name: &str| {
+    for (view, go) in [
+      ("home", Message::Navigate(Screen::Home)),
+      (
+        "playlist",
+        Message::Ui(UiMessage::OpenPlaylist("pl-1".to_string())),
+      ),
+    ] {
+      d.send(go);
+      d.advance(SETTLE);
+      d.leave();
+      d.advance(SETTLE);
+      d.snap_crop(&format!("{name}-{view}"), Rectangle::with_size(SIZE));
+    }
+  };
+  assert!(d.app.glass_buttons(), "on by default");
+  shots(&mut d, "glass");
+  let points = [
+    beside_the_glyph(&mut d, "bar-shuffle"),
+    beside_the_glyph(&mut d, "bar-queue"),
+    beside_the_glyph(&mut d, "bar-previous"),
+  ];
+  assert_see_through(&mut d, "playback-bar", &points);
+  open(&mut d);
+  d.click_id("immersive-glass");
+  assert!(!d.app.glass_buttons());
+  d.advance(SETTLE);
+  d.snap("settings");
+  d.click_id("settings-close");
+  d.advance(SETTLE);
+  shots(&mut d, "solid");
 }
 
 /// Theme and canvas of a two-tone cover, as playing it would set them.
@@ -5420,7 +5587,7 @@ fn assert_header_fits(d: &mut Driver) {
 #[test]
 #[ignore]
 fn share_card() {
-  use riff_app::images::{ImageKey, SIZE_HERO};
+  use riff_app::images::{ImageKey, full_size};
   use riff_app::share_card::window::{CardImage, Output, ShareMessage};
   let mut app = listened_app();
   let token = app.player.token;
@@ -5434,7 +5601,7 @@ fn share_card() {
     Ok(serde_json::json!({ "success": true, "lyrics": CARD_LRC, "source": "LRCLIB" })),
   )));
   let cover = playing.thumbnail.clone().expect("a cover address");
-  let key = ImageKey::new(&cover, SIZE_HERO);
+  let key = ImageKey::new(&cover, full_size(560.0));
   let small = Size::new(1280.0, 720.0);
   let scaled = Size::new(853.0, 480.0);
   let mut d = Driver::new("share_card", app);
@@ -5945,8 +6112,8 @@ fn keyboard_lists() {
       break;
     }
   }
-  let next = d.app.player.index.expect("playing") + 1;
-  ringed(&mut d, ListId::Queue, next, ListId::Queue.scroll_id());
+  let playing = d.app.player.index.expect("playing");
+  ringed(&mut d, ListId::Queue, playing, ListId::Queue.scroll_id());
   hit(&mut d, key::Named::End);
   let last = d.app.player.queue.len() - 1;
   ringed(&mut d, ListId::Queue, last, ListId::Queue.scroll_id());
@@ -6748,12 +6915,54 @@ fn reopened_pages_start_at_top() {
     d.advance(SETTLE);
   };
   open_album(&mut d, "Album One");
-  let top = top_of(&mut d, "Album One").expect("the title of the first album");
+  let top = top_of(&mut d, "Row 1").expect("the first track of the first album");
   d.scroll_page("view-album", 900.0);
-  assert_ne!(top_of(&mut d, "Album One"), Some(top), "the page scrolled");
+  assert_ne!(top_of(&mut d, "Row 1"), Some(top), "the page scrolled");
   open_album(&mut d, "Album Two");
   d.snap("second-album");
-  assert_eq!(top_of(&mut d, "Album Two"), Some(top), "album page");
+  assert_eq!(top_of(&mut d, "Row 1"), Some(top), "album page");
+
+  // A long album: the list scrolls, the arrow, the cover and the buttons stay, in every window.
+  for (width, height) in [
+    (1920.0, 1080.0),
+    (1280.0, 720.0),
+    (1000.0, 700.0),
+    (800.0, 540.0),
+  ] {
+    d.resize(Size::new(width, height));
+    d.scroll_page("view-album", 0.0);
+    d.advance(SETTLE);
+    let wide = width > 1100.0;
+    let stay: &[&'static str] = if wide {
+      &["album-back", "album-save", "list-more"]
+    } else {
+      &["album-back"]
+    };
+    let before: Vec<Rectangle> = stay.iter().map(|name| d.bounds(name)).collect();
+    d.snap(&format!("album-top-{width}"));
+    if wide {
+      // The heart is on a line of the buttons, not under them.
+      assert_eq!(before[1].center_y(), before[2].center_y(), "{width}");
+      // The wheel over the title scrolls the list too, once the column has nothing left to show.
+      let title = Point::new(before[1].x, before[1].y - 60.0);
+      for _ in 0..10 {
+        d.wheel(title, -4.0);
+      }
+      assert!(top_of(&mut d, "Row 1").is_none(), "{width}: wheel");
+      d.scroll_page("view-album", 0.0);
+      for _ in 0..10 {
+        d.wheel(title, 4.0);
+      }
+    }
+    d.scroll_page("view-album", 1500.0);
+    d.advance(SETTLE);
+    assert!(top_of(&mut d, "Row 1").is_none(), "{width}: scrolled");
+    let after: Vec<Rectangle> = stay.iter().map(|name| d.bounds(name)).collect();
+    assert_eq!(after, before, "{width}");
+    d.snap(&format!("album-scrolled-{width}"));
+  }
+  d.click_id("album-back");
+  assert_ne!(d.app.screen, Screen::Album);
 }
 
 /// The names the data holds in place of a missing title or artist are French on every screen that shows them.

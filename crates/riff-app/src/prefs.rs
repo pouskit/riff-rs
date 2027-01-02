@@ -777,6 +777,8 @@ pub struct SettingsUi {
   pub accent_open: bool,
   /// Sub-panel toggled by "Configure" on the "Sync Windows wallpaper" row.
   pub wallpaper_sync_open: bool,
+  /// Program that hides the Windows wallpaper, looked for when the sub-panel opens.
+  pub wallpaper_cover: Option<String>,
   /// Sub-panel toggled by "Configure" on the "Theme mode" row when Immersive is selected.
   pub immersive_open: bool,
   pub order_drag: Option<(OrderList, usize)>,
@@ -820,6 +822,7 @@ pub enum ImmersiveMessage {
   Blur(u16),
   ColorMix(u8),
   PanelOpacity(u8),
+  GlassButtons(bool),
   Reset,
 }
 
@@ -845,6 +848,7 @@ pub enum SettingsMessage {
   Unfold(Panel),
   /// `Configure` button of `Sync Windows wallpaper`.
   WallpaperSyncTogglePanel,
+  WallpaperCover(Option<String>),
   WallpaperSync(WallpaperSyncMessage),
   /// "Configure" button of the immersive mode on the "Theme mode" row.
   ImmersiveTogglePanel,
@@ -893,6 +897,12 @@ impl App {
   #[must_use]
   pub fn scale_factor(&self) -> f32 {
     self.settings.ui_scale as f32 / REFERENCE_SCALE
+  }
+
+  /// Screen pixels of one point of the layout.
+  #[must_use]
+  pub fn pixel_scale(&self) -> f32 {
+    self.window.scale.unwrap_or(1.0) * self.scale_factor()
   }
 
   /// Value of a two-state setting.
@@ -1263,6 +1273,14 @@ impl App {
       }
       SettingsMessage::WallpaperSyncTogglePanel => {
         self.ui.prefs.wallpaper_sync_open = !self.ui.prefs.wallpaper_sync_open;
+        if self.ui.prefs.wallpaper_sync_open {
+          vec![Effect::FindDesktopCover]
+        } else {
+          Vec::new()
+        }
+      }
+      SettingsMessage::WallpaperCover(program) => {
+        self.ui.prefs.wallpaper_cover = program;
         Vec::new()
       }
       SettingsMessage::WallpaperSync(msg) => {
@@ -1315,6 +1333,7 @@ impl App {
           ImmersiveMessage::Blur(px) => im.blur = px.clamp(30, 200),
           ImmersiveMessage::ColorMix(pct) => im.color_mix = pct.min(100),
           ImmersiveMessage::PanelOpacity(pct) => im.panel_opacity = pct.min(90),
+          ImmersiveMessage::GlassButtons(on) => im.glass_buttons = on,
           ImmersiveMessage::Reset => im.reset(),
         }
         self.save_settings()
@@ -2020,8 +2039,14 @@ mod tests {
   fn wallpaper_sync_panel_toggles_and_options_update_and_reset() {
     let mut app = app();
     assert!(!app.ui.prefs.wallpaper_sync_open);
-    send(&mut app, SettingsMessage::WallpaperSyncTogglePanel);
+    let opened = send(&mut app, SettingsMessage::WallpaperSyncTogglePanel);
     assert!(app.ui.prefs.wallpaper_sync_open);
+    assert!(matches!(opened[..], [Effect::FindDesktopCover]));
+    send(
+      &mut app,
+      SettingsMessage::WallpaperCover(Some("wallpaper64".to_string())),
+    );
+    assert_eq!(app.ui.prefs.wallpaper_cover.as_deref(), Some("wallpaper64"));
     send(&mut app, SettingsMessage::WallpaperSyncTogglePanel);
     assert!(!app.ui.prefs.wallpaper_sync_open);
 
@@ -2058,6 +2083,7 @@ mod tests {
       blur: 130,
       color_mix: 35,
       panel_opacity: 40,
+      glass_buttons: false,
     };
     send(
       &mut app,
@@ -2132,6 +2158,16 @@ mod tests {
       SettingsMessage::Immersive(ImmersiveMessage::PanelOpacity(99)),
     );
     assert_eq!(app.settings.immersive.panel_opacity, 90);
+
+    assert!(app.glass_buttons(), "on by default");
+    app.settings.theme_mode = ThemeMode::Dark;
+    assert!(!app.glass_buttons(), "an option of the immersive mode only");
+    app.settings.theme_mode = ThemeMode::Immersive;
+    let effects = send(
+      &mut app,
+      SettingsMessage::Immersive(ImmersiveMessage::GlassButtons(false)),
+    );
+    assert!(saved(&effects) && !app.glass_buttons());
 
     send(
       &mut app,

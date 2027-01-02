@@ -909,12 +909,30 @@ pub(super) fn main_page<'a>(
   overflow: bool,
 ) -> scrollable::Scrollable<'a, Message> {
   use tokens::home as page;
+  page_beside(
+    roles,
+    content,
+    id,
+    overflow,
+    (page::MAIN_TOP, page::MAIN_LEFT),
+  )
+}
+
+/// [`main_page`] with its own paddings at the top and on the left: for a page that scrolls beside what stays fixed.
+pub(super) fn page_beside<'a>(
+  roles: Roles,
+  content: Element<'a, Message>,
+  id: &'static str,
+  overflow: bool,
+  (top, left): (f32, f32),
+) -> scrollable::Scrollable<'a, Message> {
+  use tokens::home as page;
   let right = page::MAIN_RIGHT + if overflow { page::SCROLLBAR } else { 0.0 };
   scrollable(container(content).padding(iced::Padding {
-    top: page::MAIN_TOP,
+    top,
     right,
     bottom: page::MAIN_BOTTOM,
-    left: page::MAIN_LEFT,
+    left,
   }))
   .id(id)
   .direction(scrollable::Direction::Vertical(
@@ -929,12 +947,17 @@ pub(super) fn main_page<'a>(
 }
 
 /// A page starting at its top at each new `run`. In iced 0.14 a keyed column of one child keeps its states across a
-/// change of key: two wrappers take turns.
+/// change of key: two wrappers take turns. It also hands them over to a page built of other widgets, without comparing
+/// the types, and panics: it only ever holds a plain column, which does compare.
 pub(super) fn keyed_by_run(run: u64, page: Element<'_, Message>) -> Element<'_, Message> {
+  let page = column![page].width(Fill).height(Fill);
   if run.is_multiple_of(2) {
-    column![page].width(Fill).height(Fill).into()
+    page.into()
   } else {
-    keyed_column([(run, page)]).width(Fill).height(Fill).into()
+    keyed_column([(run, page.into())])
+      .width(Fill)
+      .height(Fill)
+      .into()
   }
 }
 

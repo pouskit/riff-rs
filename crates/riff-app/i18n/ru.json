@@ -493,6 +493,8 @@
  "Blur": "Размытие",
  "Background brightness": "Яркость фона",
  "Panel opacity": "Непрозрачность панелей",
+ "Glass buttons": "Стеклянные кнопки",
+ "{app} draws over the Windows wallpaper: the changes stay hidden behind it.": "{app} рисует поверх обоев Windows: изменения остаются скрыты за ним.",
  "Move to folder": "Переместить в папку",
  "Remove from folder": "Убрать из папки",
  "Rename folder": "Переименовать папку",

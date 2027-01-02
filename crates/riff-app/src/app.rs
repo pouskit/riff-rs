@@ -151,6 +151,8 @@ pub enum Message {
   },
   WindowMoved(Point),
   WindowResized(Size),
+  /// A cover that failed may be asked again.
+  RetryImages,
   /// The main window gained or lost the focus.
   WindowFocused(bool),
   WindowRescaled(f32),
@@ -364,6 +366,8 @@ pub enum Effect {
   OfflineErase(PathBuf, Vec<crate::offline::Doomed>),
   /// Write of `offline.json`, off the UI thread.
   OfflineWrite(Box<crate::offline::Index>, PathBuf, u64),
+  /// `Message::RetryImages` after this delay.
+  RetryImages(Duration),
   /// Stream of the track that follows, asked before the current one ends.
   ResolveNext {
     id: u64,
@@ -501,6 +505,8 @@ pub enum Effect {
   UpdateYtDlp,
   SetTranslation(bool),
   ListSettingsThemes,
+  /// Looks for a program drawn over the Windows wallpaper.
+  FindDesktopCover,
   AudioSound(Box<riff_audio::AudioSettings>),
   AudioHq(bool, riff_audio::HqSettings),
   /// Lower the vocals, or restore them.
@@ -575,8 +581,10 @@ pub enum Effect {
   LyricsScroll(f32),
   /// Scrolls the sidebar library feed back to the top (tab change).
   SidebarFeedTop,
-  /// The track changed: "Next up" goes back to its top.
-  NextUpTop,
+  /// Scrolls "Next up" to the song that plays.
+  NextUpScroll(f32),
+  /// Moves the scroll of a page by these pixels.
+  ScrollPage(&'static str, f32),
   /// The search results scroll back to the top.
   SearchTop,
   /// The panel of the search bar scrolls to show the chosen line.
@@ -931,6 +939,8 @@ impl App {
       resume_watch.is_some() && !matches!(message, Message::Audio(AudioEvent::Position(_)));
     let track_before = self.player.track_gen;
     let queue_before = self.player.queue_gen;
+    let shuffle_before = self.player.shuffle;
+    let place_before = self.player.index;
     let data_before = self.data_generation;
     let mut effects = self.dispatch(message);
     // The masked track left the player by a way that does not start another: the game cannot go on.
@@ -946,8 +956,14 @@ impl App {
     }
     let mut effects = self.jam_after_update(effects);
     effects.extend(self.jam_ask_invite());
+    let replaced = self.player.queue_gen != queue_before;
+    if self.player.track_gen != track_before
+      || replaced
+      || (self.player.shuffle != shuffle_before && self.player.index != place_before)
+    {
+      effects.extend(self.next_up_moved(place_before, replaced));
+    }
     if self.player.track_gen != track_before {
-      effects.extend(self.next_up_moved(self.player.queue_gen != queue_before));
       effects.extend(self.offline_track_changed());
     }
     if self.data_generation != data_before && !self.data.offline_lists.is_empty() {
@@ -983,22 +999,45 @@ impl App {
     self.suspend_writes(effects)
   }
 
-  /// A new track: "Next up" stays where it was scrolled, and at its top if it was there or if another list became the
-  /// queue (`replaced`). A row being dragged keeps its place.
-  fn next_up_moved(&mut self, replaced: bool) -> Option<Effect> {
+  /// The song that plays is no longer at `before`: "Next up" follows it, unless it was scrolled away from it or the new
+  /// song was clicked there. Another list became the queue (`replaced`): shown from its song. A row being dragged keeps
+  /// its place.
+  fn next_up_moved(&mut self, before: Option<usize>, replaced: bool) -> Option<Effect> {
+    let index = self.player.index;
+    let jumped = self.ui.next.jumped.take();
     if let Some(press) = self.ui.press.filter(|press| press.list == ListId::Queue) {
-      // The pressed row may just have left "Next up": releasing it would move the track now playing.
-      if self.player.index.is_some_and(|index| press.from <= index) {
+      // Releasing the pressed row would move the track now playing.
+      if index == Some(press.from) {
         self.ui.press = None;
       }
       return None;
     }
-    let list = self.ui.list(ListId::Queue);
-    if !replaced && list.offset >= list.row_height {
-      return None;
+    if !replaced {
+      if index.is_some() && jumped == index {
+        return None;
+      }
+      let list = self.ui.list(ListId::Queue);
+      let row = list.row_height;
+      let end = (self.player.queue.len() as f32 * row - list.viewport_height).max(0.0);
+      let offset = list.offset.min(end);
+      let top = |at: usize| at as f32 * row;
+      let on_screen =
+        |at: usize| top(at) + 1.0 >= offset && top(at) + row <= offset + list.viewport_height + 1.0;
+      let followed = before.is_some_and(|at| (top(at).min(end) - offset).abs() < 1.5 * row);
+      let lost = before.is_some_and(on_screen) && !index.is_some_and(on_screen);
+      if !followed && !lost {
+        return None;
+      }
     }
-    self.ui.lists.remove(&ListId::Queue);
-    (self.seen_view() == SidePanel::Next).then_some(Effect::NextUpTop)
+    self.next_up_from_current()
+  }
+
+  /// "Next up" with the song that plays at its top, what was heard above it.
+  pub(crate) fn next_up_from_current(&mut self) -> Option<Effect> {
+    let mut list = self.ui.list(ListId::Queue);
+    list.offset = self.player.index.unwrap_or(0) as f32 * list.row_height;
+    self.ui.lists.insert(ListId::Queue, list);
+    (self.seen_view() == SidePanel::Next).then_some(Effect::NextUpScroll(list.offset))
   }
 
   /// After a move or a resize, see [`WindowTracker::maximized_query`].
@@ -1368,14 +1407,18 @@ impl App {
           }
           Err(reason) => {
             tracing::debug!(%reason, "pochette");
-            let url = key.url.clone();
-            self.images.failed(key.clone(), Instant::now());
+            let (url, now) = (key.url.clone(), Instant::now());
+            self.images.failed(key.clone(), now);
             self.share_cover_settled(&key);
-            return self.cover_fallback_effects(&url);
+            let mut effects = self.cover_fallback_effects(&url);
+            effects.extend(self.images.retry_in(now).map(Effect::RetryImages));
+            return effects;
           }
         }
         Vec::new()
       }
+      // The request for images that follows every message does the rest.
+      Message::RetryImages => Vec::new(),
       Message::PackedLoaded(key, loaded) => {
         let (decoded, jpeg) = Arc::unwrap_or_clone(loaded);
         self.images.insert_packed(key, decoded, Some(jpeg));
@@ -1806,6 +1849,7 @@ impl App {
         | Message::BlurReady(..)
         | Message::ImageLoaded(..)
         | Message::PackedLoaded(..)
+        | Message::RetryImages
         | Message::ToastExpired(_)
         | Message::ToastTimeout(..)
         | Message::ToastHover(..)
@@ -2016,6 +2060,12 @@ impl App {
     f32::from(self.settings.immersive.panel_opacity.min(90)) / 100.0
   }
 
+  /// Secondary buttons in light glass: an option of the immersive mode.
+  #[must_use]
+  pub fn glass_buttons(&self) -> bool {
+    self.settings.immersive.glass_buttons && self.immersive_active()
+  }
+
   /// Images to show on the current screen, most important first.
   #[must_use]
   pub fn wanted_images(&self) -> Vec<ImageKey> {
@@ -2031,7 +2081,7 @@ impl App {
     };
     // First, so that the budget never leaves it out.
     if let Some(crate::ui::Modal::ShareCard(window)) = &self.ui.modal
-      && window.card.cover.is_none()
+      && !window.cover_sharp
       && let Some(key) = &window.cover_key
     {
       add(Some(key.url.clone()), key.size);
@@ -2051,25 +2101,22 @@ impl App {
         images::SIZE_CARD,
       );
     }
-    if self.lyrics.tvk_open && self.settings.visual.tvk_cover_mode {
+    // Large cover of the view in front: decoded only while it is shown, freed by `tvk_settled` or `expanded_settled`.
+    let large = if self.lyrics.tvk_open {
+      Some(self.tvk_cover_size())
+    } else if self.expanded_shown() {
+      Some(self.expanded_cover_size())
+    } else {
+      self.panel_cover_size()
+    };
+    if let Some(size) = large {
       add(
         self
           .player
           .current
           .as_ref()
           .and_then(|track| self.cover_of(track)),
-        images::SIZE_HERO,
-      );
-    }
-    // Large cover of the expanded player: decoded only while it is shown, freed by `expanded_settled`.
-    if self.expanded_shown() {
-      add(
-        self
-          .player
-          .current
-          .as_ref()
-          .and_then(|track| self.cover_of(track)),
-        self.expanded_cover_size(),
+        size,
       );
     }
     if let (Some(crate::ui::Modal::Download), Some(track)) =
@@ -2362,7 +2409,9 @@ impl App {
       .height(Fill)
       .push(slot(backdrop))
       .push(content)
-      .push(slot(self.main_ticker().then(ticker)))
+      .push(slot(
+        self.main_ticker().then(|| ticker(self.frame_period())),
+      ))
       .push(slot(backdrop::bar_visualizer(
         self,
         screen_chrome::PLAYER_HEIGHT,
@@ -2472,9 +2521,10 @@ pub(crate) fn toast_timer(shown: Option<&toast::Toast>) -> Vec<Effect> {
 }
 
 /// Animation timer, absent from the view when nothing is animated. One pixel: `Stack` and `Column` drop a zero-size child.
-pub(crate) fn ticker<'a>() -> Element<'a, Message> {
+pub(crate) fn ticker<'a>(period: Duration) -> Element<'a, Message> {
   canvas(Ticker {
     on_frame: Message::AnimationFrame,
+    period,
   })
   .width(1)
   .height(1)
@@ -3516,19 +3566,26 @@ impl Program {
     {
       frames.frame(at);
     }
+    if self.app.window.screen_rate_due(at) && self.app.fills_screen() {
+      let hz = self.system.screen_hz();
+      self.app.window.screen_rate_known(hz, at);
+    }
+    let period = self.app.frame_period();
     if self.app.visuals.last_tick.is_some_and(|last| {
       at.saturating_duration_since(last)
         < if crate::motion::perf() {
           PERF_TICK
         } else {
-          MIN_TICK
+          period.mul_f32(MIN_TICK)
         }
     }) {
       return Task::none();
     }
     let mut freq = [0_u8; FREQ_BINS];
     self.sync_analyser();
-    if self.app.visualizer_visible() {
+    if self.app.visuals.hold_visualizers(at, period) {
+      freq = self.app.visuals.freq;
+    } else if self.app.visualizer_visible() {
       self.backend.engine.frequency_bytes(&mut freq);
     }
     let effects = self.app.animation_tick(at, &freq);
@@ -4605,11 +4662,14 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     ),
     Effect::FocusList { list, key } => focus_task(list_focus::focus_list(list.focus_id(), key)),
     Effect::RevealRow(target) => focus_task(list_focus::reveal(target)),
-    Effect::NextUpTop => iced::widget::operation::scroll_to(
+    Effect::ScrollPage(page, y) => {
+      iced::widget::operation::scroll_by(page, scrollable::AbsoluteOffset { x: 0.0, y })
+    }
+    Effect::NextUpScroll(y) => iced::widget::operation::scroll_to(
       ListId::Queue.scroll_id(),
       scrollable::AbsoluteOffset {
         x: None,
-        y: Some(0.0),
+        y: Some(y),
       },
     ),
     Effect::SearchPanelScroll(y) => iced::widget::operation::scroll_to(
@@ -5435,6 +5495,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
     | Effect::AbortDownload
     | Effect::RunDownload(_)
     | Effect::CoreJson { .. } => Task::none(),
+    Effect::RetryImages(delay) => Task::future(async move {
+      tokio::time::sleep(delay).await;
+      Message::RetryImages
+    }),
     Effect::AskNeighbours(id, video) => {
       let core = Arc::clone(&backend.core);
       Task::future(async move {
@@ -5545,6 +5609,10 @@ fn run(effect: Effect, backend: &Arc<Backend>) -> Task<Message> {
       crate::system::network::is_online,
     ))
     .map(|online| Message::Ui(UiMessage::NetworkStatus(online.unwrap_or(true)))),
+    Effect::FindDesktopCover => Task::future(tokio::task::spawn_blocking(
+      crate::system::wallpaper::desktop_cover,
+    ))
+    .map(|cover| Message::Settings(SettingsMessage::WallpaperCover(cover.unwrap_or(None)))),
     Effect::SystemRegion => Task::future(tokio::task::spawn_blocking(
       crate::system::platform::system_region,
     ))
@@ -6138,7 +6206,12 @@ mod tests {
 
   #[test]
   fn the_ticker_has_a_size_or_iced_drops_it() {
-    assert!(!ticker().as_widget().size_hint().is_void());
+    assert!(
+      !ticker(crate::widgets::ticker::PERIOD)
+        .as_widget()
+        .size_hint()
+        .is_void()
+    );
   }
 
   #[test]

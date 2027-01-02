@@ -1116,6 +1116,8 @@ pub const UI_KEYS: &[&str] = &[
   "Immersive",
   "Background brightness",
   "Panel opacity",
+  "Glass buttons",
+  "{app} draws over the Windows wallpaper: the changes stay hidden behind it.",
   "Explore",
   "Mood",
   "Trending",
@@ -2517,6 +2519,7 @@ mod tests {
       "Blur",
       "Album colour mix",
       "Panel opacity",
+      "Glass buttons",
       "Reset",
     ];
     for lang in ["fr", "ru", "uk"] {

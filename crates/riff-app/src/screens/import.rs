@@ -172,11 +172,11 @@ pub fn view<'a>(app: &'a App, pending: &'a PendingImport) -> Element<'a, Message
     .width(Fill)
     .height(Fill)
     .style(surface_style);
-  let mut layers = Stack::new()
-    .width(Fill)
-    .height(Fill)
-    .push(page)
-    .push(slot(app.main_ticker().then(crate::app::ticker)));
+  let mut layers = Stack::new().width(Fill).height(Fill).push(page).push(slot(
+    app
+      .main_ticker()
+      .then(|| crate::app::ticker(app.frame_period())),
+  ));
   if let Some(toast) = app.toast_layer() {
     layers = layers.push(toast);
   }

@@ -797,7 +797,13 @@ impl Driver {
   fn execute(&mut self, effect: &Effect) {
     match effect {
       Effect::LyricsScroll(y) => self.scroll_y(SCROLL_ID, *y),
-      Effect::NextUpTop => self.scroll_y(ListId::Queue.scroll_id(), 0.0),
+      Effect::NextUpScroll(y) => self.scroll_y(ListId::Queue.scroll_id(), *y),
+      Effect::ScrollPage(page, y) => {
+        self.operate(scrollable::scroll_by(
+          Id::new(page),
+          AbsoluteOffset { x: 0.0, y: *y },
+        ));
+      }
       Effect::ShareLinesScroll(y) => {
         self.scroll_y(riff_app::screens::share_card::LINES_ID, *y);
       }

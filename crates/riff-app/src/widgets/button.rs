@@ -126,6 +126,31 @@ pub fn outlined(theme: &Theme, status: Status, style: Style) -> Style {
   }
 }
 
+/// `style` as light glass: a veil of `ink` and a thin edge replace its fill and its contour. `share`: hover progress, 0 to 1.
+#[must_use]
+pub fn glass(style: Style, ink: Color, share: f32) -> Style {
+  let at = |rest: f32, hover: f32| ink.scale_alpha(rest + (hover - rest) * share.clamp(0.0, 1.0));
+  Style {
+    background: Some(Background::Color(at(
+      tokens::glass::REST,
+      tokens::glass::HOVER,
+    ))),
+    border: Border {
+      color: at(tokens::glass::EDGE_REST, tokens::glass::EDGE_HOVER),
+      width: button_outline::WIDTH,
+      radius: style.border.radius,
+    },
+    ..style
+  }
+}
+
+/// [`glass`] for the buttons whose hover is not animated.
+#[must_use]
+pub fn glass_at(style: Style, ink: Color, status: Status) -> Style {
+  let hot = matches!(status, Status::Hovered | Status::Pressed);
+  glass(style, ink, f32::from(u8::from(hot)))
+}
+
 fn style(palette: Palette, status: Status) -> Style {
   let fill = match status {
     Status::Hovered | Status::Pressed => palette.hovered.or(palette.background),

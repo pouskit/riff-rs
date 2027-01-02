@@ -5,8 +5,9 @@ use std::io;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree, POINT, RECT};
 use windows::Win32::Globalization::GetUserDefaultGeoName;
 use windows::Win32::Graphics::Gdi::{
-  GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
-  MonitorFromRect, MonitorFromWindow,
+  DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTONULL,
+  MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint, MonitorFromRect,
+  MonitorFromWindow,
 };
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
@@ -42,6 +43,31 @@ pub fn work_area(near: Option<isize>) -> [i32; 4] {
   } else {
     [0, 0, 1280, 720]
   }
+}
+
+/// Refresh rate, in hertz, of the screen the window `hwnd` is on.
+pub fn refresh_rate(hwnd: isize) -> Option<f32> {
+  // SAFETY: the call only reads its argument; an invalid window falls back on the primary monitor.
+  let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTOPRIMARY) };
+  let mut info = MONITORINFOEXW::default();
+  info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+  let mut mode = DEVMODEW {
+    dmSize: size_of::<DEVMODEW>() as u16,
+    ..Default::default()
+  };
+  // SAFETY: `info` starts with a `MONITORINFO` and its `cbSize` tells the whole size; the device name it gives ends with
+  // a zero; `mode` is a valid output with `dmSize` set.
+  let known = unsafe {
+    GetMonitorInfoW(monitor, (&raw mut info).cast()).as_bool()
+      && EnumDisplaySettingsW(
+        windows::core::PCWSTR(info.szDevice.as_ptr()),
+        ENUM_CURRENT_SETTINGS,
+        &raw mut mode,
+      )
+      .as_bool()
+  };
+  // 0 and 1 stand for the default rate of the screen, which is not told.
+  (known && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency as f32)
 }
 
 /// Whether the window can be taken by its title bar: enough of it is on a screen.

@@ -41,6 +41,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Rain and vinyl ambiences** (Audio FX), computed by Riff, without any file, and included in downloads "with effects". Presets "Slowed" and "Slowed + reverb + rain". In a Jam they stay local.
 - **Complete French interface:** every text of the interface, counts and dates included, is translated without any online service. A test refuses a new text without its French.
 - **Immersive theme mode** (Settings, Appearance, off by default): the whole window takes the colors of the cover playing, with a one-second fade between tracks. Brightness, blur, color mix and panel opacity can be set. Made by Farine.
+- **Glass buttons** (immersive mode, on by default): the secondary buttons let the background through. "Glass buttons" in the settings of the mode turns it off.
 - **Local crash report:** when Riff panics, a report is written in the `logs` folder (version, system, thread, message, stack, last lines of the log, secrets and home folder masked). The 5 most recent are kept. The next launch says Riff closed unexpectedly and offers to open it, as does Settings, About. Nothing is sent.
 - A crash of the audio engine is now told ("Sound stopped working. Restart Riff.") instead of leaving Riff silent; a crash of the audio renderer reopens the output, five times in a row at most.
 - **YouTube Music account (Windows, off by default):** likes and dislikes made in Riff are sent to the account, one click at a time; "Sync now" reads the liked songs; refreshing the home page opens "For you" on what YouTube Music proposes, sorted on your computer and completed by Riff, and reads the history of the account once a day at most, so that what you play on your phone counts too. "Read my account once a day" does the same without a click; it is switched on when you accept the warning and sign in, off for an account connected before, and stops at the first sign of Google. "Sign out" takes out all that came from the account but your likes. YouTube Music runs out of sight in WebView2, only when needed. YouTube's terms forbid this kind of access and Google could suspend the account: Riff says so before the sign-in.
@@ -72,7 +73,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Logo:** only at the top of the window. "Home" has a house, an account without a photo a silhouette.
 - **One right column:** "Next up", "Lyrics" and "Jam" are three tabs of the same column. A button changes what it shows, or closes it; the Jam card no longer opens over the page. The cover only stays with the lyrics, so "Next up" shows more tracks, with larger covers and names.
 - **"Refresh" in "Next up"** takes the place of "Clear": the songs Riff chose (radio, "For you", "Right now", mixes, what follows a list) make way for others, and a shuffled list is drawn again. The current song and those you added stay, "Undo" gives the queue back, and nothing changes if nothing new is found. Not for a list played in its order, nor in a Jam.
-- **"Next up"** stays where you scrolled it when the song changes.
+- **"Next up"** opens on the song that plays, with what came before dimmed above it, and follows it from song to song. It stays where you scrolled it, and under the pointer after a click.
+- **Full speed of the screen:** the animations follow the refresh rate of the screen, up to 240 Hz, when the window is maximized and in the expanded player and the full-screen lyrics. In a window they stay at 60 Hz; a computer that cannot keep up gets half the rate.
+- **Progress bar:** it glides between two positions of the sound instead of moving by steps.
+- **Album page:** the cover and the back button stay in place while the songs scroll; in a narrow window, only the back button does.
 - **Covers of proposed songs:** "Right now", "For you", the mixes and "Next up" now load the covers on screen, instead of showing only those already on your computer. YouTube's image servers can then tell which songs Riff proposes; see `docs/PRIVACY.md`.
 - **Page of a mix:** its rows show their covers, like "Liked songs".
 - **Sound window:** it takes the place of the right column when it opens, and gives it back when it closes. Its buttons are in the playback bar and in the sidebar.
@@ -121,6 +125,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [S
 - **Google sign-in:** the YouTube Data API connection (Settings, Integrations, "Google and YouTube") and its library import are gone, along with the hosts `accounts.google.com`, `www.googleapis.com` and `oauth2.googleapis.com`. The `googleClientId` config key and `RIFF_GOOGLE_CLIENT_ID` are no longer read. At launch, Riff deletes the leftover `google-auth` keyring entry. Nothing is sent to Google for this: if you had connected it, remove Riff from your Google Account third-party access.
 
 ### Fixed
+- **"Next up"** no longer loses the songs before the one you click or skip to.
+- **Sync Windows wallpaper:** when Explorer does not take the new image, Riff asks it directly. A program that draws over the desktop, such as Wallpaper Engine, is named in the settings of the option.
+- **Covers** of songs imported from YouTube and of "For you" are sharp in the large views, and one that could not be loaded is asked again by itself, after 5 seconds the first time.
+- **Full-screen lyrics:** nothing overlaps in a small window, and the cover no longer jumps when the song changes.
+- **"Create an image":** a sharper cover, on a background that matches it.
+- The heart of the album page is in line with the buttons beside it.
 - **Available offline** keeps SoundCloud tracks served in segments, which is nearly all of them: the segments are joined into one `.m4a`.
 - In the compact window, the words still to sing read clearly over a bright cover with the immersive theme.
 - The name of the audio output is readable in the full-screen view with a light theme.

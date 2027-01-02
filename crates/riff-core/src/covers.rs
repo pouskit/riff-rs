@@ -215,8 +215,8 @@ pub async fn lookup_cover_art(core: &Core, artist: &str, title: &str) -> Option<
   Some(dest)
 }
 
-/// Time a host that cannot be reached is left alone.
-const HOST_REST_MS: u64 = 30_000;
+/// Time a host that cannot be reached is left alone: one lost connection must not blank a whole page for long.
+const HOST_REST_MS: u64 = 4_000;
 
 fn proxy_path(url: &str) -> PathBuf {
   paths::thumbnails_dir().join(format!("proxy-{}.img", sha1_hex(url)))

@@ -2,11 +2,12 @@
 
 use super::output::ClipboardError;
 use super::{
-  CardData, CardError, Kind, RECAP_ROWS, RecapLabels, first_choice, lyric_lines, pick_line,
+  COVER, CardData, CardError, Kind, RECAP_ROWS, RecapLabels, SCALE, first_choice, lyric_lines,
+  pick_line,
 };
 use crate::app::{App, Effect};
 use crate::i18n::I18n;
-use crate::images::{ImageKey, SIZE_HERO};
+use crate::images::{ImageKey, SIZE_CARD, full_size};
 use crate::listen_months::Period;
 use crate::screens::listening::{empty_key, period_label, plays_label};
 use crate::screens::share_card::lines_offset;
@@ -64,7 +65,10 @@ pub struct ShareWindow {
   pub no_lyrics: bool,
   /// "Lyrics: LRCLIB", shown on the card with the lines.
   pub source: Option<String>,
+  /// The large cover, drawn in the image pixel for pixel.
   pub cover_key: Option<ImageKey>,
+  /// The card shows it, and no longer a smaller one.
+  pub cover_sharp: bool,
   /// The cover is on its way: an image made now would miss it.
   pub cover_pending: bool,
 }
@@ -179,14 +183,20 @@ impl App {
   ) -> Vec<Effect> {
     let key = cover
       .and_then(|track| self.cover_of(track))
-      .map(|url| ImageKey::new(&url, SIZE_HERO));
-    let handle = key.as_ref().and_then(|key| self.images.get(key)).cloned();
+      .map(|url| ImageKey::new(&url, full_size(COVER * SCALE)));
+    let sharp = key.as_ref().and_then(|key| self.images.get(key)).cloned();
+    let cover_sharp = sharp.is_some();
+    // Meanwhile, the one the bar shows.
+    let handle = sharp.or_else(|| {
+      let small = ImageKey::new(&key.as_ref()?.url, SIZE_CARD);
+      self.images.get(&small).cloned()
+    });
     self.ui.share_token += 1;
     let mut window = ShareWindow {
       token: self.ui.share_token,
       // After a failure the next try may be far away: the buttons do not wait for it.
-      cover_pending: handle.is_none()
-        && key.as_ref().is_some_and(|key| !self.images.has_failed(key)),
+      cover_pending: !cover_sharp && key.as_ref().is_some_and(|key| !self.images.has_failed(key)),
+      cover_sharp,
       cover_key: key,
       card: CardData::new(kind, handle),
       offered,
@@ -210,6 +220,7 @@ impl App {
     {
       window.cover_pending = false;
       if let Some(handle) = handle {
+        window.cover_sharp = true;
         window.card.set_cover(handle);
       }
     }
@@ -562,10 +573,17 @@ mod tests {
   fn the_buttons_wait_for_the_cover() {
     let url = "https://i.ytimg.com/vi/a/hqdefault.jpg";
     let mut app = playing(track("a", Some(url)));
+    let small = Decoded {
+      width: 2,
+      height: 2,
+      rgba: [30, 30, 200, 255].repeat(4),
+    };
+    app.images.insert(ImageKey::new(url, SIZE_CARD), small);
     share(&mut app, ShareMessage::Open);
-    let key = ImageKey::new(url, SIZE_HERO);
+    let key = ImageKey::new(url, 720);
     assert_eq!(app.wanted_images().first(), Some(&key));
     assert!(window(&app).cover_pending);
+    assert!(window(&app).card.cover.is_some(), "the small one meanwhile");
     assert!(share(&mut app, ShareMessage::Copy).is_empty());
     let decoded = Decoded {
       width: 4,
@@ -574,8 +592,9 @@ mod tests {
     };
     let without = window(&app).card.colors;
     app.update(Message::ImageLoaded(key.clone(), Ok(Arc::new(decoded))));
-    assert!(window(&app).card.cover.is_some() && !window(&app).cover_pending);
+    assert!(window(&app).cover_sharp && !window(&app).cover_pending);
     assert_ne!(window(&app).card.colors, without);
+    assert!(!app.wanted_images().contains(&key));
     render_of(&share(&mut app, ShareMessage::Copy));
 
     let mut app = playing(track("b", Some(url)));

@@ -11,9 +11,10 @@ use super::tvk::{self, TvkMessage};
 use crate::app::{App, Effect};
 use crate::jam::protocol::Op;
 use crate::theme::tokens;
-use crate::ui::{ListId, Modal, ReplyTag, SidePanel};
+use crate::ui::{Modal, ReplyTag, SidePanel};
 use crate::user_data::is_youtube_id;
 use crate::visuals::viz::{self, FREQ_BINS};
+use crate::widgets::ticker;
 use crate::widgets::toast::ToastKind;
 use iced::widget::text_editor;
 use regex::Regex;
@@ -21,8 +22,8 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Frames closer together are ignored: two windows or a fast screen keep the 60 Hz step.
-pub const MIN_TICK: Duration = Duration::from_millis(14);
+/// Frames closer together than this share of the period are ignored: two windows keep the step of one.
+pub const MIN_TICK: f32 = 0.84;
 /// `body.perf` : `timestamp - lastFrameTime < 33` saute l'image.
 pub const PERF_TICK: Duration = Duration::from_millis(33);
 /// Maximum gap of the smoothed position from the last engine event.
@@ -65,6 +66,10 @@ impl App {
   pub(crate) fn drop_lyrics(&mut self) {
     let token = self.player.token;
     let state = &mut self.lyrics;
+    // The next answer is not there yet: the one before still tells.
+    if !state.loading && state.token != 0 {
+      state.had_lines = state.has_lines();
+    }
     state.lyrics = None;
     state.layout = LyricsLayout::default();
     state.active = None;
@@ -262,7 +267,7 @@ impl App {
       let geometry = tvk::geometry(window);
       return (
         (geometry.line - tokens::css(LINE_PADDING_X) * 2.0).max(40.0),
-        (window.height - geometry.pad_y * 2.0).max(100.0),
+        (window.height - geometry.pad_y * 2.0 - geometry.under_corner).max(100.0),
       );
     }
     let panel = self.settings.visual.right_panel_width;
@@ -468,11 +473,7 @@ impl App {
   /// `view` is a new widget: each one opens at its place.
   fn side_opened(&mut self, view: SidePanel) -> Vec<Effect> {
     match view {
-      SidePanel::Next => {
-        // Read from its top each time it opens.
-        self.ui.lists.remove(&ListId::Queue);
-        Vec::new()
-      }
+      SidePanel::Next => self.next_up_from_current().into_iter().collect(),
       SidePanel::Lyrics => {
         self.relayout();
         let mut effects: Vec<Effect> = self.snap_lyrics().into_iter().collect();
@@ -717,6 +718,23 @@ impl App {
       || self.splash.is_some()
   }
 
+  /// Riff fills the screen: maximized window, full-screen lyrics or expanded player.
+  #[must_use]
+  pub fn fills_screen(&self) -> bool {
+    self.window.mini.is_none()
+      && (self.window.is_maximized || self.lyrics.tvk_open || self.ui.expanded.open)
+  }
+
+  /// Time between two frames of the animations: 60 Hz in a window, the rate of the screen when Riff fills it.
+  #[must_use]
+  pub fn frame_period(&self) -> Duration {
+    self
+      .window
+      .screen_hz()
+      .filter(|_| self.fills_screen() && !crate::motion::perf())
+      .map_or(ticker::PERIOD, ticker::screen_period)
+  }
+
   /// The timer lives in the main window while it is drawn.
   #[must_use]
   pub fn main_ticker(&self) -> bool {
@@ -736,6 +754,7 @@ impl App {
       self.menu_leaving = None;
     }
     self.expanded_settled(at);
+    self.tvk_settled(at);
     self.visuals.warmup_frames = self.visuals.warmup_frames.saturating_sub(1);
     self.sync_layers(at);
     let tvk_bars = self.tvk_visualizer_shown();
@@ -746,7 +765,7 @@ impl App {
     self.visuals.last_tick = Some(at);
     self.visuals.freq = *freq;
     // `body.perf`: neither analyzer reads nor visualizer drawing, the bars keep their last state.
-    let drawn = !crate::motion::perf();
+    let drawn = !crate::motion::perf() && !self.visuals.viz_held;
     if drawn && self.settings.visual.bar_wave {
       if playing {
         self.visuals.bar.update(freq, viz::SMOOTH, viz::SENSITIVITY);
@@ -986,8 +1005,10 @@ impl App {
             self.now = Instant::now();
           }
           self.lyrics.tvk_motion.close(self.now);
+          self.lyrics.tvk_release = true;
         }
         self.lyrics.tvk_open = false;
+        self.tvk_settled(self.now);
         self.set_tvk_panel(false);
         self.lyrics.tvk_idle = false;
         self.lyrics.reported_viewport = None;
@@ -1754,7 +1775,7 @@ mod tests {
   #[test]
   fn the_performance_mode_ticks_every_33_ms_at_most() {
     assert_eq!(PERF_TICK, Duration::from_millis(33));
-    assert!(PERF_TICK > MIN_TICK);
+    assert!(PERF_TICK > ticker::PERIOD.mul_f32(MIN_TICK));
   }
 
   #[test]
@@ -2186,8 +2207,11 @@ mod tests {
     // The Jam is never written to disk.
     assert!(app.toggle_side(SidePanel::Jam).is_empty());
     assert_eq!(app.settings.side_panel, SidePanel::Next);
-    // The view under it comes back in one click too, without a useless save.
-    assert!(app.toggle_side(SidePanel::Next).is_empty());
+    // The view under it comes back in one click too, without a useless save: its list is only put at the current track.
+    assert!(matches!(
+      app.toggle_side(SidePanel::Next)[..],
+      [Effect::NextUpScroll(_)]
+    ));
     assert_eq!(app.side_shown(), SidePanel::Next);
   }
 

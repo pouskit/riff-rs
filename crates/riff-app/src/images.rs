@@ -5,7 +5,7 @@ use iced::advanced::image::{Allocation, Renderer};
 use iced::widget::image::Handle;
 use image::imageops::FilterType;
 use riff_core::net::allowlist::is_cover_host;
-use riff_core::util::cover_candidates;
+use riff_core::util::{card_candidates, cover_candidates};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,9 +27,10 @@ pub const UPLOADS_AT_START: usize = 64;
 const OFF_THREAD_BYTES: usize = 2 * 1024 * 1024;
 /// Quality of the covers kept compressed, without subsampling: the difference does not show.
 const PACKED_QUALITY: u8 = 95;
-/// Waits before a failed image is asked again: first, second, then every following failure.
-/// The last one matches the core, which keeps a cover host dead for 10 minutes.
-const RETRY_DELAYS: [Duration; 3] = [
+/// Waits before a failed image is asked again: first, second, third, then every following failure. The first one is
+/// longer than the rest the core gives to a host it could not reach.
+const RETRY_DELAYS: [Duration; 4] = [
+  Duration::from_secs(5),
   Duration::from_secs(30),
   Duration::from_secs(120),
   Duration::from_secs(600),
@@ -45,8 +46,8 @@ pub const SIZE_CARD: u32 = 320;
 pub const SIZE_HERO: u32 = 560;
 /// Banner of an artist page, across the whole page.
 pub const SIZE_BANNER: u32 = 1920;
-/// Sides of the cover of the expanded player, the best image there is, cut to a square at the size it is drawn: see
-/// [`full_size`]. No other view uses them.
+/// Sides of the large cover of the current track, the best image there is, cut to a square at the size it is drawn: see
+/// [`full_size`]. Also that of the image to share.
 pub const FULL_SIZES: [u32; 4] = [480, 720, 960, 1200];
 
 /// Sizes drawn only as squares, by the dozen: the sides a square would hide are cut before they take memory.
@@ -132,9 +133,12 @@ struct Failure {
 }
 
 impl Failure {
+  fn due(&self) -> Instant {
+    self.at + RETRY_DELAYS[self.attempts.saturating_sub(1).min(RETRY_DELAYS.len() - 1)]
+  }
+
   fn retry_allowed(&self, now: Instant) -> bool {
-    let delay = RETRY_DELAYS[self.attempts.saturating_sub(1).min(RETRY_DELAYS.len() - 1)];
-    now.saturating_duration_since(self.at) >= delay
+    now >= self.due()
   }
 }
 
@@ -148,6 +152,8 @@ pub struct ImageCache {
   total: usize,
   clock: u64,
   budget: Option<usize>,
+  /// When the wake given by [`ImageCache::retry_in`] comes.
+  retry_at: Option<Instant>,
 }
 
 impl ImageCache {
@@ -179,8 +185,7 @@ impl ImageCache {
 
   /// Marks wanted images as recent, frees those left too long, and returns those to load, in the requested order.
   /// Only the longest prefix of `wanted` that fits the budget is kept and loaded.
-  /// A failed image is returned again once its delay has passed: there is no timer, only
-  /// a later request that still wants it.
+  /// A failed image is returned again once its delay has passed, if it is still wanted: see [`ImageCache::retry_in`].
   pub fn request(&mut self, wanted: &[ImageKey], now: Instant) -> Vec<ImageKey> {
     self.entries.values_mut().for_each(Entry::drop_pixels);
     self.clock += 1;
@@ -302,6 +307,22 @@ impl ImageCache {
         attempts: attempts.saturating_add(1),
       },
     );
+  }
+
+  /// Time until the next failed image may be asked again: the caller makes a new request then, even if nothing else
+  /// happens. `None`: a wake already given comes first.
+  pub fn retry_in(&mut self, now: Instant) -> Option<Duration> {
+    let due = self
+      .failed
+      .values()
+      .map(Failure::due)
+      .filter(|due| *due > now)
+      .min()?;
+    if self.retry_at.is_some_and(|at| at > now && at <= due) {
+      return None;
+    }
+    self.retry_at = Some(due);
+    Some(due - now)
   }
 
   /// Frees every decoded image of `size` pixels that is not in `keep`: a size decoded only while a view is shown.
@@ -853,17 +874,30 @@ pub async fn fetch_bytes(backend: &Arc<Backend>, url: &str) -> Result<Vec<u8>, S
   }
 }
 
-/// Loads and decodes a cover. A large one is asked at the best size its server has, then at the next ones.
+/// Addresses to try for a cover, best first. The address a track came with may only be worth a row: 120 pixels wide in
+/// the lists of a YouTube account.
+fn addresses(key: &ImageKey) -> Vec<String> {
+  let given = || vec![key.url.clone()];
+  let mut urls = match key.size {
+    SIZE_ROW | SIZE_TILE | SIZE_BANNER => return given(),
+    // A grid of videos is sharp enough with the image that is always there.
+    SIZE_GRID if key.url.contains("ytimg.com/") => return given(),
+    SIZE_GRID | SIZE_CARD => card_candidates(&key.url, key.size),
+    _ => cover_candidates(&key.url),
+  };
+  // The only one kept with a saved track.
+  if !urls.contains(&key.url) {
+    urls.push(key.url.clone());
+  }
+  urls
+}
+
+/// Loads and decodes a cover, asked at the best size its server has for this key, then at the next ones.
 ///
 /// # Errors
 /// Reading or decoding failed.
 pub async fn load(backend: Arc<Backend>, key: ImageKey) -> Result<Decoded, String> {
-  let urls = if FULL_SIZES.contains(&key.size) {
-    cover_candidates(&key.url)
-  } else {
-    vec![key.url]
-  };
-  first_readable(urls, key.size, |url| {
+  first_readable(addresses(&key), key.size, |url| {
     let backend = Arc::clone(&backend);
     async move { fetch_bytes(&backend, &url).await }
   })
@@ -1085,26 +1119,61 @@ mod tests {
   }
 
   #[test]
-  fn a_failed_image_waits_30_s_then_2_min_then_10_min() {
+  fn a_failed_image_waits_longer_each_time_up_to_10_min() {
     let mut cache = ImageCache::default();
     let wanted = [key("a")];
     let t0 = Instant::now();
     let at = |seconds| t0 + Duration::from_secs(seconds);
     assert_eq!(cache.request(&wanted, t0).len(), 1);
+    let mut start = 0;
+    for wait in [5, 30, 120, 600, 600] {
+      cache.failed(key("a"), at(start));
+      assert!(cache.request(&wanted, at(start + wait - 1)).is_empty());
+      assert_eq!(cache.request(&wanted, at(start + wait)).len(), 1);
+      start += wait;
+    }
+  }
+
+  /// Without it, a page left alone after a lost connection would stay without covers.
+  #[test]
+  fn a_failure_gives_one_wake_for_the_next_try() {
+    let mut cache = ImageCache::default();
+    let t0 = Instant::now();
+    let seconds = Duration::from_secs;
+    assert_eq!(cache.retry_in(t0), None);
     cache.failed(key("a"), t0);
-    assert!(cache.request(&wanted, at(29)).is_empty());
-    assert_eq!(cache.request(&wanted, at(30)).len(), 1);
-    // Second failure: 2 min.
-    cache.failed(key("a"), at(30));
-    assert!(cache.request(&wanted, at(30 + 119)).is_empty());
-    assert_eq!(cache.request(&wanted, at(30 + 120)).len(), 1);
-    // Third and later failures: 10 min cap.
-    cache.failed(key("a"), at(150));
-    assert!(cache.request(&wanted, at(150 + 599)).is_empty());
-    assert_eq!(cache.request(&wanted, at(150 + 600)).len(), 1);
-    cache.failed(key("a"), at(750));
-    assert!(cache.request(&wanted, at(750 + 599)).is_empty());
-    assert_eq!(cache.request(&wanted, at(750 + 600)).len(), 1);
+    assert_eq!(cache.retry_in(t0), Some(seconds(5)));
+    cache.failed(key("b"), t0 + seconds(1));
+    assert_eq!(cache.retry_in(t0 + seconds(1)), None, "one wake at a time");
+    // At the first wake "a" fails again, "b" is still to come.
+    cache.failed(key("a"), t0 + seconds(5));
+    assert_eq!(cache.retry_in(t0 + seconds(5)), Some(seconds(1)));
+    cache.insert(key("b"), decoded(1, 1));
+    assert_eq!(cache.retry_in(t0 + seconds(6)), Some(seconds(29)));
+  }
+
+  #[test]
+  fn the_addresses_follow_the_size_and_end_with_the_one_of_the_track() {
+    let small = "https://lh3.googleusercontent.com/x=w120-h120-l90-rj";
+    let google = |size: u32| {
+      let best = format!("https://lh3.googleusercontent.com/x=w{size}-h{size}-l90-rj");
+      vec![best, small.to_string()]
+    };
+    let of = |url: &str, size: u32| addresses(&ImageKey::new(url, size));
+    for size in [SIZE_ROW, SIZE_TILE, SIZE_BANNER] {
+      assert_eq!(of(small, size), [small], "{size}");
+    }
+    assert_eq!(of(small, SIZE_GRID), google(544));
+    assert_eq!(of(small, SIZE_CARD), google(544));
+    assert_eq!(of(small, SIZE_HERO), google(1400));
+    assert_eq!(of(small, 720), google(1400));
+    let video = "https://i.ytimg.com/vi/x/hqdefault.jpg?sqp=a&rs=b";
+    assert_eq!(of(video, SIZE_GRID), [video]);
+    for size in [SIZE_CARD, SIZE_HERO, 720] {
+      let urls = of(video, size);
+      assert_eq!(urls.last().map(String::as_str), Some(video), "{size}");
+      assert!(urls[0].contains("default.jpg") && urls.len() > 2, "{size}");
+    }
   }
 
   #[test]
@@ -1140,12 +1209,9 @@ mod tests {
     assert!(cache.request(&wanted, t0).is_empty());
     cache.clear_failures();
     assert_eq!(cache.request(&wanted, t0).len(), 1);
-    // The count restarts: the next failure waits 30 s again.
+    // The count restarts: the next failure waits 5 s again.
     cache.failed(key("a"), t0);
-    assert_eq!(
-      cache.request(&wanted, t0 + Duration::from_secs(30)).len(),
-      1
-    );
+    assert_eq!(cache.request(&wanted, t0 + Duration::from_secs(5)).len(), 1);
   }
 
   #[test]

@@ -631,8 +631,9 @@ fn a_narrow_album_page_puts_its_card_above_the_list() {
   let mut app = app();
   long_album(&mut app);
   let (wide, narrow) = (album::list_top(false), album::list_top(true));
+  // The back button of a narrow page stays above what scrolls: it is not part of the offset.
   assert!(
-    narrow > wide + crate::theme::tokens::album_detail::NARROW_CARD * 0.9,
+    narrow > crate::theme::tokens::album_detail::NARROW_CARD && narrow > wide,
     "{wide} {narrow}"
   );
   // Scrolled just past the card: the first rows of the list are built from the top.

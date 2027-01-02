@@ -1,11 +1,12 @@
 //! "Album detail" view `#view-album` of Riff 44.1.1:
 //! background `#album-hero-fx` (blurred cover), round back button, then the grid
 //! `.album-layout` with the `.album-side` column (cover, title, clickable artist, details, save button or
-//! rating dot of a mix) and the track list. In a narrow page, the column becomes a card above the list. The page
-//! scrolls as one block. Also serves the daily mix. See [`tokens::album_detail`].
+//! rating dot of a mix) and the track list. Only the list scrolls: the button and the column stay in place. In a narrow
+//! page, the column becomes a card above the list, which scrolls with it under the button. Also serves the daily mix.
+//! See [`tokens::album_detail`].
 
 use super::chrome::{tip, tips};
-use super::common::{keyed_by_run, list_actions_fit, list_actions_shown, main_page, track_row};
+use super::common::{keyed_by_run, list_actions_fit, list_actions_shown, page_beside, track_row};
 use super::home::{Roles, g_spinner, icon_pill, loaded};
 use super::right_panel::ellipsize;
 use crate::app::{App, Message};
@@ -21,9 +22,11 @@ use crate::user_data::{AlbumKind, SavedAlbum};
 use crate::widgets::button::outline;
 use crate::widgets::focus::focusable;
 use iced::alignment::{Horizontal, Vertical};
+use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::LineHeight;
 use iced::widget::{
-  Container, Row, button, column, container, image, mouse_area, responsive, row, space, text,
+  Container, Row, button, column, container, image, mouse_area, responsive, row, scrollable, space,
+  text,
 };
 use iced::{Background, Color, ContentFit, Element, Fill, Padding, border, mouse};
 
@@ -185,7 +188,7 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
     .height(side)
     .style(move |theme, status| {
       let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-      button::Style {
+      let style = button::Style {
         background: Some(Background::Color(if hovered {
           roles.highest
         } else {
@@ -198,7 +201,8 @@ fn rate_button<'a>(roles: Roles, glyph: &'a str, message: Message) -> Element<'a
         },
         border: outline(theme, status, side / 2.0),
         ..button::Style::default()
-      }
+      };
+      roles.secondary(style, status)
     })
     .on_press(message.clone());
   focusable(widget)
@@ -430,10 +434,11 @@ fn side<'a>(
     title,
     artists_of(&app.i18n, view, roles),
     meta(app, roles),
-    actions(app, roles, (true, true)).wrap(),
+    actions(app, roles, (true, true))
+      .push(save(app, roles))
+      .wrap(),
   ]
   .push(unrated_mix(app).then(|| mix_feedback(app, roles)))
-  .push(save(app, roles))
   .spacing(metrics::SIDE_GAP)
   .width(Fill);
   panel(roles, body).width(metrics::SIDE_WIDTH).into()
@@ -491,15 +496,19 @@ fn tracks<'a>(app: &'a App, roles: Roles) -> Element<'a, Message> {
   column![rows].push(more).width(Fill).into()
 }
 
-/// Offset of the list in the scrolling page: padding, back button and grid padding, then the card of a narrow page.
+/// Height of the back button and of what is around it.
+const BACK_ROOM: f32 = page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN;
+
+/// Offset of the list in the scrolling page: level with the column, or under the card of a narrow page, whose back button
+/// does not scroll.
 #[must_use]
 pub fn list_top(narrow: bool) -> f32 {
-  let card = if narrow {
+  let above = if narrow {
     metrics::NARROW_CARD + metrics::NARROW_GAP
   } else {
-    0.0
+    BACK_ROOM
   };
-  page::MAIN_TOP + metrics::BACK_SIZE + metrics::BACK_MARGIN + metrics::LAYOUT_PADDING_TOP + card
+  metrics::LAYOUT_PADDING_TOP + above
 }
 
 /// Width of the side column inside its padding.
@@ -510,9 +519,8 @@ fn cover_side(page_height: f32) -> f32 {
   (page_height - metrics::COVER_ROOM).clamp(metrics::COVER_MIN, SIDE_INNER)
 }
 
-/// Approximate content height, to know whether the scrollbar takes its place. `cover_side`: that of the column,
-/// `None` for a narrow page.
-fn content_height(app: &App, cover_side: Option<f32>) -> f32 {
+/// Height of what scrolls, to know whether the scrollbar takes its place.
+fn content_height(app: &App, narrow: bool) -> f32 {
   let view = &app.ui.album;
   let more = if view.loading_more {
     metrics::MORE_HEIGHT
@@ -524,75 +532,107 @@ fn content_height(app: &App, cover_side: Option<f32>) -> f32 {
   } else {
     app.list_len(ListId::Album) as f32 * app.ui.row_height(ListId::Album) + more
   };
-  let body = cover_side.map_or(list, |side| {
-    list.max(metrics::SIDE_HEIGHT_ESTIMATE - SIDE_INNER + side)
-  });
-  list_top(cover_side.is_none())
-    + body
+  list_top(narrow)
+    + list
     + metrics::LAYOUT_PADDING_BOTTOM
     + metrics::PAGE_BOTTOM_EXTRA
     + page::MAIN_BOTTOM
 }
 
+/// Pixels a line of the wheel scrolls, as in iced's `scrollable`.
+const WHEEL_LINE: f32 = 60.0;
+
 #[must_use]
-pub fn view(app: &App) -> Element<'_, Message> {
+pub fn view<'a>(app: &'a App) -> Element<'a, Message> {
   let roles = Roles::of(app);
   let window_width = app.window.size.unwrap_or(crate::app::DEFAULT_WINDOW).width;
   responsive(move |size| {
     let narrow = size.width < metrics::NARROW_BELOW;
-    let cover_side = (!narrow).then(|| cover_side(size.height));
-    let body: Element<'_, Message> = match cover_side {
-      Some(cover_side) => row![
-        side(app, roles, window_width, cover_side),
-        tracks(app, roles)
-      ]
-      .spacing(metrics::LAYOUT_GAP)
-      .align_y(Vertical::Top)
-      .into(),
-      None => column![
-        narrow_card(app, roles, window_width, size.width),
-        tracks(app, roles)
-      ]
-      .spacing(metrics::NARROW_GAP)
-      .into(),
-    };
-    let layout = container(body).padding(Padding {
-      top: metrics::LAYOUT_PADDING_TOP,
-      right: metrics::LAYOUT_PADDING_X,
-      bottom: metrics::LAYOUT_PADDING_BOTTOM,
-      left: metrics::LAYOUT_PADDING_X,
-    });
     let back = tip(
-      icon_pill(
-        roles,
-        icons::ALBUM_BACK,
-        metrics::BACK_ICON,
-        metrics::BACK_SIZE,
-        Message::Back,
+      named(
+        "album-back",
+        icon_pill(
+          roles,
+          icons::ALBUM_BACK,
+          metrics::BACK_ICON,
+          metrics::BACK_SIZE,
+          Message::Back,
+        ),
       ),
       app.i18n.t(tips::BACK),
     );
-    let body = column![
-      back,
-      space().height(metrics::BACK_MARGIN),
-      layout,
-      space().height(metrics::PAGE_BOTTOM_EXTRA),
-    ]
-    .width(Fill);
-    let page = main_page(
-      roles,
-      body.into(),
-      PAGE_ID,
-      content_height(app, cover_side) > size.height,
-    )
-    .on_scroll(move |viewport| {
-      Message::Ui(UiMessage::AlbumScrolled(
-        viewport.absolute_offset().y,
-        viewport.bounds().height,
-        narrow,
-      ))
+    let back = container(back).padding(Padding {
+      top: page::MAIN_TOP,
+      bottom: metrics::BACK_MARGIN,
+      left: page::MAIN_LEFT,
+      ..Padding::ZERO
     });
-    keyed_by_run(app.ui.album.run, page.into())
+    // `body` at the top of what scrolls, `left` from its edge.
+    let scrolled = |body: Element<'a, Message>, top: f32, left: f32, height: f32| {
+      let layout = container(body).padding(Padding {
+        top: metrics::LAYOUT_PADDING_TOP,
+        right: metrics::LAYOUT_PADDING_X,
+        bottom: metrics::LAYOUT_PADDING_BOTTOM + metrics::PAGE_BOTTOM_EXTRA,
+        left: 0.0,
+      });
+      page_beside(
+        roles,
+        layout.width(Fill).into(),
+        PAGE_ID,
+        content_height(app, narrow) > height,
+        (top, left),
+      )
+      .on_scroll(move |viewport| {
+        Message::Ui(UiMessage::AlbumScrolled(
+          viewport.absolute_offset().y,
+          viewport.bounds().height,
+          narrow,
+        ))
+      })
+    };
+    let inset = page::MAIN_LEFT + metrics::LAYOUT_PADDING_X;
+    let page: Element<'a, Message> = if narrow {
+      let body = column![
+        narrow_card(app, roles, window_width, size.width),
+        tracks(app, roles)
+      ]
+      .spacing(metrics::NARROW_GAP);
+      column![
+        back,
+        scrolled(body.into(), 0.0, inset, size.height - BACK_ROOM)
+      ]
+      .into()
+    } else {
+      let panel = side(app, roles, window_width, cover_side(size.height));
+      let panel = container(panel).padding(Padding {
+        top: metrics::LAYOUT_PADDING_TOP,
+        bottom: metrics::LAYOUT_PADDING_BOTTOM,
+        left: inset,
+        ..Padding::ZERO
+      });
+      // Taller than a low window, the column scrolls by itself before the list does.
+      let fixed = scrollable(column![back, panel])
+        .direction(Direction::Vertical(Scrollbar::hidden()))
+        .height(Fill);
+      let fixed = mouse_area(fixed).on_scroll(|delta| {
+        let y = match delta {
+          mouse::ScrollDelta::Lines { y, .. } => y * WHEEL_LINE,
+          mouse::ScrollDelta::Pixels { y, .. } => y,
+        };
+        Message::Ui(UiMessage::AlbumWheel(-y))
+      });
+      row![
+        fixed,
+        scrolled(
+          tracks(app, roles),
+          BACK_ROOM,
+          metrics::LAYOUT_GAP,
+          size.height
+        )
+      ]
+      .into()
+    };
+    keyed_by_run(app.ui.album.run, page)
   })
   .width(Fill)
   .height(Fill)

@@ -31,6 +31,15 @@ struct LastSent {
   sent_at: Instant,
 }
 
+/// Program that draws over the Windows wallpaper, if any.
+#[must_use]
+pub fn desktop_cover() -> Option<String> {
+  #[cfg(windows)]
+  return win32::desktop_cover();
+  #[cfg(not(windows))]
+  None
+}
+
 /// Coordinates the background wallpaper-sync worker (no-op off Windows).
 pub struct WallpaperController {
   #[cfg(windows)]
