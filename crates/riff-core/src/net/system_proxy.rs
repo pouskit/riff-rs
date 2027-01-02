@@ -661,7 +661,7 @@ mod tests {
     // Read back as reqwest reads it.
     let read = Matcher::builder()
       .all(address.as_str())
-      .build()
+      .build_lossy()
       .intercept(&Uri::from_static(YOUTUBE))
       .unwrap();
     assert_eq!(
@@ -848,7 +848,7 @@ mod tests {
       // Read back as reqwest reads it.
       let read = Matcher::builder()
         .all(address.as_str())
-        .build()
+        .build_lossy()
         .intercept(&Uri::from_static(YOUTUBE))
         .unwrap();
       assert_eq!(
