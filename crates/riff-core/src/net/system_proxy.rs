@@ -292,7 +292,7 @@ impl SystemProxy {
       .http(pick(&settings.http_proxy, "http"))
       .https(pick(&settings.https_proxy, "https"))
       .no(excluded)
-      .build();
+      .build_lossy();
     Self::from_matcher(matcher, settings.script_only())
   }
 
@@ -300,7 +300,7 @@ impl SystemProxy {
   #[must_use]
   pub fn typed(address: &str) -> Self {
     let through = |address: &str| {
-      let mut proxy = Self::from_matcher(Matcher::builder().all(address).build(), false);
+      let mut proxy = Self::from_matcher(Matcher::builder().all(address).build_lossy(), false);
       proxy.own = true;
       proxy
     };
@@ -661,7 +661,7 @@ mod tests {
     // Read back as reqwest reads it.
     let read = Matcher::builder()
       .all(address.as_str())
-      .build()
+      .build_lossy()
       .intercept(&Uri::from_static(YOUTUBE))
       .unwrap();
     assert_eq!(
@@ -848,7 +848,7 @@ mod tests {
       // Read back as reqwest reads it.
       let read = Matcher::builder()
         .all(address.as_str())
-        .build()
+        .build_lossy()
         .intercept(&Uri::from_static(YOUTUBE))
         .unwrap();
       assert_eq!(
