@@ -153,11 +153,16 @@ pub(super) fn filter_chip<'a>(
       } else {
         (roles.container, roles.variant)
       };
-      button::Style {
+      let style = button::Style {
         background: Some(Background::Color(fill)),
         text_color: label,
         border: border::rounded(metrics::CHIP_RADIUS),
         ..button::Style::default()
+      };
+      if active {
+        style
+      } else {
+        roles.secondary(style, status)
       }
     })
     .on_press(message.clone());

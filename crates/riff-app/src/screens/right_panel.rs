@@ -20,6 +20,7 @@ use crate::theme::{fonts, icons, tokens};
 use crate::ui::{SidePanel, UiMessage};
 use crate::ui_ids::named;
 use crate::user_data::Track;
+use crate::widgets::button::glass_at;
 use crate::widgets::focus::focusable;
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self as advanced_text, Paragraph as _};
@@ -50,6 +51,8 @@ struct Roles {
   primary: Color,
   /// `--page-bg`.
   page: Color,
+  /// [`App::glass_buttons`].
+  glass: bool,
 }
 
 fn rgb(color: Rgb) -> Color {
@@ -69,6 +72,15 @@ impl Roles {
       highest: rgb(s.surface_container_highest),
       primary: rgb(s.primary),
       page: rgb(s.surface_dim),
+      glass: app.glass_buttons(),
+    }
+  }
+
+  fn secondary(self, style: button::Style, status: button::Status) -> button::Style {
+    if self.glass {
+      glass_at(style, self.on_surface, status)
+    } else {
+      style
     }
   }
 }
@@ -203,9 +215,12 @@ fn ellipsize_uncached(content: &str, size: f32, font: Font, max: f32) -> String 
 /// `--md-shape-corner-l` corners, 36 px play icon.
 fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, Message> {
   let url = app.cover_of(track);
-  let handle = url
-    .as_deref()
-    .and_then(|url| app.images.get(&ImageKey::new(url, SIZE_CARD)));
+  let handle = url.as_deref().and_then(|url| {
+    app
+      .panel_cover_size()
+      .and_then(|size| app.images.full(url, size))
+      .or_else(|| app.images.get(&ImageKey::new(url, SIZE_CARD)))
+  });
   match handle {
     Some(handle) => image(handle.clone())
       .width(side)
@@ -448,12 +463,13 @@ fn mode_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
         (roles.container, roles.variant, rp::BUTTON_OPACITY)
       }
     };
-    button::Style {
+    let style = button::Style {
       background: Some(Background::Color(with_alpha(fill, opacity))),
       text_color: with_alpha(label, opacity),
       border: border::rounded(rp::BUTTON / 2.0),
       ..button::Style::default()
-    }
+    };
+    roles.secondary(style, status)
   })
   .on_press(message.clone());
   tip(
@@ -493,12 +509,13 @@ fn close_button<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
           rp::BUTTON / 2.0,
         ),
       };
-      button::Style {
+      let style = button::Style {
         background: Some(Background::Color(with_alpha(fill, opacity))),
         text_color: with_alpha(label, opacity),
         border: border::rounded(radius),
         ..button::Style::default()
-      }
+      };
+      roles.secondary(style, status)
     })
     .on_press(message.clone());
   tip(
@@ -609,6 +626,21 @@ pub fn hidden<'a>() -> Element<'a, Message> {
   space().width(0).height(Fill).into()
 }
 
+impl App {
+  /// Size of the large cover for the pixels the panel covers, if the one of every track is not enough: on a screen
+  /// scaled by 125 % or more.
+  #[must_use]
+  pub fn panel_cover_size(&self) -> Option<u32> {
+    if self.side_shown() != SidePanel::Lyrics {
+      return None;
+    }
+    let window = self.window.layout_size().unwrap_or(DEFAULT_WINDOW).height;
+    let side = rp::fitted_cover_side(self.settings.visual.right_panel_width, window)?;
+    let pixels = side * self.pixel_scale();
+    (pixels > SIZE_CARD as f32).then(|| crate::images::full_size(pixels))
+  }
+}
+
 /// Panneau de droite.
 #[must_use]
 pub fn panel(app: &App) -> Element<'_, Message> {
@@ -717,6 +749,27 @@ mod tests {
       (zone - (455.0 + tokens::css(56.0) - tabs)).abs() < 4.0,
       "zone {zone}"
     );
+  }
+
+  #[test]
+  fn a_scaled_screen_asks_for_a_sharper_cover() {
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      I18n::default(),
+    );
+    app.player.current = Some(Track::default());
+    app.window.size = Some(Size::new(1920.0, 1080.0));
+    app.settings.side_panel = SidePanel::Lyrics;
+    let mut at = |scale: f32| {
+      app.window.scale = Some(scale);
+      app.panel_cover_size()
+    };
+    assert_eq!(at(1.0), None);
+    assert_eq!(at(1.5), Some(480));
+    assert_eq!(at(2.0), Some(720));
+    app.settings.side_panel = SidePanel::Next;
+    assert_eq!(app.panel_cover_size(), None);
   }
 
   #[test]

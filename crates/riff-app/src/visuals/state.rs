@@ -7,6 +7,7 @@ use crate::images::{self, Decoded, ImageKey};
 use crate::screens::Screen;
 use crate::theme::tokens::playlist_detail as hero;
 use crate::user_data::Track;
+use crate::widgets::ticker::{self, Step, TickerState};
 use iced::widget::image::Handle;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -208,6 +209,9 @@ pub struct VisualState {
   pub shape: CoverShape,
   pub freq: [u8; FREQ_BINS],
   pub last_tick: Option<Instant>,
+  /// This frame leaves the visualizers as they are, see [`VisualState::hold_visualizers`].
+  pub viz_held: bool,
+  viz_clock: TickerState,
   pub blurred: HashMap<BlurKey, Handle>,
   pub blur_in_flight: HashSet<BlurKey>,
   pub immersive_bg: Layer,
@@ -231,6 +235,8 @@ impl Default for VisualState {
       shape: CoverShape::default(),
       freq: [0; FREQ_BINS],
       last_tick: None,
+      viz_held: false,
+      viz_clock: TickerState::default(),
       blurred: HashMap::new(),
       blur_in_flight: HashSet::new(),
       immersive_bg: Layer::default(),
@@ -245,6 +251,14 @@ impl Default for VisualState {
 }
 
 impl VisualState {
+  /// The visualizers are smoothed once per frame, for 60 frames per second: with frames every `period`, shorter, some of
+  /// them leave the bars as they are. True for those.
+  pub fn hold_visualizers(&mut self, at: Instant, period: Duration) -> bool {
+    self.viz_held = period < ticker::PERIOD
+      && matches!(self.viz_clock.step(at, ticker::PERIOD), Step::WaitUntil(_));
+    self.viz_held
+  }
+
   /// A fade or a wait requests the next frame.
   #[must_use]
   pub fn layers_active(&self) -> bool {

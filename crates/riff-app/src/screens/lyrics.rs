@@ -3,7 +3,7 @@
 use super::chrome::{tip, tips};
 use super::sidebar::{faded as alpha, rgb};
 use crate::app::{App, Message};
-use crate::images::{ImageKey, SIZE_CARD, SIZE_HERO};
+use crate::images::{ImageKey, SIZE_CARD};
 use crate::lyrics::layout::{LineBox, visible_lines};
 use crate::lyrics::model::{WordState, split_parens};
 use crate::lyrics::state::{self, LineLayout, SCROLL_ID, gradient_runs, lyric_font};
@@ -19,6 +19,7 @@ use crate::ui_ids;
 use crate::visuals::blur;
 use crate::visuals::canvas::{PanelEars, TvkCanvas};
 use crate::visuals::orbs::{GroupOpacity, Orbs};
+use crate::visuals::playbar::{Glide, GlideState, scrub_extent, scrub_target};
 use crate::visuals::settings::{TvkAlign, TvkAnim};
 use crate::visuals::viz;
 use crate::widgets::button::{filled, icon, text_button, tonal};
@@ -423,6 +424,10 @@ fn lyric_list<'a>(app: &'a App, style: LineStyle) -> Element<'a, Message> {
     .as_ref()
     .is_none_or(|lyrics| lyrics.lines.is_empty())
   {
+    // The full-screen view keeps the place of the lyrics on their way, empty.
+    if style.tvk {
+      return space().width(Fill).height(Fill).into();
+    }
     let label = if state.loading {
       "Loading..."
     } else {
@@ -567,14 +572,13 @@ fn mix_white(color: Color, share: f32) -> Color {
 fn tvk_cover(app: &App, side: f32, fade: f32) -> Element<'_, Message> {
   let track = app.player.current.as_ref();
   let url = track.and_then(|track| app.cover_of(track));
-  let size = match url.as_deref() {
-    Some(url) if app.images.get(&ImageKey::new(url, SIZE_HERO)).is_some() => SIZE_HERO,
-    _ => SIZE_CARD,
-  };
   let radius = k::COVER_RADIUS;
-  let handle = url
-    .as_deref()
-    .and_then(|url| app.images.get(&ImageKey::new(url, size)));
+  let handle = url.as_deref().and_then(|url| {
+    app
+      .images
+      .full(url, app.tvk_cover_size())
+      .or_else(|| app.images.get(&ImageKey::new(url, SIZE_CARD)))
+  });
   let picture: Element<'_, Message> = match handle {
     Some(handle) => image(handle.clone())
       .width(side)
@@ -644,7 +648,9 @@ fn tvk_output(app: &App, color: Color) -> Element<'_, Message> {
 /// (`riff_progress_bg` absent, `no-knob`). Click and drag seek within the track.
 struct TvkScrubber {
   duration: f32,
-  shown: f32,
+  progress: f32,
+  glide: Option<Glide>,
+  /// Phase of the wave, in radians.
   phase: f32,
   /// Group opacity of the view (`tvk-in`, `tvk-out`).
   fade: f32,
@@ -653,6 +659,7 @@ struct TvkScrubber {
 #[derive(Default)]
 struct TvkDrag {
   dragging: bool,
+  glide: GlideState,
 }
 
 impl TvkScrubber {
@@ -676,6 +683,13 @@ impl canvas::Program<Message> for TvkScrubber {
   ) -> Option<canvas::Action<Message>> {
     let player = |message| Message::Player(message);
     match event {
+      iced::Event::Window(iced::window::Event::RedrawRequested(now)) => {
+        let track = bounds.width - 2.0 * tokens::css(k::SCRUB_PAD);
+        state
+          .glide
+          .redraw(self.glide.as_ref(), track, *now)
+          .map(canvas::Action::request_redraw_at)
+      }
       iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
         if self.duration > 0.0 && cursor.is_over(bounds) =>
       {
@@ -703,7 +717,7 @@ impl canvas::Program<Message> for TvkScrubber {
 
   fn draw(
     &self,
-    _state: &TvkDrag,
+    state: &TvkDrag,
     renderer: &iced::Renderer,
     _theme: &Theme,
     bounds: Rectangle,
@@ -713,14 +727,10 @@ impl canvas::Program<Message> for TvkScrubber {
     frame.scale(tokens::ZOOM);
     let width = bounds.width / tokens::ZOOM;
     let center_y = bounds.height / tokens::ZOOM / 2.0;
-    let progress = if self.duration > 0.0 {
-      (self.shown / self.duration).clamp(0.0, 1.0)
-    } else {
-      0.0
-    };
+    let progress = state.glide.progress(self.duration, self.progress);
     let end = k::SCRUB_PAD + progress * (width - 2.0 * k::SCRUB_PAD).max(0.0);
     if end > k::SCRUB_PAD {
-      let phase = (self.phase * 3.5) % std::f32::consts::TAU;
+      let phase = self.phase;
       let wave_at = |x: f32| {
         let angle = (x - k::SCRUB_PAD) * std::f32::consts::TAU / k::SCRUB_WAVE_LENGTH + phase;
         // `taper`: the amplitude rises over the first 10 px and falls back over the last 10.
@@ -766,6 +776,19 @@ impl canvas::Program<Message> for TvkScrubber {
   }
 }
 
+/// `content` wrapped in `width` screen pixels, cut with "…" at the end of line `most`, and its number of lines. `size` in
+/// CSS pixels.
+fn in_lines(content: &str, size: f32, font: Font, width: f32, most: usize) -> (String, f32) {
+  let size = tokens::css(size);
+  let mut lines = crate::share_card::wrap(content, size, font, width);
+  if lines.len() > most {
+    let rest = lines.split_off(most - 1).join(" ");
+    lines.push(super::right_panel::ellipsize(&rest, size, font, width));
+  }
+  let count = lines.len().max(1);
+  (lines.join("\n"), count as f32)
+}
+
 /// `.tv-side` column: cover, title, audio output, controls and progress. With lyrics, the column takes the width
 /// of `clamp(200px, 28vw, 420px)`; without lyrics or in cover mode, it is centered and the cover grows.
 fn tvk_side(
@@ -809,6 +832,37 @@ fn tvk_side(
       tokens::css(600.0).min(window.width * 0.9),
     ),
   };
+  // A low window: tighter gaps, fewer lines and a smaller cover keep the controls in sight.
+  let room = (window.height - 2.0 * geo.pad_y) / tokens::ZOOM;
+  let share = (room / k::SIDE_ROOM).min(1.0);
+  let gap = gap * share.max(k::SIDE_GAP_MIN);
+  let (title_lines, artist_lines) = if share < 1.0 { (2, 1) } else { (4, 2) };
+  let (title, title_lines) = in_lines(
+    &title,
+    title_size,
+    lyric_font(true),
+    meta_width,
+    title_lines,
+  );
+  let (artist, artist_lines) = in_lines(
+    &artist,
+    artist_size,
+    lyric_font(false),
+    meta_width,
+    artist_lines,
+  );
+  let below = title_lines * title_size * 1.25
+    + 8.0
+    + artist_lines * artist_size * 1.3
+    + k::OUTPUT_HEIGHT
+    + k::PLAY_HEIGHT
+    + k::PROGRESS_HEIGHT
+    + 4.0 * gap
+    + k::OUTPUT_MARGIN_BOTTOM
+    + k::CONTROLS_MARGIN_TOP
+    + k::PROGRESS_MARGIN_TOP
+    - 2.0 * k::CONTROLS_OVERFLOW;
+  let cover_side = cover_side.min(tokens::css((room - below).max(k::SIDE_COVER_MIN)));
   let cover = tvk_cover(app, cover_side, fade);
   let meta = column![
     text(title)
@@ -893,25 +947,12 @@ fn tvk_side(
   ]
   .align_y(Vertical::Center);
 
-  let duration = app
-    .playback
-    .duration
-    .map(|duration| duration.as_secs_f32())
-    .or_else(|| {
-      track
-        .and_then(|track| track.duration)
-        .map(|duration| duration as f32)
-    })
-    .unwrap_or(0.0);
-  let position = app.playback.position.as_secs_f32();
+  let (duration, shown) = scrub_extent(app);
   let scrubber = TvkScrubber {
     duration,
-    shown: app
-      .ui
-      .seek_preview
-      .unwrap_or(position)
-      .min(duration.max(0.001)),
-    phase: position,
+    progress: scrub_target(duration, shown),
+    glide: app.scrub_glide(),
+    phase: app.wave_phase(),
     fade,
   };
   let progress_width = (page * 0.28).clamp(220.0, 400.0);
@@ -1095,7 +1136,8 @@ pub fn tvk(app: &App) -> Element<'_, Message> {
     };
     let lyrics = container(container(list).width(geo.line).height(Fill))
       .center_x(geo.content)
-      .height(Fill);
+      .height(Fill)
+      .padding(Padding::ZERO.top(geo.under_corner));
     row![
       container(tvk_side(app, geo, window, None, fade))
         .width(geo.side)
@@ -1741,7 +1783,7 @@ pub fn mini(app: &App) -> Element<'_, Message> {
   };
   let mut page = column![bar, container(body).center(Fill)].height(Fill);
   if app.mini_ticker() {
-    page = page.push(crate::app::ticker());
+    page = page.push(crate::app::ticker(crate::widgets::ticker::PERIOD));
   }
   container(page)
     .width(Fill)
@@ -1757,6 +1799,20 @@ pub fn mini(app: &App) -> Element<'_, Message> {
 #[cfg(test)]
 pub(super) mod tests {
   use super::*;
+
+  #[test]
+  fn a_long_title_is_cut_at_its_last_line() {
+    crate::theme::fonts::load_for_tests();
+    let title = "A rather long title that needs several lines (Extended Remix)";
+    let font = lyric_font(true);
+    let (whole, lines) = in_lines(title, 20.0, font, 200.0, 9);
+    assert!(lines > 2.0 && whole.replace('\n', " ") == title, "{whole}");
+    let (cut, lines) = in_lines(title, 20.0, font, 200.0, 2);
+    assert_eq!((lines, cut.lines().count()), (2.0, 2));
+    assert!(cut.ends_with('\u{2026}'), "{cut}");
+    assert_eq!(in_lines("", 20.0, font, 200.0, 2), (String::new(), 1.0));
+  }
+
   use crate::lyrics::model::Lyrics;
   use crate::settings::ThemeMode;
   use crate::theme::contrast::ratio;

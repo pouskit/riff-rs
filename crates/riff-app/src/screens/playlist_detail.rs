@@ -378,18 +378,21 @@ fn sort_trigger<'a>(
     )
     .width(width)
     .height(metrics::SORT_HEIGHT)
-    .style(move |theme, status| button::Style {
-      background: Some(Background::Color(if status == button::Status::Hovered {
-        roles.high
-      } else {
-        roles.highest
-      })),
-      text_color: roles.on_surface,
-      border: Border {
-        radius,
-        ..outline(theme, status, 0.0)
-      },
-      ..button::Style::default()
+    .style(move |theme, status| {
+      let style = button::Style {
+        background: Some(Background::Color(if status == button::Status::Hovered {
+          roles.high
+        } else {
+          roles.highest
+        })),
+        text_color: roles.on_surface,
+        border: Border {
+          radius,
+          ..outline(theme, status, 0.0)
+        },
+        ..button::Style::default()
+      };
+      roles.secondary(style, status)
     })
     .on_press(message.clone());
   focusable(widget)
@@ -409,15 +412,18 @@ fn rules_button<'a>(app: &App, roles: Roles, id: &str, width: f32) -> Element<'a
     .padding(0)
     .width(width)
     .height(metrics::SORT_HEIGHT)
-    .style(move |theme, status| button::Style {
-      background: Some(Background::Color(if status == button::Status::Hovered {
-        roles.high
-      } else {
-        roles.highest
-      })),
-      text_color: roles.on_surface,
-      border: outline(theme, status, metrics::SORT_RADIUS),
-      ..button::Style::default()
+    .style(move |theme, status| {
+      let style = button::Style {
+        background: Some(Background::Color(if status == button::Status::Hovered {
+          roles.high
+        } else {
+          roles.highest
+        })),
+        text_color: roles.on_surface,
+        border: outline(theme, status, metrics::SORT_RADIUS),
+        ..button::Style::default()
+      };
+      roles.secondary(style, status)
     })
     .on_press(message.clone());
   named(

@@ -67,6 +67,8 @@ pub struct ImmersiveConfig {
   pub color_mix: u8,
   /// Opacity of translucent UI panels (`0..=90`, default `55`).
   pub panel_opacity: u8,
+  /// Secondary buttons let the backdrop through (default `true`).
+  pub glass_buttons: bool,
 }
 
 impl Default for ImmersiveConfig {
@@ -76,6 +78,7 @@ impl Default for ImmersiveConfig {
       blur: 100,
       color_mix: 50,
       panel_opacity: 55,
+      glass_buttons: true,
     }
   }
 }
@@ -2018,6 +2021,7 @@ mod tests {
         blur: 140,
         color_mix: 35,
         panel_opacity: 40,
+        glass_buttons: false,
       },
       ..NativeSettings::default()
     };
@@ -2038,6 +2042,7 @@ mod tests {
         blur: 100,
         color_mix: 50,
         panel_opacity: 55,
+        glass_buttons: true,
       }
     );
   }

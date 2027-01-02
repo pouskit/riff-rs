@@ -1017,9 +1017,6 @@ pub mod album_detail {
   pub const SIDE_RADIUS: f32 = css(24.0);
   pub const SIDE_SHARE: f32 = 0.72;
 
-  /// Column height (460 screen px on `08-album.png`, title on two lines, plus the two lines of list buttons):
-  /// only used to know whether the page overflows and shows the scrollbar.
-  pub const SIDE_HEIGHT_ESTIMATE: f32 = css(589.0);
   /// Width of the page under which the column becomes a card above the list, its fixed height and the gap under it.
   pub const NARROW_BELOW: f32 = 760.0;
   pub const NARROW_CARD: f32 = css(206.0);
@@ -1057,8 +1054,8 @@ pub mod album_detail {
   pub const META_TEXT: f32 = css(14.0);
   pub const META_LINE: f32 = 1.4;
 
-  /// `#btn-save-album`: `.btn-icon-pill`, 36 px, 18 CSS px icon.
-  pub const SAVE_SIZE: f32 = css(36.0);
+  /// `#btn-save-album`: as high as the buttons it follows, 18 CSS px icon.
+  pub const SAVE_SIZE: f32 = super::local::BUTTON_HEIGHT;
   pub const SAVE_ICON: f32 = 18.0;
 
   /// `.daily-mix-feedback` : `margin-top: 6px; padding: 8px 14px; gap: 12px`, pastille `surface-container`.
@@ -1246,6 +1243,8 @@ pub mod queue {
   pub const ROW_RADIUS: f32 = css(12.0);
   /// `:hover`: `on-surface` at 7 %.
   pub const ROW_HOVER_SHARE: f32 = 0.07;
+  /// The song that plays.
+  pub const ROW_PLAYING_SHARE: f32 = 0.1;
   /// `.np-queue-art`: 44 px, `border-radius: 10px`.
   pub const ART: f32 = css(44.0);
   pub const ART_RADIUS: f32 = css(10.0);
@@ -1355,6 +1354,13 @@ pub mod karaoke {
   pub const PROGRESS_HEIGHT: f32 = 36.0;
   /// `.play-pause-wrapper`: `height: 48px`: the 56 px button overflows by 4 px at the top and bottom.
   pub const CONTROLS_OVERFLOW: f32 = 4.0;
+  /// Height of the output row: its icon.
+  pub const OUTPUT_HEIGHT: f32 = 18.0;
+  /// Height between the margins under which the gaps of the column tighten, and least share of them kept.
+  pub const SIDE_ROOM: f32 = 640.0;
+  pub const SIDE_GAP_MIN: f32 = 0.4;
+  /// Smallest cover of a low window.
+  pub const SIDE_COVER_MIN: f32 = 64.0;
   /// Width of the progress canvas measured during `tvk-in` (`scale(0.96)`).
   pub const PROGRESS_CANVAS_SHARE: f32 = 0.96;
   /// `#tvk-squiggly-canvas`: margins 10, wavelength 42, amplitude 5, stroke 9.5, ramp of 10 px.
@@ -2315,6 +2321,15 @@ pub mod button_outline {
   pub const REST_ALPHA: f32 = 0.28;
   /// Alpha of the line while the pointer is over the button or presses it.
   pub const HOVER_ALPHA: f32 = 0.6;
+}
+
+/// "Glass buttons" of the immersive mode: `on_surface` alphas of a secondary button, which lets the backdrop through.
+pub mod glass {
+  pub const REST: f32 = 0.12;
+  pub const HOVER: f32 = 0.22;
+  /// Edge of the button.
+  pub const EDGE_REST: f32 = 0.14;
+  pub const EDGE_HOVER: f32 = 0.30;
 }
 
 /// `m3FadeUp` entries: `from { opacity: 0; transform: translateY(10px) }` to the rest state, curve

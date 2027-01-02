@@ -8,6 +8,7 @@ use crate::lyrics::model::Lyrics;
 use crate::lyrics::rtl::is_rtl_text;
 use crate::screens::right_panel::{ellipsize, text_width};
 use crate::theme::{contrast, cover, fonts, scheme};
+use crate::visuals::blur::{self, BlurKey, BlurRequest};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::Tree;
 use iced::advanced::{Layout, layout, mouse};
@@ -126,8 +127,10 @@ pub enum Fitted {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardData {
   pub kind: Kind,
-  /// Decoded at `SIZE_HERO`.
+  /// A large one: [`COVER`] times [`SCALE`] pixels or more.
   pub cover: Option<Handle>,
+  /// The cover, blurred and darkened, behind everything.
+  pub backdrop: Option<Handle>,
   pub colors: Colors,
   pub fitted: Fitted,
 }
@@ -141,6 +144,7 @@ impl CardData {
     let colors = Colors::from_cover(cover.as_ref());
     Self {
       kind,
+      backdrop: cover.as_ref().and_then(|cover| backdrop(cover, &colors)),
       cover,
       colors,
       fitted,
@@ -169,6 +173,7 @@ impl CardData {
   /// The same card with the cover that arrived after it was made.
   pub fn set_cover(&mut self, cover: Handle) {
     self.colors = Colors::from_cover(Some(&cover));
+    self.backdrop = backdrop(&cover, &self.colors);
     self.cover = Some(cover);
   }
 }
@@ -318,7 +323,7 @@ fn word_width(word: &str, size: f32, font: Font) -> f32 {
 }
 
 /// Greedy wrap into rows of at most `width`. A word wider than a row is cut.
-fn wrap(text: &str, size: f32, font: Font, width: f32) -> Vec<String> {
+pub(crate) fn wrap(text: &str, size: f32, font: Font, width: f32) -> Vec<String> {
   // A space alone may measure nothing.
   let space = word_width("n n", size, font) - 2.0 * word_width("n", size, font);
   let mut rows = Vec::new();
@@ -596,6 +601,76 @@ impl Colors {
   }
 }
 
+/// Radius of the blur behind the card, for a width of [`blur::TARGET_WIDTH`]: only the colours of the cover are left.
+const BACKDROP_BLUR: u32 = 14;
+const BACKDROP_SATURATE: u32 = 125;
+
+fn to_linear(channel: f32) -> f32 {
+  if channel <= 0.04045 {
+    channel / 12.92
+  } else {
+    ((channel + 0.055) / 1.055).powf(2.4)
+  }
+}
+
+fn from_linear(channel: f32) -> f32 {
+  if channel <= 0.003_130_8 {
+    channel * 12.92
+  } else {
+    1.055 * channel.powf(1.0 / 2.4) - 0.055
+  }
+}
+
+/// Relative luminance of a linear colour.
+fn luminance([r, g, b]: [f32; 3]) -> f32 {
+  0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// The cover behind the card: its own colours where it has them, the light ones lowered as far as the text needs.
+fn backdrop(cover: &Handle, colors: &Colors) -> Option<Handle> {
+  let Handle::Rgba {
+    width,
+    height,
+    pixels,
+    ..
+  } = cover
+  else {
+    return None;
+  };
+  let request = BlurRequest {
+    sigma_tenths: BACKDROP_BLUR * 10,
+    aspect_tenths: (WIDTH / HEIGHT * 10.0).round() as u32,
+    zoom_percent: 110,
+    saturate_percent: BACKDROP_SATURATE,
+    window_width: blur::TARGET_WIDTH,
+  };
+  let mut blurred = blur::compute(*width, *height, pixels, &BlurKey::new("", &request))?;
+  let darkest_ink = [colors.text, colors.soft, colors.accent]
+    .map(|ink| luminance([ink.r, ink.g, ink.b].map(to_linear)))
+    .into_iter()
+    .fold(1.0, f32::min);
+  // A little under the limit: the channels are rounded.
+  let most = ((darkest_ink + 0.05) / contrast::REQUIRED_RATIO as f32 - 0.05) * 0.96;
+  for pixel in blurred.rgba.as_chunks_mut::<4>().0 {
+    let [r, g, b, _] = *pixel;
+    let linear = [r, g, b].map(|channel| to_linear(f32::from(channel) / 255.0));
+    let light = luminance(linear);
+    if light <= 0.0 {
+      continue;
+    }
+    // Never above `most`, and almost unchanged far below it.
+    let share = most * (1.0 - (-light / most).exp()) / light;
+    for (channel, value) in pixel.iter_mut().zip(linear) {
+      *channel = (from_linear(value * share) * 255.0).round() as u8;
+    }
+  }
+  Some(Handle::from_rgba(
+    blurred.width,
+    blurred.height,
+    blurred.rgba,
+  ))
+}
+
 /// Why no image came out.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CardError {
@@ -635,11 +710,11 @@ pub fn render(data: CardData) -> Result<RgbaImage, CardError> {
     ))
     .ok_or(CardError::NoRenderer)?;
   // Uploaded before drawing: a large image would otherwise only show from the second frame.
-  let _cover = data
-    .cover
-    .as_ref()
+  let _held = [&data.cover, &data.backdrop]
+    .into_iter()
+    .flatten()
     .map(|handle| iced::advanced::image::Renderer::load_image(&renderer, handle))
-    .transpose()
+    .collect::<Result<Vec<_>, _>>()
     .map_err(|err| CardError::Failed(err.to_string()))?;
   let size = Size::new(WIDTH, HEIGHT);
   let mut card: Element<'_, ()> = crate::screens::share_card::card(&data, 1.0);
@@ -899,6 +974,52 @@ mod tests {
           assert!(ratio >= contrast::REQUIRED_RATIO, "{source:06x}: {ratio}");
         }
       }
+    }
+  }
+
+  /// Every colour of the cover is behind the card, where the cover has it, and none is too light for the text.
+  #[test]
+  fn the_background_shows_the_colours_of_the_cover() {
+    let halves = |left: [u8; 3], right: [u8; 3]| {
+      let row: Vec<u8> = (0..64)
+        .flat_map(|x| {
+          let [r, g, b] = if x < 32 { left } else { right };
+          [r, g, b, 255]
+        })
+        .collect();
+      Handle::from_rgba(64, 64, row.repeat(64))
+    };
+    for (left, right) in [
+      ([220, 30, 30], [30, 60, 220]),
+      ([255, 255, 255], [250, 240, 60]),
+    ] {
+      let data = CardData::new(track("t", &[]), Some(halves(left, right)));
+      let Some(Handle::Rgba { width, pixels, .. }) = &data.backdrop else {
+        panic!("a background");
+      };
+      let inks = [data.colors.text, data.colors.soft, data.colors.accent].map(|ink| {
+        let [r, g, b, _] = ink.into_rgba8();
+        Rgb::new(r, g, b)
+      });
+      for pixel in pixels.as_chunks::<4>().0 {
+        let back = Rgb::new(pixel[0], pixel[1], pixel[2]);
+        for ink in inks {
+          let ratio = contrast::ratio(ink, back);
+          assert!(ratio >= contrast::REQUIRED_RATIO, "{pixel:?}: {ratio}");
+        }
+      }
+      let end = *width as usize - 1;
+      let (first, last) = (&pixels[..4], &pixels[end * 4..][..4]);
+      let yellow = left == [255, 255, 255];
+      assert!(if yellow {
+        first[2].abs_diff(first[0]) < 12 && last[2] + 30 < last[0]
+      } else {
+        first[0] > 2 * first[2] && last[2] > 2 * last[0]
+      });
+      assert!(
+        first[0] > 70,
+        "not black where the cover is light: {first:?}"
+      );
     }
   }
 

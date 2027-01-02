@@ -27,7 +27,7 @@ use crate::motion::{Gate, Timing, Track, ViewPose};
 use crate::theme::icons;
 use crate::theme::tokens;
 use crate::theme::tokens::right_panel as rp;
-use crate::ui::{ListId, SidePanel, UiMessage};
+use crate::ui::{SidePanel, UiMessage};
 use crate::ui_ids::named;
 use crate::widgets::view_transition::view_transition;
 use crate::widgets::wheel::turned_wheel;
@@ -140,8 +140,7 @@ impl App {
   #[must_use]
   pub fn expanded_cover_size(&self) -> u32 {
     let side = cover_side(self.window.size.unwrap_or(DEFAULT_WINDOW));
-    let scale = self.window.scale.unwrap_or(1.0) * self.scale_factor();
-    crate::images::full_size(side * scale)
+    crate::images::full_size(side * self.pixel_scale())
   }
 
   /// Opens the pane on its last tab. No effect without a track or in compact mode.
@@ -150,8 +149,6 @@ impl App {
       return Vec::new();
     }
     let mut effects = self.close_sound_window();
-    // Its list is read from the top.
-    self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = true;
     self.ui.expanded.release = false;
     if self.view_motion.enabled {
@@ -168,7 +165,6 @@ impl App {
     if !self.ui.expanded.open {
       return None;
     }
-    self.ui.lists.remove(&ListId::Queue);
     self.ui.expanded.open = false;
     self.ui.expanded.release = true;
     if self.view_motion.enabled {

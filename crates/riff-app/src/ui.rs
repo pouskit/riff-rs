@@ -912,6 +912,8 @@ pub enum UiMessage {
   FavoritesScrolled(f32, f32),
   /// Scrolled "Album detail" page: offset, visible height and narrow layout.
   AlbumScrolled(f32, f32, bool),
+  /// Wheel turned over the column of the album, which stays in place: pixels the page moves by.
+  AlbumWheel(f32),
   /// Scrolled playlist detail page: offset and visible height.
   PlaylistScrolled(f32, f32),
   /// Playlist sort menu open or closed.

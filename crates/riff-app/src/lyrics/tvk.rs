@@ -254,7 +254,12 @@ pub struct Geometry {
   pub content: f32,
   /// `.lyric-line`: `max-width: 900px` in a container with `padding-inline: 8vw`.
   pub line: f32,
+  /// Space above the lyrics of a window too narrow for them to pass beside the buttons of the corner.
+  pub under_corner: f32,
 }
+
+/// Width and bottom of the buttons of the top right corner, margins included, in CSS pixels.
+const CORNER: (f32, f32) = (28.0 + 3.0 * 44.0 + 2.0 * 8.0, 28.0 + 44.0 + 8.0);
 
 #[must_use]
 pub fn geometry(window: Size) -> Geometry {
@@ -264,6 +269,12 @@ pub fn geometry(window: Size) -> Geometry {
   let side = (width * 0.28).clamp(200.0, 420.0);
   let content = (width - 2.0 * pad_x - side - gap).max(0.0);
   let line = (content - 2.0 * width * 0.08).clamp(0.0, 900.0);
+  let beside = pad_x + (content - line) / 2.0;
+  let under_corner = if beside < CORNER.0 {
+    CORNER.1 - LAYOUT_PADDING_Y
+  } else {
+    0.0
+  };
   Geometry {
     pad_x: pad_x * ZOOM,
     pad_y: LAYOUT_PADDING_Y * ZOOM,
@@ -271,6 +282,7 @@ pub fn geometry(window: Size) -> Geometry {
     side: side * ZOOM,
     content: content * ZOOM,
     line: line * ZOOM,
+    under_corner: under_corner * ZOOM,
   }
 }
 
@@ -525,20 +537,45 @@ pub fn line_look(
 }
 
 impl App {
-  /// There are lyrics to show (`tv-nolyrics` absent).
+  /// There are lyrics to show (`tv-nolyrics` absent). While those of a track are on their way, what was true of the
+  /// previous one: the cover would otherwise go to the middle and come back.
   #[must_use]
   pub fn tvk_has_lyrics(&self) -> bool {
-    self
-      .lyrics
-      .lyrics
-      .as_ref()
-      .is_some_and(|lyrics| !lyrics.lines.is_empty())
+    if self.lyrics.loading {
+      self.lyrics.had_lines
+    } else {
+      self.lyrics.has_lines()
+    }
   }
 
   /// The full-screen view is drawn: open, or fading out (`tvk-out`, the screen stays shown until removal at 320 ms).
   #[must_use]
   pub fn tvk_shown(&self) -> bool {
     self.lyrics.tvk_open || self.lyrics.tvk_motion.leaving(self.now)
+  }
+
+  /// Side of the largest cover the view may show for this track, on the screen pixels: its lyrics may come after the cover.
+  #[must_use]
+  pub fn tvk_cover_size(&self) -> u32 {
+    let window = self.window.size.unwrap_or(crate::app::DEFAULT_WINDOW);
+    let side = if self.tvk_lyrics_shown() {
+      geometry(window)
+        .side
+        .max(nolyrics_cover_side(window.height))
+    } else {
+      cover_side(window.height)
+    };
+    crate::images::full_size(side * self.pixel_scale())
+  }
+
+  /// The view has gone (end of the fade, or instant): its large cover is freed, except what another view still wants.
+  pub(crate) fn tvk_settled(&mut self, now: Instant) {
+    if !self.lyrics.tvk_release || self.lyrics.tvk_open || self.lyrics.tvk_motion.leaving(now) {
+      return;
+    }
+    self.lyrics.tvk_release = false;
+    let keep = self.wanted_images();
+    self.images.release_full(&keep);
   }
 
   /// The bars of the full-screen view: always with lyrics, `riff_tvk_visualizer` without.
@@ -1250,21 +1287,76 @@ mod tests {
     assert!((cover_side(2000.0) - 560.0 * ZOOM).abs() < 1e-3);
   }
 
+  /// With lyrics, without them or in cover mode: the best image at the pixels drawn, freed with the view.
   #[test]
-  fn the_cover_mode_asks_for_the_large_cover() {
+  fn the_view_asks_for_the_large_cover_while_it_is_shown() {
+    use crate::images::{Decoded, FULL_SIZES, ImageKey};
     let mut app = with_lyrics();
-    app.player.current.as_mut().unwrap().thumbnail = Some("https://exemple.org/p.jpg".into());
-    let large = |app: &App| {
+    app.settings.side_panel = crate::ui::SidePanel::Closed;
+    app.window.size = Some(Size::new(1920.0, 1080.0));
+    let url = "https://exemple.org/p.jpg";
+    app.player.current.as_mut().unwrap().thumbnail = Some(url.into());
+    let large = |app: &App| -> Vec<u32> {
       app
         .wanted_images()
         .iter()
-        .any(|key| key.size == crate::images::SIZE_HERO)
+        .map(|key| key.size)
+        .filter(|size| FULL_SIZES.contains(size))
+        .collect()
     };
-    assert!(!large(&app));
+    assert_eq!(large(&app), [480]);
     app.settings.visual.tvk_cover_mode = true;
-    assert!(large(&app));
-    app.lyrics.tvk_open = false;
-    assert!(!large(&app));
+    assert_eq!(large(&app), [720]);
+    app.window.scale = Some(1.5);
+    assert_eq!(large(&app), [960]);
+    let key = ImageKey::new(url, 960);
+    let pixels = Decoded {
+      width: 4,
+      height: 4,
+      rgba: vec![255; 64],
+    };
+    app.images.insert(key.clone(), pixels);
+    app.update(Message::Lyrics(LyricsMessage::CloseTvk));
+    assert!(large(&app).is_empty());
+    assert!(app.images.get(&key).is_none(), "freed with the view");
+  }
+
+  /// A skip among tracks whose lyrics are not there yet: the cover stays where it is until the answer.
+  #[test]
+  fn the_cover_waits_for_the_answer_about_the_lyrics_before_it_moves() {
+    let mut app = with_lyrics();
+    let reply = |app: &mut App, body: Option<serde_json::Value>| {
+      let token = app.lyrics.token;
+      let body = body.ok_or_else(|| "offline".to_string());
+      app.update(Message::Ui(crate::ui::UiMessage::Reply(
+        crate::ui::ReplyTag::Lyrics { token },
+        body,
+      )));
+    };
+    let lines =
+      || Some(serde_json::json!({ "success": true, "lyrics": "[00:01.00] One\n[00:09.00] Two" }));
+    let skip = |app: &mut App| {
+      app.player.token += 1;
+      let _ = app.load_lyrics();
+    };
+    assert!(app.tvk_has_lyrics());
+    for _ in 0..3 {
+      skip(&mut app);
+      assert!(
+        !app.lyrics.has_lines() && app.tvk_has_lyrics(),
+        "waiting, beside"
+      );
+    }
+    reply(&mut app, lines());
+    assert!(app.tvk_has_lyrics());
+    skip(&mut app);
+    reply(&mut app, None);
+    assert!(!app.tvk_has_lyrics(), "no lyrics: in the middle");
+    skip(&mut app);
+    skip(&mut app);
+    assert!(!app.tvk_has_lyrics(), "waiting, in the middle");
+    reply(&mut app, lines());
+    assert!(app.tvk_has_lyrics());
   }
 
   #[test]

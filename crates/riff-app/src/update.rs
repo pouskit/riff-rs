@@ -403,6 +403,9 @@ impl App {
     let Some(track) = self.list_track(list, index).cloned() else {
       return Vec::new();
     };
+    if list == ListId::Queue {
+      self.ui.next.jumped = Some(index);
+    }
     if self.jam.is_some() {
       let op = match (list, self.jam_queue_uid(index)) {
         (ListId::Queue, Some(uid)) => Op::PlayEntry { uid },
@@ -3355,7 +3358,8 @@ impl App {
         icons::CTX_TRASH,
         TrackCommand::RemoveFromPlaylist,
       )),
-      Some((ListId::Queue, index)) => Some(command(
+      // The song that plays keeps its place.
+      Some((ListId::Queue, index)) if self.player.index != Some(index) => Some(command(
         "Remove from queue",
         icons::CTX_X,
         TrackCommand::RemoveFromQueue(index),
@@ -3754,6 +3758,11 @@ impl App {
         Vec::new()
       }
       UiMessage::RowEntered(list, index) => {
+        // A row scrolled out of the built ones never says that the pointer left it.
+        let left = self.ui.row_hover.filter(|row| *row != (list, index));
+        if let Some((list, index)) = left {
+          self.fade_row(list, index, false);
+        }
         self.ui.row_hover = Some((list, index));
         self.fade_row(list, index, true);
         if let Some(press) = &mut self.ui.press
@@ -4104,6 +4113,7 @@ impl App {
         self.ui.lists.insert(ListId::Album, state);
         Vec::new()
       }
+      UiMessage::AlbumWheel(y) => vec![Effect::ScrollPage(crate::screens::album::PAGE_ID, y)],
       UiMessage::PlaylistScrolled(offset, height) => {
         let top = crate::screens::playlist_detail::list_top();
         let mut state = self.ui.list(ListId::Playlist);

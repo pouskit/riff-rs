@@ -89,6 +89,7 @@ impl Palette {
         primary_container: fade(r.primary_container),
         on_primary_container: fade(r.on_primary_container),
         page: fade(r.page),
+        glass: r.glass,
       },
       low: self.low,
       lowest: self.lowest,
@@ -1058,6 +1059,20 @@ fn immersive_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       format!("{}%", im.panel_opacity),
       move |v| im_msg(ImmersiveMessage::PanelOpacity(v.clamp(0, 90) as u8)),
     ),
+    row![
+      text(app.i18n.t("Glass buttons")).size(13).width(Fill),
+      named(
+        "immersive-glass",
+        switch(
+          p,
+          im.glass_buttons,
+          im_msg(ImmersiveMessage::GlassButtons(!im.glass_buttons))
+        )
+      ),
+    ]
+    .spacing(16)
+    .align_y(Vertical::Center)
+    .width(Fill),
     text_button(app.i18n.t("Reset"), Some(im_msg(ImmersiveMessage::Reset))),
   ]
   .spacing(8)
@@ -1201,7 +1216,15 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
   let dither_tenths = (ws.dither * 10.0).round() as u8;
   let duration_tenths = (ws.transition_duration * 10.0).round() as u8;
 
-  let mut items: Vec<Element<'a, Message>> = vec![
+  let cover = app.ui.prefs.wallpaper_cover.as_ref().map(|program| {
+    let notice = app
+      .i18n
+      .t("{app} draws over the Windows wallpaper: the changes stay hidden behind it.")
+      .replace("{app}", program);
+    text(notice).size(13).color(p.roles.primary).into()
+  });
+  let mut items: Vec<Element<'a, Message>> = cover.into_iter().collect();
+  items.extend([
     row![
       text(app.i18n.t("Monitors")).size(13).width(Fill),
       segmented(
@@ -1278,7 +1301,7 @@ fn wallpaper_sync_panel<'a>(app: &'a App, p: Palette) -> Element<'a, Message> {
       ws.transition_enabled,
       WallpaperSyncMessage::TransitionEnabled(!ws.transition_enabled),
     ),
-  ];
+  ]);
 
   if ws.transition_enabled {
     let duration_options = [

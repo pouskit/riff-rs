@@ -2838,29 +2838,27 @@ fn the_row_menu_has_the_entries_of_riff_for_its_list() {
   let items = &app.menu.as_ref().unwrap().items;
   assert_ne!(items[2].icon, items[3].icon, "play next and add to queue");
   app.update(Message::CloseMenu);
-  play_first(&mut app);
-  ui(
-    &mut app,
-    UiMessage::RowMenu(ListId::Queue, 0, Point::ORIGIN),
-  );
-  assert!(
-    app
-      .menu
-      .as_ref()
-      .unwrap()
-      .items
-      .iter()
-      .any(|item| item.label == "Remove from queue")
-  );
+  let mut app = with_queue(3, 1);
+  for (row, removable) in [(0, true), (1, false), (2, true)] {
+    ui(
+      &mut app,
+      UiMessage::RowMenu(ListId::Queue, row, Point::ORIGIN),
+    );
+    let items = &app.menu.as_ref().unwrap().items;
+    assert_eq!(
+      items.iter().any(|item| item.label == "Remove from queue"),
+      removable,
+      "row {row}: the song that plays stays"
+    );
+  }
 }
 
 #[test]
 fn the_row_menu_marks_dividers_icons_and_danger_entries_like_riff() {
-  let mut app = app();
-  play_first(&mut app);
+  let mut app = with_queue(3, 1);
   ui(
     &mut app,
-    UiMessage::RowMenu(ListId::Queue, 0, Point::ORIGIN),
+    UiMessage::RowMenu(ListId::Queue, 2, Point::ORIGIN),
   );
   let items = &app.menu.as_ref().unwrap().items;
   assert!(items.iter().all(|item| item.icon.is_some()));
@@ -4815,30 +4813,85 @@ fn scrolled_next_up() -> App {
   app
 }
 
-#[test]
-fn a_new_track_leaves_next_up_where_it_was_scrolled() {
-  let mut app = scrolled_next_up();
-  let effects = player(&mut app, PlayerMessage::Next);
-  assert!(!effects.contains(&Effect::NextUpTop));
-  assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
-  // At its top, it stays there.
-  let top = UiMessage::ListScrolled(ListId::Queue, 0.0, 300.0);
-  ui(&mut app, top);
-  assert!(player(&mut app, PlayerMessage::Next).contains(&Effect::NextUpTop));
-  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
+/// Where "Next up" was sent by `effects`.
+fn next_up_sent(effects: &[Effect]) -> Option<f32> {
+  effects.iter().rev().find_map(|effect| match effect {
+    Effect::NextUpScroll(y) => Some(*y),
+    _ => None,
+  })
 }
 
 #[test]
-fn another_queue_is_read_from_its_top() {
+fn next_up_follows_the_song_that_plays_unless_it_was_scrolled_away() {
   let mut app = scrolled_next_up();
+  let row = app.ui.list(ListId::Queue).row_height;
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert_eq!(next_up_sent(&effects), None);
+  assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
+  // Back on the song that plays, it follows it again.
+  let top = UiMessage::ListScrolled(ListId::Queue, row, 300.0);
+  ui(&mut app, top);
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert_eq!(next_up_sent(&effects), Some(2.0 * row));
+  // Several skips in a row, and back.
+  player(&mut app, PlayerMessage::Next);
+  let effects = player(&mut app, PlayerMessage::Next);
+  assert_eq!(next_up_sent(&effects), Some(4.0 * row));
+}
+
+/// A song clicked 25 rows further: the view must neither jump 25 rows, nor lose what came before.
+#[test]
+fn a_song_clicked_in_next_up_plays_without_moving_the_list() {
+  let mut app = scrolled_next_up();
+  let row = app.ui.list(ListId::Queue).row_height;
+  let offset = 25.0 * row;
+  ui(
+    &mut app,
+    UiMessage::ListScrolled(ListId::Queue, offset, 300.0),
+  );
+  ui(&mut app, UiMessage::RowPressed(ListId::Queue, 27));
+  let effects = ui(&mut app, UiMessage::RowReleased);
+  assert_eq!(app.player.index, Some(27));
+  assert_eq!(next_up_sent(&effects), None);
+  assert_eq!(app.ui.list(ListId::Queue).offset, offset);
+  assert_eq!(app.rows(ListId::Queue), 0..50, "nothing leaves the list");
+  // The songs that follow go down the screen, then the list catches up with them.
+  let sent: Vec<_> = (0..4)
+    .map(|_| next_up_sent(&player(&mut app, PlayerMessage::Next)))
+    .collect();
+  assert_eq!(sent, [None, None, Some(30.0 * row), Some(31.0 * row)]);
+}
+
+#[test]
+fn another_queue_is_read_from_the_song_that_plays() {
+  let mut app = scrolled_next_up();
+  let row = app.ui.list(ListId::Queue).row_height;
   app.data.favorites = tracks(&["x", "y", "z"]);
   app.refresh_orders();
-  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 0));
-  assert!(effects.contains(&Effect::NextUpTop));
-  assert_eq!(app.ui.list(ListId::Queue).offset, 0.0);
+  let effects = ui(&mut app, UiMessage::RowActivated(ListId::Favorites, 1));
+  assert_eq!(next_up_sent(&effects), Some(row));
   // Not shown: nothing to scroll.
   side(&mut app, SidePanel::Lyrics);
-  assert!(!player(&mut app, PlayerMessage::Next).contains(&Effect::NextUpTop));
+  assert_eq!(next_up_sent(&player(&mut app, PlayerMessage::Next)), None);
+  // It opens on the song that plays.
+  let effects = side(&mut app, SidePanel::Next);
+  assert_eq!(next_up_sent(&effects), Some(2.0 * row));
+}
+
+#[test]
+fn the_shuffle_moves_the_song_that_plays_and_next_up_with_it() {
+  let mut app = with_queue(50, 0);
+  side(&mut app, SidePanel::Next);
+  ui(&mut app, UiMessage::RowActivated(ListId::Queue, 30));
+  let row = app.ui.list(ListId::Queue).row_height;
+  ui(
+    &mut app,
+    UiMessage::ListScrolled(ListId::Queue, 30.0 * row, 300.0),
+  );
+  let effects = player(&mut app, PlayerMessage::ToggleShuffle);
+  let index = app.player.index.unwrap();
+  assert_ne!(index, 30);
+  assert_eq!(next_up_sent(&effects), Some(index as f32 * row));
 }
 
 #[test]
@@ -4846,7 +4899,7 @@ fn a_drag_keeps_the_place_of_next_up_and_drops_a_row_that_started_playing() {
   let mut app = scrolled_next_up();
   ui(&mut app, UiMessage::RowPressed(ListId::Queue, 3));
   let effects = player(&mut app, PlayerMessage::Next);
-  assert!(!effects.contains(&Effect::NextUpTop));
+  assert_eq!(next_up_sent(&effects), None);
   assert_eq!(app.ui.list(ListId::Queue).offset, 500.0);
   assert!(app.ui.press.is_some());
   ui(&mut app, UiMessage::RowPressed(ListId::Queue, 2));

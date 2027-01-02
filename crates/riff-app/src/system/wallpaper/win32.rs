@@ -11,7 +11,7 @@ use std::ptr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{
-  COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+  COLORREF, CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
   AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CreateCompatibleDC,
@@ -21,30 +21,39 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+use windows::Win32::System::Com::{
+  CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-  HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
-  RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+  HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, REG_VALUE_TYPE, RRF_RT_REG_BINARY,
+  RegCloseKey, RegGetValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+};
+use windows::Win32::System::Threading::{
+  OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::{
-  QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
+  DSS_ENABLED, DesktopWallpaper, IDesktopWallpaper, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+  QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-  CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, FindWindowExW,
-  FindWindowW, GW_HWNDPREV, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow,
-  GetWindowRect, HWND_TOP, IsIconic, IsWindow, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
-  SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-  SM_YVIRTUALSCREEN, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE,
-  SPIF_UPDATEINIFILE, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-  SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, ShowWindow,
-  SystemParametersInfoW, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW, WS_EX_LAYERED,
-  WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+  CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows, EnumWindows,
+  FindWindowExW, FindWindowW, GW_HWNDPREV, GetClassNameW, GetForegroundWindow, GetSystemMetrics,
+  GetWindow, GetWindowRect, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow,
+  IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
+  SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SPI_GETDESKWALLPAPER,
+  SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SW_HIDE, SW_SHOWNOACTIVATE,
+  SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+  SetWindowPos, ShowWindow, SystemParametersInfoW, ULW_ALPHA, UpdateLayeredWindow, WNDCLASSW,
+  WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 const MONITORINFOF_PRIMARY_FLAG: u32 = 1;
 const OVERLAY_CLASS_NAME: PCWSTR = w!("RiffWallpaperSyncOverlay");
 const DESKTOP_SUBKEY: PCWSTR = w!("Control Panel\\Desktop");
+/// Explorer asked directly redraws in about 0.3 s.
+const EXPLORER_WAIT: Duration = Duration::from_millis(1500);
 
 // Sentinel RGB(0xAB, 0x37, 0xF1) -> BGRA bytes [0xF1, 0x37, 0xAB].
 const PROBE_SENTINEL_B: u8 = 0xF1;
@@ -252,8 +261,180 @@ pub fn get_wallpaper() -> Option<String> {
   from_wide_buf(&buf)
 }
 
-/// Applies `path` as the Windows desktop wallpaper via `SPI_SETDESKWALLPAPER`.
+/// Image Explorer took last, from `TranscodedImageCache`: it writes this value, unlike `WallPaper`, which the
+/// calling program writes whether the desktop changes or not.
+fn explorer_wallpaper() -> Option<String> {
+  let mut buf = [0u8; 1024];
+  let mut size = buf.len() as u32;
+  // SAFETY: `buf` and `size` are valid out-pointers, `size` being the length of `buf`.
+  unsafe {
+    RegGetValueW(
+      HKEY_CURRENT_USER,
+      DESKTOP_SUBKEY,
+      w!("TranscodedImageCache"),
+      RRF_RT_REG_BINARY,
+      None,
+      Some(buf.as_mut_ptr().cast()),
+      Some(&mut size),
+    )
+  }
+  .is_ok()
+  .then(|| transcoded_source(&buf[..size as usize]))
+  .flatten()
+}
+
+/// Path inside `TranscodedImageCache`: UTF-16, after 24 bytes of sizes and dates.
+fn transcoded_source(value: &[u8]) -> Option<String> {
+  let words: Vec<u16> = value
+    .get(24..)?
+    .as_chunks::<2>()
+    .0
+    .iter()
+    .map(|pair| u16::from_le_bytes(*pair))
+    .collect();
+  from_wide_buf(&words)
+}
+
+fn explorer_took(path: &Path) -> bool {
+  explorer_wallpaper()
+    .is_some_and(|taken| taken.to_lowercase() == path.to_string_lossy().to_lowercase())
+}
+
+/// Runs `work` with Explorer's own wallpaper object; `None` if this Windows does not offer it.
+fn with_desktop<T>(work: impl FnOnce(&IDesktopWallpaper) -> T) -> Option<T> {
+  // SAFETY: COM is initialised and released on this thread. The interface is dropped before `CoUninitialize`, which
+  // only runs after a successful `CoInitializeEx` (S_OK or S_FALSE).
+  unsafe {
+    let initialised = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+    let done = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL)
+      .inspect_err(|err| tracing::debug!(%err, "wallpaper-sync: no IDesktopWallpaper"))
+      .ok()
+      .map(|desktop| work(&desktop));
+    if initialised {
+      CoUninitialize();
+    }
+    done
+  }
+}
+
+/// Applies `path` as the Windows desktop wallpaper. `SPI_SETDESKWALLPAPER` returns once Explorer has redrawn; where it
+/// did not take the image, or shows a plain colour or a slideshow, Explorer is asked directly, which turns the
+/// picture on again.
 pub fn set_wallpaper(path: &Path, update_ini: bool) -> bool {
+  // SAFETY: plain getter on a live interface.
+  let plain = with_desktop(|desktop| unsafe { desktop.GetStatus() })
+    .and_then(Result::ok)
+    .is_none_or(|status| status == DSS_ENABLED);
+  let sent = send_wallpaper(path, update_ini);
+  if sent && plain && explorer_took(path) {
+    return true;
+  }
+  let wide_path = wide_os(path.as_os_str());
+  // SAFETY: `wide_path` is NUL-terminated and outlives the call; a null monitor means all of them.
+  let asked =
+    with_desktop(|desktop| unsafe { desktop.SetWallpaper(None, PCWSTR(wide_path.as_ptr())) });
+  // Explorer redraws after the call returns: the overlay must not leave before it.
+  let deadline = Instant::now() + EXPLORER_WAIT;
+  while matches!(asked, Some(Ok(()))) && !explorer_took(path) && Instant::now() < deadline {
+    pump_thread_messages();
+    std::thread::sleep(Duration::from_millis(10));
+  }
+  let taken = explorer_took(path);
+  tracing::info!(
+    sent,
+    plain,
+    ?asked,
+    taken,
+    "wallpaper-sync: Explorer had to be asked directly"
+  );
+  sent || matches!(asked, Some(Ok(())))
+}
+
+/// Name of the program whose window covers the wallpaper of a whole screen (Wallpaper Engine, Lively): the image
+/// changes under it, out of sight.
+#[must_use]
+pub fn desktop_cover() -> Option<String> {
+  struct Search {
+    shell: u32,
+    screens: Vec<Monitor>,
+    found: u32,
+  }
+  unsafe extern "system" fn child_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: `lparam` points to the `Search` of the enclosing call, alive during the enumeration.
+    let search = unsafe { &mut *(lparam.0 as *mut Search) };
+    let (mut owner, mut area) = (0, RECT::default());
+    // SAFETY: `hwnd` comes from the enumeration; `owner` and `area` are valid out-pointers.
+    let shown = unsafe {
+      GetWindowThreadProcessId(hwnd, Some(&mut owner));
+      IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut area).is_ok()
+    };
+    let covers = |screen: &Monitor| {
+      let rect = screen.rect;
+      area.left <= rect.x
+        && area.top <= rect.y
+        && area.right >= rect.x + rect.width
+        && area.bottom >= rect.y + rect.height
+    };
+    if shown && owner != search.shell && owner != 0 && search.screens.iter().any(covers) {
+      search.found = owner;
+      return BOOL(0);
+    }
+    BOOL(1)
+  }
+  unsafe extern "system" fn worker_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if window_class_name(hwnd) == "WorkerW" {
+      // SAFETY: same `lparam` as `child_proc`.
+      let _ = unsafe { EnumChildWindows(Some(hwnd), Some(child_proc), lparam) };
+    }
+    BOOL(1)
+  }
+
+  // SAFETY: read-only query of the desktop window.
+  let progman = unsafe { FindWindowW(w!("Progman"), None) }
+    .ok()
+    .filter(|hwnd| !hwnd.0.is_null())?;
+  let mut search = Search {
+    shell: 0,
+    screens: enum_monitors(),
+    found: 0,
+  };
+  // SAFETY: both enumerations are synchronous, `search` outlives them.
+  unsafe {
+    GetWindowThreadProcessId(progman, Some(&mut search.shell));
+    let lparam = LPARAM((&raw mut search) as isize);
+    let _ = EnumChildWindows(Some(progman), Some(child_proc), lparam);
+    if search.found == 0 {
+      let _ = EnumWindows(Some(worker_proc), lparam);
+    }
+  }
+  (search.found != 0).then(|| program_name(search.found))
+}
+
+fn program_name(process: u32) -> String {
+  let mut buf = [0u16; 1024];
+  let mut len = buf.len() as u32;
+  // SAFETY: the handle is closed here; `buf` holds `len` elements.
+  let read = unsafe {
+    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).and_then(|handle| {
+      let read = QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_WIN32,
+        PWSTR(buf.as_mut_ptr()),
+        &mut len,
+      );
+      let _ = CloseHandle(handle);
+      read
+    })
+  };
+  read
+    .ok()
+    .and_then(|()| from_wide_buf(&buf[..len as usize]))
+    .and_then(|path| Some(Path::new(&path).file_stem()?.to_string_lossy().into_owned()))
+    .unwrap_or_else(|| "?".to_string())
+}
+
+/// `SPI_SETDESKWALLPAPER` alone.
+fn send_wallpaper(path: &Path, update_ini: bool) -> bool {
   let mut wide_path = wide_os(path.as_os_str());
   let flags = SPIF_SENDCHANGE
     | if update_ini {
@@ -1518,6 +1699,65 @@ impl DualOverlaySession {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_image_explorer_took_is_read_after_the_header() {
+    let mut value = vec![7u8; 24];
+    value.extend(
+      wide_str("C:\\Riff (natif)\\wallpaper_0.bmp")
+        .iter()
+        .flat_map(|unit| unit.to_le_bytes()),
+    );
+    value.resize(800, 0);
+    assert_eq!(
+      transcoded_source(&value).as_deref(),
+      Some("C:\\Riff (natif)\\wallpaper_0.bmp")
+    );
+    assert_eq!(transcoded_source(&[0; 10]), None);
+    assert_eq!(transcoded_source(&[0; 24]), None);
+  }
+
+  /// Changes the real wallpaper for a few seconds, then puts the previous one back.
+  #[test]
+  #[ignore = "changes the wallpaper of this computer"]
+  fn a_desktop_without_its_picture_shows_the_next_one() {
+    let (path, style) = (get_wallpaper().unwrap(), get_wallpaper_style());
+    let dir = crate::test_temp::TempDir::new("wallpaper-explorer");
+    let image = |name: &str, rgb| {
+      let file = dir.join(name);
+      let bmp = super::super::render::encode_bmp_24(&RgbImage::filled(64, 64, rgb));
+      std::fs::write(&file, bmp).unwrap();
+      file
+    };
+    let (red, blue) = (
+      image("red.bmp", [200, 0, 0]),
+      image("blue.bmp", [0, 0, 200]),
+    );
+    let status = || with_desktop(|desktop| unsafe { desktop.GetStatus() });
+    let started = Instant::now();
+    let usual = (
+      set_wallpaper(&red, true),
+      explorer_took(&red),
+      started.elapsed(),
+    );
+    let off = with_desktop(|desktop| unsafe { desktop.Enable(false) });
+    let started = Instant::now();
+    let hidden = (
+      set_wallpaper(&blue, true),
+      explorer_took(&blue),
+      started.elapsed(),
+    );
+    let after = status();
+    let back = set_wallpaper_raw(&path, true);
+    println!(
+      "usual {usual:?}, off {off:?}, hidden {hidden:?}, {after:?}, cover {:?}",
+      desktop_cover()
+    );
+    assert!(usual.0 && usual.1 && hidden.0 && hidden.1 && back);
+    assert!(matches!(after, Some(Ok(DSS_ENABLED))));
+    assert_eq!(get_wallpaper_style(), style);
+    assert_eq!(get_wallpaper().as_deref(), Some(path.as_str()));
+  }
 
   #[test]
   fn analyze_and_composite_win11_alpha_black_icons() {

@@ -210,6 +210,15 @@ impl SystemSide {
     }
   }
 
+  /// Refresh rate of the screen of the main window, in hertz.
+  #[must_use]
+  pub fn screen_hz(&self) -> Option<f32> {
+    #[cfg(windows)]
+    return self.hwnd.and_then(platform::windows::refresh_rate);
+    #[cfg(not(windows))]
+    None
+  }
+
   /// The main window closed in the notification area.
   pub fn main_window_closed(&mut self) {
     self.hwnd = None;

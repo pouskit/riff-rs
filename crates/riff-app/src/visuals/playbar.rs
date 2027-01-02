@@ -4,6 +4,7 @@
 use crate::app::App;
 use crate::theme::tokens::playbar as bar;
 use crate::visuals::state::bezier_ease;
+use crate::widgets::ticker::TickerState;
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Theme, Vector, mouse};
 use std::f32::consts::TAU;
@@ -305,12 +306,92 @@ impl Follow {
   }
 }
 
+/// Longest time, in seconds, the bar runs ahead of the engine, which tells its position about four times per second.
+const MAX_AHEAD: f32 = 0.4;
+/// Step back, in seconds, under which the bar waits for the playback instead of moving back. Above [`MAX_AHEAD`]: a bar
+/// that ran ahead never comes back.
+const MAX_HOLD: f32 = 0.5;
+/// Pixels the end of the line moves between two redraws: less cannot be seen.
+const GLIDE_STEP: f32 = 0.25;
+
+/// Last position told by the engine, and the real instant it came.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PlaybackClock {
+  position: f32,
+  /// The sound advances: playing, neither loading nor buffering.
+  moving: bool,
+  key: u64,
+  at: Instant,
+}
+
+/// What a bar needs to move by itself between two positions of the engine, without a message: the view is not rebuilt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+  clock: PlaybackClock,
+  duration: f32,
+  /// Seconds of the track played per second.
+  rate: f32,
+  /// Shortest time between two redraws.
+  frame: Duration,
+}
+
+impl Glide {
+  /// Position of the playback at the real instant `now`, in seconds.
+  fn position(&self, now: Instant) -> f32 {
+    if !self.clock.moving {
+      return self.clock.position;
+    }
+    let elapsed = now.saturating_duration_since(self.clock.at).as_secs_f32();
+    self.clock.position + elapsed.min(MAX_AHEAD) * self.rate
+  }
+}
+
+/// Position shown by a bar that glides, kept in the state of its canvas.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GlideState {
+  shown: Option<f32>,
+  clock: TickerState,
+}
+
+impl GlideState {
+  /// A redraw at `now` of a bar whose whole track spans `width` pixels. Returns when the next one is worth it.
+  pub fn redraw(&mut self, glide: Option<&Glide>, width: f32, now: Instant) -> Option<Instant> {
+    let Some(glide) = glide else {
+      self.shown = None;
+      return None;
+    };
+    let position = glide.position(now);
+    let hold = 0.0..MAX_HOLD * glide.rate.max(1.0);
+    let held = self
+      .shown
+      .filter(|shown| hold.contains(&(shown - position)));
+    self.shown = held.or_else(|| glide.clock.moving.then_some(position));
+    let speed = width * glide.rate / glide.duration;
+    let moves = glide.clock.moving && speed.is_finite() && speed > 0.0;
+    moves.then(|| {
+      // A very long track: the next position of the engine comes first anyway.
+      let step = Duration::from_secs_f32((GLIDE_STEP / speed).min(1.0));
+      self.clock.deadline(now, step.max(glide.frame))
+    })
+  }
+
+  /// Share of the track to draw; `still`: the one of the view, for a bar that does not glide.
+  #[must_use]
+  pub fn progress(&self, duration: f32, still: f32) -> f32 {
+    self
+      .shown
+      .map_or(still, |shown| scrub_target(duration, shown))
+  }
+}
+
 /// Input values of the tracker, read from `App` after each message.
 #[derive(Debug, Clone, Copy)]
 pub struct BarInput {
   /// The button has the `.playing` look: playing, or waiting for loading.
   pub button_playing: bool,
   pub playing: bool,
+  /// The sound advances: playing, neither loading nor buffering.
+  pub moving: bool,
   pub position: f32,
   pub progress: f32,
   pub dragging: bool,
@@ -323,12 +404,25 @@ pub struct BarMotion {
   pub button: PlayButton,
   pub wave: Wave,
   pub scrub: Follow,
+  clock: Option<PlaybackClock>,
 }
 
 impl BarMotion {
   /// Follows the bar state at the real instant `at`. True if the button changed look: the `App` clock must then advance to `at`.
   pub fn track(&mut self, input: &BarInput, at: Instant) -> bool {
     self.wave.track(input.playing, input.position, at);
+    let clock = PlaybackClock {
+      position: input.position,
+      moving: input.moving,
+      key: input.key,
+      at,
+    };
+    if self
+      .clock
+      .is_none_or(|last| PlaybackClock { at, ..last } != clock)
+    {
+      self.clock = Some(clock);
+    }
     self
       .scrub
       .track(input.progress, input.dragging, input.key, at);
@@ -381,11 +475,53 @@ impl App {
     BarInput {
       button_playing: self.playback.is_playing || self.player.loading || self.playback.buffering,
       playing: self.playback.is_playing,
+      moving: self.sound_moves(),
       position: self.playback.position.as_secs_f32(),
       progress: scrub_target(duration, shown),
       dragging: self.ui.seek_preview.is_some(),
       key: self.player.token,
     }
+  }
+
+  fn sound_moves(&self) -> bool {
+    self.playback.is_playing && !self.player.loading && !self.playback.buffering
+  }
+
+  /// What lets the bar glide; `None` while it shows something else than the playback, and when nothing would see it.
+  #[must_use]
+  pub fn scrub_glide(&self) -> Option<Glide> {
+    if crate::motion::perf()
+      || self.is_minimized()
+      || self.ui.seek_preview.is_some()
+      || self.blind_clock().is_some()
+    {
+      return None;
+    }
+    // A state set without going through `update` is shown as is.
+    let clock = self.playbar_motion.clock.filter(|clock| {
+      clock.position == self.playback.position.as_secs_f32() && clock.moving == self.sound_moves()
+    })?;
+    Some(Glide {
+      clock,
+      duration: scrub_extent(self).0,
+      rate: crate::system::bridge::discord_rate(self) as f32,
+      frame: self.frame_period(),
+    })
+  }
+
+  /// Share of the track played at `App::now`, for the ring of the cover, which moves with the animations.
+  #[must_use]
+  pub fn ring_progress(&self) -> f32 {
+    let duration = self
+      .playback
+      .duration
+      .map_or(0.0, |duration| duration.as_secs_f32());
+    let position = self
+      .scrub_glide()
+      .map_or(self.playback.position.as_secs_f32(), |glide| {
+        glide.position(self.now)
+      });
+    scrub_target(duration, position)
   }
 
   /// Dates the look changes of the playbar (see `BarMotion::track`).
@@ -686,6 +822,118 @@ mod tests {
     assert!((phase(&wave, 5000) - 3.5).abs() < 1e-4);
     wave.track(true, 0.0, t0 + ms(5000));
     assert!((phase(&wave, 5500) - (3.5 + 1.75)).abs() < 1e-4);
+  }
+
+  fn glide(position: f32, moving: bool, at: Instant) -> Glide {
+    Glide {
+      clock: PlaybackClock {
+        position,
+        moving,
+        key: 1,
+        at,
+      },
+      duration: 30.0,
+      rate: 1.0,
+      frame: crate::widgets::ticker::PERIOD,
+    }
+  }
+
+  /// A 30 s track on a 480 px line, positions of the engine every 250 ms, one of them late and one a bit behind: the
+  /// line never jumps nor comes back.
+  #[test]
+  fn the_line_glides_between_two_positions_of_the_engine() {
+    let t0 = Instant::now();
+    let mut state = GlideState::default();
+    let told = [
+      (0, 10.0),
+      (250, 10.25),
+      (530, 10.5),
+      (750, 10.72),
+      (1000, 11.0),
+    ];
+    let mut last = None::<f32>;
+    for at in (0..1200).step_by(17) {
+      let (since, position) = *told.iter().rfind(|(from, _)| *from <= at).unwrap();
+      let bar = glide(position, true, t0 + ms(since));
+      let now = t0 + ms(at);
+      assert!(state.redraw(Some(&bar), 480.0, now).is_some());
+      let x = state.progress(30.0, 0.0) * 480.0;
+      if let Some(last) = last {
+        assert!((0.0..0.9).contains(&(x - last)), "{at} ms: {last} then {x}");
+      }
+      last = Some(x);
+    }
+    assert!((last.unwrap() - 11.19 / 30.0 * 480.0).abs() < 1.0);
+  }
+
+  #[test]
+  fn the_line_asks_for_the_redraws_it_needs_and_no_more() {
+    let t0 = Instant::now();
+    let next = |bar: &Glide, width| {
+      GlideState::default()
+        .redraw(Some(bar), width, t0)
+        .map(|at| at.saturating_duration_since(t0))
+    };
+    let short = glide(10.0, true, t0);
+    assert_eq!(next(&short, 480.0), Some(crate::widgets::ticker::PERIOD));
+    let song = Glide {
+      duration: 240.0,
+      ..short
+    };
+    // 2 px per second: eight redraws per second.
+    assert!(next(&song, 480.0).unwrap().abs_diff(ms(125)) < ms(1));
+    let unknown = Glide {
+      duration: 0.0,
+      ..short
+    };
+    assert_eq!(next(&unknown, 480.0), None);
+    assert_eq!(next(&glide(10.0, false, t0), 480.0), None, "paused");
+    assert_eq!(GlideState::default().redraw(None, 480.0, t0), None);
+  }
+
+  #[test]
+  fn the_line_stays_where_a_pause_stops_it_and_jumps_with_a_seek() {
+    let t0 = Instant::now();
+    let mut state = GlideState::default();
+    state.redraw(Some(&glide(10.0, true, t0)), 480.0, t0 + ms(200));
+    assert!((state.progress(30.0, 0.0) - 10.2 / 30.0).abs() < 1e-4);
+    // The engine stops at its last position: no step back.
+    state.redraw(Some(&glide(10.0, false, t0)), 480.0, t0 + ms(220));
+    assert!((state.progress(30.0, 0.0) - 10.2 / 30.0).abs() < 1e-4);
+    // A seek of a paused track: the view tells where.
+    state.redraw(Some(&glide(20.0, false, t0)), 480.0, t0 + ms(240));
+    assert_eq!(state.progress(30.0, 0.5), 0.5);
+    state.redraw(Some(&glide(2.0, true, t0)), 480.0, t0);
+    assert!((state.progress(30.0, 0.0) - 2.0 / 30.0).abs() < 1e-4);
+    // During a drag, the line is under the pointer.
+    state.redraw(None, 480.0, t0);
+    assert_eq!(state.progress(30.0, 0.7), 0.7);
+  }
+
+  #[test]
+  fn the_app_gives_a_glide_while_the_sound_advances() {
+    let mut app = App::new(
+      crate::window::PersistedWindowState::default(),
+      crate::settings::NativeSettings::default(),
+      crate::i18n::I18n::default(),
+    );
+    app.playback.is_playing = true;
+    app.playback.position = Duration::from_secs(10);
+    app.playback.duration = Some(Duration::from_secs(30));
+    assert!(app.scrub_glide().is_none(), "not seen yet");
+    app.track_playbar();
+    let bar = app.scrub_glide().expect("playing");
+    assert!(bar.clock.moving);
+    let at = bar.clock.at;
+    app.track_playbar();
+    assert_eq!(app.scrub_glide().unwrap().clock.at, at, "same position");
+    app.now = at + ms(300);
+    assert!((app.ring_progress() - 10.3 / 30.0).abs() < 1e-4);
+    app.playback.buffering = true;
+    app.track_playbar();
+    assert!(!app.scrub_glide().unwrap().clock.moving);
+    app.ui.seek_preview = Some(4.0);
+    assert!(app.scrub_glide().is_none());
   }
 
   #[test]

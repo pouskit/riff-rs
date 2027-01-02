@@ -336,6 +336,17 @@ pub fn card<'a, M: 'a>(data: &CardData, unit: f32) -> Element<'a, M> {
     Kind::Track { .. } => track(data, unit),
     Kind::Recap { .. } => recap(data, unit),
   };
+  let content: Element<'a, M> = match &data.backdrop {
+    Some(backdrop) => stack![
+      image(backdrop.clone())
+        .width(WIDTH * unit)
+        .height(HEIGHT * unit)
+        .content_fit(ContentFit::Cover),
+      content
+    ]
+    .into(),
+    None => content,
+  };
   let [top, middle, bottom] = data.colors.stops;
   let background = gradient::Linear::new(Radians(std::f32::consts::PI * 0.75))
     .add_stop(0.0, top)

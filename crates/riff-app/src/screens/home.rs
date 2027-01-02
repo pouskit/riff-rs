@@ -26,7 +26,7 @@ use crate::ui_ids::{named, named_key};
 use crate::update::mix_summary;
 use crate::user_data::{DailyMix, SOURCE_TASTE, SavedAlbum, SongMixes, Track};
 use crate::visuals::state::bezier_ease;
-use crate::widgets::button::outline;
+use crate::widgets::button::{glass_at, outline};
 use crate::widgets::focus::focusable;
 use crate::widgets::paged_row::{Cards, Page, paged_row};
 use crate::widgets::wheel::horizontal_wheel;
@@ -81,6 +81,8 @@ pub(super) struct Roles {
   pub(super) on_primary_container: Color,
   /// `--page-solid`: page background, under the rows.
   pub(super) page: Color,
+  /// [`App::glass_buttons`].
+  pub(super) glass: bool,
 }
 
 fn rgb(color: Rgb) -> Color {
@@ -113,6 +115,16 @@ impl Roles {
       primary_container: rgb(s.primary_container),
       on_primary_container: rgb(s.on_primary_container),
       page: rgb(s.surface_dim),
+      glass: app.glass_buttons(),
+    }
+  }
+
+  /// `style` of a secondary button, in glass when the option asks for it.
+  pub(super) fn secondary(self, style: button::Style, status: button::Status) -> button::Style {
+    if self.glass {
+      glass_at(style, self.on_surface, status)
+    } else {
+      style
     }
   }
 }
@@ -1008,12 +1020,13 @@ fn pill_style(roles: Roles, side: f32) -> impl Fn(&Theme, button::Status) -> but
       ),
       _ => (roles.container, roles.variant, side / 2.0),
     };
-    button::Style {
+    let style = button::Style {
       background: Some(Background::Color(fill)),
       text_color: label,
       border: outline(theme, status, radius),
       ..button::Style::default()
-    }
+    };
+    roles.secondary(style, status)
   }
 }
 

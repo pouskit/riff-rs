@@ -256,13 +256,18 @@ fn delete_unlikes_a_liked_track_and_takes_a_track_off_the_queue() {
   app.player.queue = (0..4).map(track).collect();
   app.player.index = Some(1);
   app.player.current = Some(track(1));
-  assert_eq!(app.rows(ListId::Queue), 2..4);
-  press(&mut app, ListId::Queue, RowKey::End, shown(2, 4));
-  press(&mut app, ListId::Queue, RowKey::Remove, shown(2, 4));
+  assert_eq!(app.rows(ListId::Queue), 0..4);
+  press(&mut app, ListId::Queue, RowKey::End, shown(1, 4));
+  press(&mut app, ListId::Queue, RowKey::Remove, shown(1, 4));
   assert_eq!(app.player.queue.len(), 3);
   assert_eq!(held(&app), Some(2));
-  press(&mut app, ListId::Queue, RowKey::Up, shown(2, 3));
-  assert_eq!(held(&app), Some(2), "never up to the track that plays");
+  press(&mut app, ListId::Queue, RowKey::Up, shown(1, 3));
+  press(&mut app, ListId::Queue, RowKey::Remove, shown(1, 3));
+  assert_eq!(app.player.queue.len(), 3, "the track that plays stays");
+  press(&mut app, ListId::Queue, RowKey::Up, shown(0, 3));
+  press(&mut app, ListId::Queue, RowKey::Remove, shown(0, 3));
+  assert_eq!(app.player.queue, [track(1), track(2)], "a track heard goes");
+  assert_eq!(app.player.index, Some(0));
 }
 
 /// One Delete too many must not cost a like and its date.

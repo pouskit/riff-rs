@@ -146,11 +146,16 @@ fn outline_style(
       ),
       _ => (rest, label.unwrap_or(roles.variant), tokens::radius::FULL),
     };
-    button::Style {
+    let style = button::Style {
       background: Some(Background::Color(background)),
       text_color,
       border: outline(theme, status, radius),
       ..button::Style::default()
+    };
+    if fill.is_some() {
+      style
+    } else {
+      roles.secondary(style, status)
     }
   }
 }

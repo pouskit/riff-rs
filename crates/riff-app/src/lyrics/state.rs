@@ -328,6 +328,8 @@ impl Clone for EditorContent {
 pub struct LyricsState {
   pub lyrics: Option<Lyrics>,
   pub loading: bool,
+  /// The last track whose answer came had lyrics: where the cover of the full-screen view waits for the next one.
+  pub had_lines: bool,
   /// The current track when the request was sent: a late response is ignored.
   pub token: u64,
   /// The column opened over the page of a narrow window: not saved, forgotten when the window widens. The docked
@@ -336,6 +338,8 @@ pub struct LyricsState {
   /// `state.lyricsMode === 'word'`.
   pub word_mode: bool,
   pub tvk_open: bool,
+  /// The large cover must be freed once the full-screen view has gone.
+  pub tvk_release: bool,
   /// Track whose vocals the engine is asked to lower. Neither saved nor shared with a jam.
   pub vocals_lowered: Option<Box<Track>>,
   /// Customization panel of the full-screen view (`#tvk-panel`).
@@ -381,10 +385,12 @@ impl Default for LyricsState {
     Self {
       lyrics: None,
       loading: false,
+      had_lines: true,
       token: 0,
       side_over: SidePanel::Closed,
       word_mode: true,
       tvk_open: false,
+      tvk_release: false,
       vocals_lowered: None,
       tvk_panel: false,
       tvk_zone_hover: false,
@@ -417,6 +423,14 @@ impl Default for LyricsState {
 }
 
 impl LyricsState {
+  #[must_use]
+  pub fn has_lines(&self) -> bool {
+    self
+      .lyrics
+      .as_ref()
+      .is_some_and(|lyrics| !lyrics.lines.is_empty())
+  }
+
   /// The lyrics have times.
   #[must_use]
   pub fn is_synced(&self) -> bool {

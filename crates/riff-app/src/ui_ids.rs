@@ -39,7 +39,7 @@
 //! - Artist page: `show-all-songs`, `show-all-videos`, `show-all-albums`, `show-all-singles`.
 //! - "Available offline" of a playlist and of the liked tracks: `list-offline`.
 //! - "..." button of a whole list (album, artist, playlist, liked tracks, local files, history): `list-more`.
-//! - Heart of the album page: `album-save`.
+//! - Album page: back arrow `album-back`, heart `album-save`.
 //! - Search results: `search-top` (card of the best result), `search-top-play`, `search-top-other` ("Radio" or "View page"), and
 //!   `search-all-<tab>` ("Show all" of a section).
 //! - Version window: `version-<rank>`, from 0.
@@ -48,7 +48,7 @@
 //!   `rules-save`, and per line, from 0, `rules-kind-<n>`, `rules-value-<n>`, `rules-remove-<n>`.
 //! - "Create an image" window: `share-preview`, `share-no-lyrics` (box), and `share-line-<n>` per offered line.
 //! - Download window: `download-again` (switch of "Download all").
-//! - Settings: `settings-close`, `proxy-switch`, `ytm-daily-switch`, and one pick list per setting,
+//! - Settings: `settings-close`, `proxy-switch`, `ytm-daily-switch`, `immersive-glass`, and one pick list per setting,
 //!   `settings-<key>` (`settings-ui-font`, `settings-ui-lang`, `settings-audio-quality`,
 //!   `settings-blur-reference-width`...).
 //!

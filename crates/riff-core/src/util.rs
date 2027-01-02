@@ -407,9 +407,52 @@ pub fn cover_candidates(thumb: &str) -> Vec<String> {
   vec![upgraded, thumb.to_string()]
 }
 
+/// Width an address of Google images asks for (`=w120-h120`).
+fn asked_width(url: &str) -> Option<u32> {
+  let (_, size) = url.rsplit_once("=w")?;
+  size.split('-').next()?.parse().ok()
+}
+
+/// Same as [`cover_candidates`] for a cover of `side` pixels, up to 360: sharp, without the weight of the largest image.
+#[must_use]
+pub fn card_candidates(thumb: &str, side: u32) -> Vec<String> {
+  if asked_width(thumb).is_some_and(|width| width >= side) {
+    return vec![thumb.to_string()];
+  }
+  let mut found = cover_candidates(thumb);
+  if thumb.contains("ytimg.com/vi/") {
+    // `sddefault.jpg` holds a picture 360 pixels high.
+    found.remove(0);
+  } else if let Some(best) = found.first_mut() {
+    *best = best.replace("=w1400-h1400-", "=w544-h544-");
+  }
+  found
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_card_asks_for_a_sharp_image_and_not_for_the_largest() {
+    let google = |size: &str| format!("https://lh3.googleusercontent.com/x={size}");
+    // The size the lists of a YouTube account come with.
+    assert_eq!(
+      card_candidates(&google("w120-h120-l90-rj"), 320),
+      [google("w544-h544-l90-rj"), google("w120-h120-l90-rj")]
+    );
+    for enough in ["w544-h544", "w320-h320-l90-rj"] {
+      assert_eq!(card_candidates(&google(enough), 320), [google(enough)]);
+    }
+    let youtube = |name: &str| format!("https://i.ytimg.com/vi/abc/{name}.jpg");
+    assert_eq!(
+      card_candidates(&youtube("hqdefault"), 320),
+      [youtube("sddefault"), youtube("hqdefault")]
+    );
+    for same in ["https://exemple.org/a.jpg", "C:/a=w.jpg", ""] {
+      assert_eq!(card_candidates(same, 320), [same]);
+    }
+  }
 
   #[test]
   fn the_cover_is_asked_at_the_best_size_first() {

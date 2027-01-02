@@ -61,6 +61,8 @@ pub struct Next {
   spare: Vec<Track>,
   /// Generation of the queue whose other songs are on their way, asked by "Refresh".
   renewing: Option<u64>,
+  /// Row of "Next up" just asked to play: the list does not move under the pointer.
+  pub(crate) jumped: Option<usize>,
 }
 
 impl Next {

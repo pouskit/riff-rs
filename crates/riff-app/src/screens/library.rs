@@ -99,12 +99,13 @@ pub(super) fn outline_style(roles: Roles) -> impl Fn(&Theme, button::Status) -> 
       ),
       _ => (roles.high, roles.variant, tokens::radius::FULL),
     };
-    button::Style {
+    let style = button::Style {
       background: Some(Background::Color(fill)),
       text_color: label,
       border: outline(theme, status, radius),
       ..button::Style::default()
-    }
+    };
+    roles.secondary(style, status)
   }
 }
 

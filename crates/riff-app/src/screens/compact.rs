@@ -19,6 +19,7 @@ use crate::ui::PlayerMessage;
 use crate::user_data::Track;
 use crate::visuals::canvas::{CoverLayer, ShapeCover, shape_radii};
 use crate::visuals::playbar::scrub_extent;
+use crate::widgets::button::glass_at;
 use crate::widgets::focus::focusable;
 use crate::window::{Action, MINI_SIZE};
 use iced::alignment::{Horizontal, Vertical};
@@ -44,6 +45,8 @@ struct Roles {
   page: Color,
   /// `.playbar` background: `#1a1a1a` measured on 17a (`surface-container-low`, `tokens.json:72`); an earlier rule asking for `surface-container` (#212121) is overridden.
   panel: Color,
+  /// [`App::glass_buttons`].
+  glass: bool,
 }
 
 impl Roles {
@@ -61,6 +64,7 @@ impl Roles {
       on_error: rgb(s.on_error),
       page: rgb(s.surface_dim),
       panel: rgb(s.surface_container_low),
+      glass: app.glass_buttons(),
     }
   }
 }
@@ -96,7 +100,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
       immersive.then(|| super::backdrop::immersive_layer(app)),
     ))
     .push(content)
-    .push(slot(app.main_ticker().then(crate::app::ticker)));
+    .push(slot(
+      app
+        .main_ticker()
+        .then(|| crate::app::ticker(app.frame_period())),
+    ));
   crate::window::frame(layers.into(), app.window.is_maximized, Message::Chrome)
 }
 
@@ -241,11 +249,16 @@ fn skip<'a>(glyph: &'a str, message: Message, roles: Roles, size: f32) -> Elemen
     } else {
       roles.high
     };
-    button::Style {
+    let style = button::Style {
       background: Some(Background::Color(overlay(base, roles.on_surface, share))),
       text_color: roles.on_surface,
       border: border::rounded(state_radius(size, status)),
       ..button::Style::default()
+    };
+    if roles.glass {
+      glass_at(style, roles.on_surface, status)
+    } else {
+      style
     }
   })
 }
@@ -351,15 +364,7 @@ fn cover<'a>(app: &App, roles: Roles, track: &Track, side: f32) -> Element<'a, M
         .into(),
     };
   }
-  let duration = app
-    .playback
-    .duration
-    .map_or(0.0, |duration| duration.as_secs_f32());
-  let progress = if duration > 0.0 {
-    (app.playback.position.as_secs_f32() / duration).clamp(0.0, 1.0)
-  } else {
-    0.0
-  };
+  let progress = app.ring_progress();
   let hover = app.visuals.shape.hover_progress;
   let immersive = app.immersive_active();
   let program = ShapeCover {
@@ -456,6 +461,7 @@ fn scrubber<'a>(app: &App, roles: Roles) -> Element<'a, Message> {
   let program = Scrubber {
     duration,
     progress: app.scrub_progress(duration, shown),
+    glide: app.scrub_glide(),
     phase: app.wave_phase(),
     wavy: app.wavy_progress_on(),
     primary: roles.primary,
